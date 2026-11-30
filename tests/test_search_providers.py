@@ -24,8 +24,10 @@ import asyncio
 import gzip
 import json
 import logging
+import re
 import time
 import zlib
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
@@ -69,6 +71,7 @@ from pipeline.search_providers.searxng import (
     SearxngConfigurationError,
     SearxngProvider,
     SearxngSettings,
+    neutralize_searxng_query,
     searxng_settings_from_config,
 )
 from pipeline.stage2_structural import _CONTROL_CHARS_RE
@@ -564,6 +567,98 @@ class TestSearxngOutboundQueryCap:
         assert not [
             record for record in caplog.records if record.name == searxng.__name__
         ]
+
+
+# Vendored copies of the five SearXNG `check()` predicates, from
+# `searx/query.py` at upstream commit 3e454637 (the companion image's SearXNG;
+# image digest pinned in the companion compose file). A future upstream parser
+# is a review point at the next image bump.
+def _is_lt(raw: str) -> bool:
+    return raw[0] == "<"
+
+
+def _is_colon(raw: str) -> bool:
+    return raw[0] == ":"
+
+
+def _is_bang_bang_engine(raw: str) -> bool:
+    return raw.startswith("!!") and len(raw) > 2
+
+
+def _is_bang(raw: str) -> bool:
+    return raw[0] == "!" and (len(raw) < 2 or raw[1] != "!")
+
+
+def _is_bang_bang(raw: str) -> bool:
+    return raw == "!!"
+
+
+_SEARXNG_PREDICATES: tuple[Callable[[str], bool], ...] = (
+    _is_lt,
+    _is_colon,
+    _is_bang_bang_engine,
+    _is_bang,
+    _is_bang_bang,
+)
+
+
+def _escaping_tokens(q: str) -> list[str]:
+    return [
+        t
+        for t in re.split(r"(\s+)", q)
+        if t and not t.isspace() and any(p(t) for p in _SEARXNG_PREDICATES)
+    ]
+
+
+_HOSTILE_QUERIES = [
+    "<1 q", "q <850", "!!", "!! q", "!!w q", "!ahmia q", "q !bing", ":en q",
+    "C# !important", "<html> tag", "a\t!b\nc", "a !b", "a\u3000<1", '"!x"',
+    '!x"y', "!! !a <1 :en", "!", "<", ":", ":)", "  !a  ",
+]  # fmt: skip
+
+
+class TestNeutralizeSearxngQuery:
+    def test_wraps_each_modifier_initial_token(self) -> None:
+        assert neutralize_searxng_query("<1 q !!w :en !a") == '"<1" q "!!w" ":en" "!a"'
+
+    def test_keeps_whitespace_and_plain_queries_byte_identical(self) -> None:
+        for q in ["weather in boston", "a\u3000b\t\nc  d", "", "x!y a<b c:d", '"!x"']:
+            assert neutralize_searxng_query(q) == q
+
+    @pytest.mark.parametrize("query", _HOSTILE_QUERIES)
+    def test_no_token_escapes_at_any_truncation_offset(self, query: str) -> None:
+        neutral = neutralize_searxng_query(query)
+        assert not _escaping_tokens(neutral)
+        for cut in range(len(neutral) + 1):
+            assert not _escaping_tokens(neutral[:cut])
+
+    def test_property_random_queries_never_escape(self) -> None:
+        import random
+
+        rng = random.Random(20261130)
+        alphabet = ["!", "<", ":", '"', "a", "b", " ", "\t", "\n", "\u3000", "\u00a0"]
+        for _ in range(10_000):
+            q = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+            neutral = neutralize_searxng_query(q)
+            cut = rng.randint(0, len(neutral))
+            assert not _escaping_tokens(neutral[:cut]), (q, cut)
+
+    @pytest.mark.parametrize(
+        ("query", "sent"),
+        [
+            ("weather in boston", "weather in boston"),
+            ("a !b <c", 'a "!b" "<c"'),
+            ("!" * 5 + " x" * 300, ('"' + "!" * 5 + '"' + " x" * 300)[:400]),
+        ],
+    )
+    async def test_provider_sends_the_neutralised_truncated_q(
+        self, query: str, sent: str
+    ) -> None:
+        with client_patch(
+            _SEARXNG_CLIENT, response=_response(content=b'{"results": []}')
+        ) as (_, client):
+            await SearxngProvider().search(query, 3)
+        assert client.stream.call_args.kwargs["params"]["q"] == sent
 
 
 class TestSearxngProviderSuccess:

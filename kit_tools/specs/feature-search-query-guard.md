@@ -399,3 +399,9 @@ was measured on the pinned image
 - Q: How should Forage handle SearXNG modifier tokens? → A: Neutralise (quote) them, load only
   the used engines, and stop the chain on a SearXNG redirect. No request refusal, no contract
   change.
+
+### US-001 (implemented)
+- `neutralize_searxng_query` added to `pipeline/search_providers/searxng.py`; applied before the
+  `query_max_chars` cut. Brave untouched (pinned by `TestBraveOutboundQueryUnchanged`).
+- `derive_sanitizer_revision(config.yaml)` measured before and after: `e61c960e3adfb09fd7c4cf816f2bc257856cc8e0c0dfd3db156a0aea8fb86fb2`, unchanged (no rotation).
+- Vendored predicates in `tests/test_search_providers.py` are typed functions (pyright strict rejects untyped lambdas).
