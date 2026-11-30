@@ -172,42 +172,42 @@ without the streaming change.
   It is **sanitization-behaviour-changing** for non-UTF-8 pages.
 
 **Acceptance Criteria:**
-- [ ] Preflight recorded: every corpus record is valid UTF-8 and the drivers send
+- [x] Preflight recorded: every corpus record is valid UTF-8 and the drivers send
       `charset=utf-8`
-- [ ] `resolve_charset_label` returns a table codec for every listed label, regardless of case,
+- [x] `resolve_charset_label` returns a table codec for every listed label, regardless of case,
       quotes or whitespace, and `None` for `utf-7`, `utf7`, `u7`, `unicode_escape`,
       `raw_unicode_escape`, `punycode`, `idna`, `undefined`, `hz`, `iso-2022-jp`, `utf-8-sig`,
       `rot13`, `base64` and an empty or absent parameter
-- [ ] `decode_html_bytes` implements the five-step precedence, with one test per step: BOM beats
+- [x] `decode_html_bytes` implements the five-step precedence, with one test per step: BOM beats
       header, header beats `<meta>`, a `<meta>` inside a comment (closed and unclosed) is
       ignored, a `<meta>` after `<!-->` or `<!--->` is honoured, and a `<meta>` at byte 1025 is
       ignored
-- [ ] The existing `str` entry points keep their signatures and their callers are unchanged; the
+- [x] The existing `str` entry points keep their signatures and their callers are unchanged; the
       bytes entry point is used on both production paths, and the worker child rejects a label
       outside the table's values
-- [ ] `decode_html_bytes` never raises across a table test of every refused label passed
+- [x] `decode_html_bytes` never raises across a table test of every refused label passed
       directly, and across random bytes (fixed seed, at least 1 000 cases)
-- [ ] These fixtures each yield the expected non-ASCII text in `main_content` and `raw_text`:
+- [x] These fixtures each yield the expected non-ASCII text in `main_content` and `raw_text`:
       Windows-1252 with 0x80-0x9F characters (`€`, `"`), an ISO-8859-1 label, Shift_JIS
       containing `①`, GB18030 containing `€`, EUC-KR, Big5, UTF-16-LE (BOM), UTF-16-BE (BOM),
       and a UTF-16 header label without a BOM
-- [ ] An unlabelled invalid-UTF-8 body decodes as cp1252 (pinned, with the one-stray-byte attack
+- [x] An unlabelled invalid-UTF-8 body decodes as cp1252 (pinned, with the one-stray-byte attack
       fixture), the residual is recorded in SECURITY.md, and a valid UTF-8 body truncated
       mid-character decodes as utf-8
-- [ ] For every fixture, the in-process path and the worker path (body above the threshold)
+- [x] For every fixture, the in-process path and the worker path (body above the threshold)
       produce byte-identical `ExtractionResult` fields, and a 4 KiB Content-Type header behaves
       the same on both paths (no 422)
-- [ ] Decoding runs inside the worker thread or child, never on the event loop (asserted by
+- [x] Decoding runs inside the worker thread or child, never on the event loop (asserted by
       checking that `orchestrator.py` no longer calls `.decode(`)
-- [ ] A 1 MiB body with 10⁵ `<meta>` tags and a 1 MiB Content-Type value each resolve within the
+- [x] A 1 MiB body with 10⁵ `<meta>` tags and a 1 MiB Content-Type value each resolve within the
       linearity budget (GC disabled)
-- [ ] Every corpus record's `ExtractionResult` is byte-identical, both cassettes are unchanged
+- [x] Every corpus record's `ExtractionResult` is byte-identical, both cassettes are unchanged
       and `scripts.corpus.report --check` passes
-- [ ] The rotation is measured and recorded in `docs/bootstrap-notes.md`, the CLAUDE.md narrative
+- [x] The rotation is measured and recorded in `docs/bootstrap-notes.md`, the CLAUDE.md narrative
       and the GOTCHAS table
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
