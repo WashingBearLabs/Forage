@@ -289,18 +289,18 @@ guarantee independent of US-001.
   from Forage's paid Brave LLM-Context provider.
 
 **Acceptance Criteria:**
-- [ ] `settings.yml` uses `use_default_settings.engines.keep_only` with exactly duckduckgo,
+- [x] `settings.yml` uses `use_default_settings.engines.keep_only` with exactly duckduckgo,
       brave, startpage and mojeek, and has no `disabled: true` entries
-- [ ] Every test listed in the hints is retired or rewritten to assert the keep-only design (the envelope-phase FakeDocker script included), and a hermetic test fails
+- [x] Every test listed in the hints is retired or rewritten to assert the keep-only design (the envelope-phase FakeDocker script included), and a hermetic test fails
       if the `keep_only` set and `SEARXNG_ENGINES` differ or a disabled entry reappears
-- [ ] `evaluate_config_engines(probe, expected)` exists, with pass and failure tests (non-200,
+- [x] `evaluate_config_engines(probe, expected)` exists, with pass and failure tests (non-200,
       non-JSON, extra engine, missing engine, extra engine listed but disabled), and runs in the
       blocking `phase_envelope_and_budget` with `expected` taken from `keep_only`
-- [ ] The `settings.yml` comment block, `docs/searxng.md:194-206`, the `searxng.py:60-65` comment
+- [x] The `settings.yml` comment block, `docs/searxng.md:194-206`, the `searxng.py:60-65` comment
       and the smoke module docstring describe keep-only and name the real constant
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
