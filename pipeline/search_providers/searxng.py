@@ -58,12 +58,11 @@ SEARXNG_PROVIDER_NAME = "searxng"
 # no opinion about the compose project it is dropped into.
 DEFAULT_SEARXNG_URL = "http://searxng:8080"
 
-# Engines pinned on every SearXNG query. Without an explicit list SearXNG
-# fans out to every engine its image defaults enable — and with
-# `use_default_settings: true` on a :latest image, upstream releases keep
-# adding engines our config never vetted (observed live 2026-08-19: aol,
-# "karmasearch videos"). Must stay in sync with the enabled set in
-# searxng/config/settings.yml.
+# Engines pinned on every SearXNG query. The companion image loads only these
+# four (`use_default_settings.engines.keep_only` in searxng/config/settings.yml),
+# so naming them on every query is belt-and-braces: even a bang or a direct
+# call to the container cannot reach another engine. Must stay in sync with
+# that keep_only list.
 SEARXNG_ENGINES = "duckduckgo,brave,startpage,mojeek"
 
 DEFAULT_SEARXNG_TIMEOUT_SECONDS = 10.0

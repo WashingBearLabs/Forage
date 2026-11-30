@@ -148,9 +148,17 @@ class TestSearxngSettings:
 
     def test_overlays_upstream_defaults(self, settings: dict[str, Any]) -> None:
         # Without this the file *replaces* upstream's settings.yml rather than
-        # overlaying it, and every default this config does not restate
-        # disappears.
-        assert settings.get("use_default_settings") is True
+        # overlaying it. `keep_only` is what limits the loaded engines to the
+        # set Forage queries; it must equal SEARXNG_ENGINES.
+        defaults = settings.get("use_default_settings")
+        assert isinstance(defaults, dict), (
+            "use_default_settings must be a mapping carrying engines.keep_only"
+        )
+        keep_only = cast(dict[str, Any], defaults).get("engines", {}).get("keep_only")
+        assert isinstance(keep_only, list)
+        assert set(cast(list[str], keep_only)) == {
+            name.strip() for name in _SEARXNG_ENGINES.split(",")
+        }
 
 
 class TestNoBakedSecret:
@@ -315,11 +323,11 @@ class TestSearxngLimiter:
 
 
 class TestEngineParity:
-    """The enabled engines and the engines Forage asks for must be one set.
+    """The kept engines (`keep_only`) and the engines Forage asks for must be one set.
 
     ``pipeline/orchestrator.py`` names the engines on every query, so the two
     lists are a contract with two ends. A name enabled here that Forage never
-    asks for is dead config; a name Forage asks for that is disabled here is a
+    asks for is dead config; a name Forage asks for that is not kept here is a
     request SearXNG answers with nothing, and the failure surfaces as thin
     results rather than as an error.
 
@@ -335,81 +343,72 @@ class TestEngineParity:
     def test_enabled_engines_match_the_orchestrator(
         self, settings: dict[str, Any]
     ) -> None:
-        enabled = {
-            entry["name"]
-            for entry in _engine_entries(settings)
-            if entry.get("disabled") is not True
-        }
+        enabled = set(settings["use_default_settings"]["engines"]["keep_only"])
         requested = {name.strip() for name in _SEARXNG_ENGINES.split(",")}
         assert enabled == requested, (
-            f"searxng/config/settings.yml enables {sorted(enabled)} but "
+            f"searxng/config/settings.yml keeps {sorted(enabled)} but "
             f"pipeline/orchestrator.py queries {sorted(requested)}. Keep the "
             "two in step: an engine in one and not the other is either dead "
             "config or a silently empty half of every search."
         )
 
-    def test_named_engines_override_upstream_defaults(
+    def test_named_engines_merge_over_the_kept_defaults(
         self, settings: dict[str, Any]
     ) -> None:
-        """Named entries hold their state; they do NOT shrink the set.
+        """Named entries merge over the kept defaults; they do not add engines.
 
-        With ``use_default_settings: true`` the ``engines:`` list *merges
-        into* upstream's rather than replacing it — the running image enables
-        the full upstream default set (~84 engines at the pinned digest,
-        measured via ``/config``) alongside the four named-enabled entries.
-        What naming an engine buys is override authority: upstream releases
-        keep changing engine state under a moving tag (observed live
-        2026-08-19: aol, 'karmasearch videos' enabled), and only a named
-        entry resists that. Forage is unaffected by the inherited engines
-        because it names its engines on every query.
+        ``use_default_settings.engines.keep_only`` leaves exactly the four
+        Forage engines loaded. The ``engines:`` entries only override their
+        per-engine settings (timeouts), so every named entry must be inside
+        the keep-only set — a name outside it would load an engine the image
+        is meant to be unable to reach.
         """
         assert _engine_entries(settings), (
-            "The config must name the engines whose state it depends on: with "
-            "`use_default_settings: true`, an unnamed engine's state belongs "
-            "to upstream, and the named-disabled negatives below "
-            "(bing, ahmia) only work because their entries exist."
+            "The named entries carry the per-engine timeouts; without them the "
+            "kept defaults' own timeouts apply."
         )
+        keep_only = set(settings["use_default_settings"]["engines"]["keep_only"])
+        named = {entry["name"] for entry in _engine_entries(settings)}
+        assert named <= keep_only
 
 
-class TestDisabledEngines:
-    """``test_engines_configured``, inverted — bing is now the negative.
+class TestKeepOnlyEngines:
+    """The retired bing/ahmia 'listed and disabled' design, inverted.
 
-    The old assertion was ``"bing" in engine_names``, which passed on an entry
-    reading ``disabled: true``: membership in the list says nothing about
-    whether an engine runs. What matters about bing is precisely that it does
-    *not* — it blocks homelab and cloud IP ranges aggressively — so the
-    assertion is now about its state, not its presence.
+    Keep-only removes every other engine at load time, so nothing is listed
+    just to be switched off.
     """
 
-    def test_bing_is_listed_and_disabled(self, settings: dict[str, Any]) -> None:
-        entries = {entry["name"]: entry for entry in _engine_entries(settings)}
-        assert "bing" in entries, (
-            "bing must stay *listed* even though it is off: with "
-            "`use_default_settings: true`, an entry is what stops an upstream "
-            "release re-enabling it."
-        )
-        assert entries["bing"].get("disabled") is True, (
-            "bing is enabled. It blocks homelab and cloud IP ranges "
-            "aggressively, which shows up as an engine that is simply always "
-            "unresponsive."
-        )
-
-    def test_every_disabled_engine_is_disabled_for_a_reason(
-        self, settings: dict[str, Any]
-    ) -> None:
-        disabled = {
+    def test_no_engine_entry_is_disabled(self, settings: dict[str, Any]) -> None:
+        disabled = [
             entry["name"]
             for entry in _engine_entries(settings)
             if entry.get("disabled") is True
-        }
-        assert disabled == {"bing", "ahmia"}, (
-            f"Disabled engines are {sorted(disabled)}, expected "
-            "['ahmia', 'bing']. `torch` and `karmasearch` were removed on "
-            "purpose: neither module exists in the pinned release, and naming a "
-            "missing engine is not a no-op — SearXNG logs `Cannot load engine` "
-            "with a traceback at startup for each one, disabled or not. Adding "
-            "a name here is only meaningful if upstream still ships it."
+        ]
+        assert disabled == [], (
+            f"{disabled} carry `disabled: true`. Under keep_only an engine is "
+            "either kept (and enabled) or not loaded at all."
         )
+
+    def test_no_entry_names_an_engine_outside_keep_only(
+        self, settings: dict[str, Any]
+    ) -> None:
+        keep_only = set(settings["use_default_settings"]["engines"]["keep_only"])
+        outside = {
+            entry["name"]
+            for entry in _engine_entries(settings)
+            if entry["name"] not in keep_only
+        }
+        assert outside == set(), (
+            f"{sorted(outside)} are named in `engines:` but not kept; naming "
+            "an engine that keep_only removed re-adds it or logs a load error."
+        )
+
+    def test_bing_and_ahmia_are_gone(self, settings: dict[str, Any]) -> None:
+        text = _SETTINGS_PATH.read_text(encoding="utf-8")
+        assert "name: bing" not in text and "name: ahmia" not in text
+        keep_only = settings["use_default_settings"]["engines"]["keep_only"]
+        assert "bing" not in keep_only and "ahmia" not in keep_only
 
 
 # ---------------------------------------------------------------------------

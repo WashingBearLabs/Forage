@@ -1,11 +1,14 @@
 # Baked SearXNG settings for the forage-searxng image.
 #
-# `use_default_settings: true` means this file is an *overlay* on upstream's
-# searx/settings.yml, not a replacement: anything not named here keeps the
-# pinned release's default. Consumers who need more (Poppy's private-network
+# `use_default_settings` with `engines.keep_only` means this file is an
+# *overlay* on upstream's searx/settings.yml, not a replacement: anything not
+# named here keeps the pinned release's default, except the engine list, which
+# is cut down to the four Forage queries. Consumers who need more (Poppy's private-network
 # relaxations, a reverse proxy's trusted networks) mount their own overlay —
 # this file is the public baseline and deliberately relaxes nothing.
-use_default_settings: true
+use_default_settings:
+  engines:
+    keep_only: [duckduckgo, brave, startpage, mojeek]
 
 general:
   instance_name: "Forage Search"
@@ -92,19 +95,17 @@ server:
   # limiter.toml, whose default (loopback only) is what applies here. A reverse
   # proxy in front of this image adds its own network there, in its own overlay.
 
-# Engines: named entries OVERRIDE, everything else is INHERITED.
-#
-# With `use_default_settings: true` this list *merges into* upstream's — it
-# does not replace it. The running image therefore enables the full upstream
-# default set (~84 engines at the pinned digest, see /config), plus the four
-# named below, minus the named-disabled ones. Naming an entry is what holds
-# its state against upstream releases (observed live 2026-08-19: upstream
-# enabled aol and "karmasearch videos" under a moving tag); it does not
-# shrink the set. Forage is unaffected because it names its engines on every
-# query — the inherited engines answer only callers who ask for them.
-# The named-enabled set below must stay in sync with `_SEARXNG_ENGINES` in
-# pipeline/orchestrator.py; tests/test_searxng_docker.py asserts the two sets
-# are equal.
+# Engines: KEEP-ONLY. `use_default_settings.engines.keep_only` above drops every
+# upstream default engine except the four named, so the running image loads
+# exactly those four (see /config) and no other engine exists to be reached:
+# not through a `!bang` in the query, not through a direct call to the
+# container with its own `engines=` parameter. The named entries below still
+# merge over the kept defaults; here they only set per-engine timeouts.
+# Upstream releases that add engines cannot change what this image loads.
+# The keep_only list must stay in sync with `SEARXNG_ENGINES` in
+# pipeline/search_providers/searxng.py (aliased as `_SEARXNG_ENGINES` in
+# pipeline/orchestrator.py); tests/test_searxng_docker.py asserts the sets are
+# equal, and the CI smoke asserts the running image honours the file.
 engines:
   # --- Enabled: reliable general search engines ---
   - name: duckduckgo
@@ -123,23 +124,6 @@ engines:
     engine: mojeek
     disabled: false
     timeout: 5
-
-  # --- Disabled: unreliable or problematic engines ---
-  # bing aggressively blocks homelab and cloud IP ranges; ahmia is a Tor hidden
-  # service index, not general web search. They are listed rather than omitted
-  # so a future `use_default_settings` release cannot quietly re-enable them.
-  #
-  # `torch` and `karmasearch` used to be listed here too and are gone: neither
-  # module exists in the pinned release any more, and naming a missing engine
-  # is not a no-op — SearXNG logs `Cannot load engine` with a traceback at
-  # startup for each one, whether or not it is disabled. Disabling an engine
-  # that cannot be loaded protects nothing and buries the log.
-  - name: bing
-    engine: bing
-    disabled: true
-  - name: ahmia
-    engine: ahmia
-    disabled: true
 
 outgoing:
   request_timeout: 10
