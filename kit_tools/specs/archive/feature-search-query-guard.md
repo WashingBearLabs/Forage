@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: search-query-guard
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T2.2 — Forage hardening (search cost and policy integrity)"
@@ -12,6 +12,7 @@ epic_seq: 1
 epic_final: false
 created: 2026-11-30
 updated: 2026-11-30
+completed: 2026-11-30
 ---
 
 # Feature Spec: Search Query Guard — SearXNG Syntax Is Text, Not Control
