@@ -1369,6 +1369,28 @@ class TestSearxngProviderFailures:
             assert record.exc_info is None
 
 
+class TestSearxngRedirectPin:
+    """Pin (not new behaviour): a SearXNG 3xx is a hard_error before any body read."""
+
+    @pytest.mark.asyncio()
+    @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+    async def test_redirect_maps_to_hard_error_without_body_read(
+        self, status: int
+    ) -> None:
+        stream = ChunkStream([b"unread"])
+        response = httpx.Response(
+            status, headers={"location": "https://elsewhere.invalid/"}, stream=stream
+        )
+        with client_patch(_SEARXNG_CLIENT, response=response):
+            outcome = await SearxngProvider().search("q", 3)
+        assert isinstance(outcome, ProviderFailure)
+        assert (outcome.failure_class, outcome.detail) == (
+            "hard_error",
+            f"http_{status}",
+        )
+        assert not stream.chunks_yielded
+
+
 class TestSearxngProviderOrigin:
     """Contract point 7 — the only endpoint-shaped value the seam exposes."""
 

@@ -1653,6 +1653,9 @@ def _provider_token(value: str, *, fallback: str) -> str:
     return value if _PROVIDER_TOKEN_RE.fullmatch(value) else fallback
 
 
+_SEARXNG_REDIRECT_DETAIL_RE = re.compile(r"http_3\d\d")
+
+
 def _log_provider_failure(provider: str, failure_class: str, detail: str) -> None:
     logger.warning(
         "search_provider_failed provider=%s failure_class=%s detail=%s",
@@ -1749,6 +1752,14 @@ async def _query_provider_chain(
             _log_provider_failure(name, failure.failure_class, failure.detail)
             if legacy_codes and index == len(chain) - 1:
                 raise _searxng_pipeline_error(provider, failure, request_id=request_id)
+            if (
+                provider.name == SEARXNG_PROVIDER_NAME
+                and failure.failure_class == "hard_error"
+                and _SEARXNG_REDIRECT_DETAIL_RE.fullmatch(failure.detail)
+            ):
+                # A SearXNG redirect is a terminal anomaly (misconfigured or
+                # abused companion): stop all traversal, never reach paid.
+                break
             continue
 
         return _ServedChain(

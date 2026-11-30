@@ -2765,6 +2765,26 @@ written over `contract.py`, never by reverting the working tree. `contract/opena
 anchor moved (`9e17c913…` → `8fa753be…`), and `tests/golden/contract_1_6_0.json` was added beside
 the frozen `contract_1_5_0.json`. Not replayed to Poppy.
 
+### The sixty-sixth rotation: a SearXNG redirect stops the chain (`search-query-guard` US-002)
+
+`_query_provider_chain` in `pipeline/orchestrator.py` breaks out of traversal when a failure comes
+from the provider named `SEARXNG_PROVIDER_NAME` (name token, never `isinstance`), has class
+`hard_error` and a post-guard detail matching `http_3\d\d`. The rule sits after the legacy
+single-SearXNG raise, so that chain still yields `searxng_error`; a multi-provider chain yields the
+existing `search_unavailable` (`searxng: hard_error`). `fallback_fired` and `paid_calls` stay
+unchanged. The `Location` header is never read or logged. **Not** a text-sanitization change; no
+contract change. `orchestrator.py` is the only hashed file that moves.
+
+| State | Revision (default, `config.yaml`, `bench/config.yaml`) |
+|---|---|
+| Before / `orchestrator.py` reverted read-only (= all-reverted control) | `e61c960e3adfb09fd7c4cf816f2bc257856cc8e0c0dfd3db156a0aea8fb86fb2` |
+| After | `752ec92bf16c9dcc2e53747f49bc9ac09bcf512eeca5722cb6947b4665f46d52` |
+
+Not replayed to Poppy.
+
+**Release notes (next version).** Upgrade note: an operator whose `SEARXNG_URL` redirects (http → https, a trailing-slash 301) used to get silent paid fallback on every query, and now gets a loud search-unavailable error (invariant 5). Remedy: check `SEARXNG_URL` for a redirecting base
+(`kit_tools/docs/TROUBLESHOOTING.md`).
+
 ### GPU validation on thelab: US-001 smoke and latency (`gpu-validation` US-001, 2026-10-09)
 
 No rotation. This is an owner-gate measurement of the `main` image at `2c9b28f`

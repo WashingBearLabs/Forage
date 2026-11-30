@@ -3554,6 +3554,102 @@ class TestChainTraversal:
             for m in messages
         )
 
+    @staticmethod
+    def _redirect(name: str, paid: bool = False) -> FakeSearchProvider:
+        return FakeSearchProvider(
+            name=name,
+            paid=paid,
+            outcome=ProviderFailure(
+                provider_name=name, failure_class="hard_error", detail="http_302"
+            ),
+        )
+
+    async def test_searxng_redirect_stops_chain_before_paid(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        searxng = self._redirect("searxng")
+        brave = FakeSearchProvider(
+            name="brave",
+            paid=True,
+            outcome=ProviderSearchResult(
+                provider_name="brave", results=[], unresponsive_engines=[]
+            ),
+        )
+        metrics = RecordingSearchMetrics()
+        with (
+            caplog.at_level(logging.WARNING, logger="pipeline.orchestrator"),
+            pytest.raises(PipelineError) as exc_info,
+        ):
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[searxng, brave],
+                search_metrics=metrics,
+                config=_SAMPLE_CONFIG,
+            )
+        assert exc_info.value.error == "search_unavailable"
+        assert exc_info.value.reason == "searxng: hard_error"
+        assert brave.calls == []
+        assert metrics.paid_calls == 0
+        assert metrics.fallback_fired == 0
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("provider=searxng" in m and "detail=http_302" in m for m in messages)
+        assert not any("location" in m.lower() for m in messages)
+
+    async def test_non_searxng_redirect_still_advances(self) -> None:
+        first = self._redirect("custom")
+        second = FakeSearchProvider(
+            name="brave",
+            paid=True,
+            outcome=ProviderSearchResult(
+                provider_name="brave", results=[], unresponsive_engines=[]
+            ),
+        )
+        await run_search_pipeline(
+            _make_search_request(),
+            providers=[first, second],
+            config=_SAMPLE_CONFIG,
+        )
+        assert len(second.calls) == 1
+
+    async def test_searxng_non_redirect_failures_still_advance(self) -> None:
+        cases: list[tuple[FailureClass, str]] = [
+            ("timeout", "timeout"),
+            ("rate_limited", "http_429"),
+            ("hard_error", "http_500"),
+        ]
+        for failure_class, detail in cases:
+            first = FakeSearchProvider(
+                name="searxng",
+                paid=False,
+                outcome=ProviderFailure(
+                    provider_name="searxng",
+                    failure_class=failure_class,
+                    detail=detail,
+                ),
+            )
+            second = FakeSearchProvider(
+                name="brave",
+                paid=True,
+                outcome=ProviderSearchResult(
+                    provider_name="brave", results=[], unresponsive_engines=[]
+                ),
+            )
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[first, second],
+                config=_SAMPLE_CONFIG,
+            )
+            assert len(second.calls) == 1, detail
+
+    async def test_legacy_single_searxng_redirect_keeps_searxng_error(self) -> None:
+        with pytest.raises(PipelineError) as exc_info:
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[self._redirect("searxng")],
+                config=_SAMPLE_CONFIG,
+            )
+        assert exc_info.value.error == "searxng_error"
+
     async def test_search_unavailable_reason_is_chain_order_provider_errors(
         self,
     ) -> None:

@@ -843,11 +843,12 @@ were recorded at their implementation boundaries:
 | `inference-surface` US-003 | `02f7abcf…` | Sixty-third, **not a sanitization-behaviour change at shipped defaults**: only `orchestrator.py` moves (active device in `cache_policy_fingerprint`, step 8 skips the write if it changed). A read-only reversal against `3acbb81` reproduces `2384820b…` under default, `config.yaml` and `bench/config.yaml`. The `device@cuda` revision input is a no-rotation for cpu (`sanitizer_revision.py` is unhashed); cuda is `280511c1…`. |
 | `gpu-validation` US-005 | `a9beacbc…` | Sixty-fourth, **not a sanitization-behaviour change**: only `contract.py` moves (the 1.5.0 entry is finalised with its consumer note: 1.4.0 and 1.5.0 are taken together). A read-only whole-file reversal against `c8f198a` reproduces `02f7abcf…` under default, `config.yaml` and `bench/config.yaml`; cuda `280511c1…` → `cff06f97…`. |
 | `extract-route-env` | `e61c960e…` | Sixty-fifth, **not a sanitization-behaviour change**: only `contract.py` moves (contract `1.6.0`: `/extract`'s 404 gains `error: route_disabled`, `/health` capabilities gains `extract_route`). A read-only whole-file reversal against `HEAD` reproduces `a9beacbc…` under default, `config.yaml` and `bench/config.yaml`; cuda `cff06f97…` → `a9ed1b4a…`. `extraction_limits.py` (the `FORAGE_EXTRACT_ROUTE_ENABLED` override) and `retrieval_app.py` are not hashed. |
+| `search-query-guard` US-002 | `752ec92b…` | Sixty-sixth, **not a text-sanitization change**: only `orchestrator.py` moves (a SearXNG `hard_error` `http_3xx` stops chain traversal). A read-only whole-file reversal reproduces `e61c960e…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.
 
-**Forty-three of the sixty-five rotations changed no sanitization policy or algorithm at shipped defaults; the
+**Forty-four of the sixty-six rotations changed no sanitization policy or algorithm at shipped defaults; the
 fifteenth, sixteenth, eighteenth and nineteenth (`hardening-search-sanitization`
 US-001, US-002, US-003 and its validation fix) and the twenty-seventh
 through thirtieth (`hardening-hostname-and-config` US-001, US-007, US-002 and US-005),

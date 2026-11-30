@@ -787,6 +787,12 @@ env override (`FORAGE_EXTRACT_ROUTE_ENABLED`, `pipeline/extraction_limits.py`), 
 the `extract_route` capability and the two-worker memory rule (`retrieval_app.py`) are not
 hashed. Old cache keys invalidate. Not replayed to Poppy. Full values: `docs/bootstrap-notes.md`.
 
+The sixty-sixth rotation is `e61c960e…` → `752ec92b…` for `search-query-guard` US-002 —
+**not a text-sanitization change**: a SearXNG `hard_error` `http_3xx` stops chain traversal
+(name-keyed, after the legacy raise). Only `pipeline/orchestrator.py` moves; a read-only whole-file
+reversal reproduces `e61c960e…` under default, `config.yaml` and `bench/config.yaml`. Not replayed
+to Poppy. Full values: `docs/bootstrap-notes.md`.
+
 ## Session Scratchpad
 
 After completing significant work (feature, bug fix, refactor, investigation, decision), append a note to `kit_tools/SESSION_SCRATCH.md`:

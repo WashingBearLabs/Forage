@@ -69,6 +69,17 @@ request-body size. `retrieve.policy_suffix_trusted_skip` separately counts
 wildcard-caused trusted **and verified** resolutions; review those suffixes if it
 rises unexpectedly.
 
+### Search fails with `searxng: hard_error` (redirecting `SEARXNG_URL`)
+
+**Symptom:** search fails with `searxng: hard_error`; the log shows
+`search_provider_failed provider=searxng failure_class=hard_error detail=http_30x`.
+
+**Cause:** SearXNG answered with a 3xx. Forage does not follow redirects and treats one as a
+terminal anomaly: the chain stops and no paid provider is tried. Upgrade note: an operator whose `SEARXNG_URL` redirects (http → https, a trailing-slash 301) used to get silent paid fallback on every query, and now gets a loud search-unavailable error (invariant 5).
+
+**Remedy:** check `SEARXNG_URL` for a redirecting base (http instead of https, a missing trailing
+slash) and point it at the final URL.
+
 ### Immediate checks
 
 Forage is one FastAPI container with four dependencies (SearXNG, Valkey, the Hugging Face

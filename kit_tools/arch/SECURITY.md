@@ -740,6 +740,15 @@ construction — `content_kind` is a `Literal` validated on the way out, and `da
 filtered to a strict `YYYY-MM-DD` calendar date or `None`, so neither can carry free text
 (GOVERNANCE ruling 19 is why they need no scan).
 
+### Accepted residuals: SearXNG fallback shapes (`search-query-guard`)
+
+None of these is SearXNG control syntax; each can still produce the unresponsive-engines shape and
+so paid fallback. They are accepted, not fixed.
+
+- **Engine-level bang syntax** inside an engine's own query language.
+- **SearXNG suspending an engine** after its own errors.
+- **Queries an engine rejects.**
+
 ### Observed absences (for the owner to rule on)
 
 The exploration found no source that either accepts or rejects these. They are listed so that a decision can be recorded, not because one has been made.
