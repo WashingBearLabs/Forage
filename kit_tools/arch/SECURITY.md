@@ -231,6 +231,13 @@ the mechanisms above addresses these; each remains open:
   `suspicious` only, and on the `trusted` tier stage 3 is skipped, so nothing else looks.
 - Stage-3 normalisation is deferred: Prompt Guard sees un-normalised text, and character
   tricks are known to evade it.
+- Charset-choice coverage loss (`extraction-fidelity` US-001): an **unlabelled** page that is
+  mostly UTF-8 with one invalid byte decodes as cp1252 (the WHATWG default), so non-Latin text
+  becomes Latin mojibake throughout, where it used to decode as UTF-8 with one U+FFFD. An attacker
+  can force it by appending one byte (`tests/test_html_decoding.py::TestPrecedence::
+  test_one_stray_byte_makes_an_unlabelled_page_cp1252`). Scanning and serving use the same string,
+  so there is no scan/serve differential, but Stage 3 loses coverage of the non-Latin text.
+  Labelled pages are unaffected; accepted.
 - Stage-1 `extract_html` cost on element-dense pages (roughly 150 s at 10 MB), a
   CPU-exhaustion exposure on `/retrieve` filed separately on 2026-10-06.
 

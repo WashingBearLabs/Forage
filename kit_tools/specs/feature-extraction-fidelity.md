@@ -248,6 +248,12 @@ without the streaming change.
 
 ## Implementation Notes
 
+### US-001 (implementer)
+- Preflight: all 28 corpus files valid UTF-8; drivers send `charset=utf-8`. Header step decides every corpus record.
+- Rotation `752ec92b…` → `d0e548b7…`; stage1 alone reverted `01a0f3f7…`, orchestrator alone `6acd24e8…`; all-reverted control `752ec92b…` under all three configs. Details in `docs/bootstrap-notes.md`.
+- Frame layout is now `[has_url:1][url_length:4][label_length:1][label][url][body]`.
+- Fidelity divergences, the ISO-2022-JP exclusion, the comment-opener limitation and the one-stray-byte residual are recorded in `docs/bootstrap-notes.md`; the residual is also in SECURITY.md.
+
 ## Refinement Notes
 
 ### Research Findings

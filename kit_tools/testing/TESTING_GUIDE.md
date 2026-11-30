@@ -304,7 +304,7 @@ test_mapping:
   "pipeline/config_overlay.py": "tests/test_config_overlay.py"
   "pipeline/bounded_body.py": "tests/test_bounded_body.py"
   "pipeline/provider_transport.py": "tests/test_provider_transport.py"
-  "pipeline/stage1_extraction.py": ["tests/test_stage1_extraction.py", "tests/test_inline_scan_form.py", "tests/test_visibility_pass.py", "tests/test_corpus_gate.py"]
+  "pipeline/stage1_extraction.py": ["tests/test_stage1_extraction.py", "tests/test_html_decoding.py", "tests/test_inline_scan_form.py", "tests/test_visibility_pass.py", "tests/test_corpus_gate.py"]
   "pipeline/stage1_pdf.py": "tests/test_stage1_pdf.py"
   "pipeline/pdf_subprocess.py": "tests/test_stage1_pdf.py"
   "pipeline/stage1_upload.py": "tests/test_app.py"

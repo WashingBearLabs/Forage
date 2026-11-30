@@ -2785,6 +2785,50 @@ Not replayed to Poppy.
 **Release notes (next version).** Upgrade note: an operator whose `SEARXNG_URL` redirects (http → https, a trailing-slash 301) used to get silent paid fallback on every query, and now gets a loud search-unavailable error (invariant 5). Remedy: check `SEARXNG_URL` for a redirecting base
 (`kit_tools/docs/TROUBLESHOOTING.md`).
 
+### The sixty-seventh rotation: fetched HTML decoded from a closed label table (`extraction-fidelity` US-001)
+
+**A sanitization-behaviour-changing rotation for non-UTF-8 pages.**
+`pipeline/stage1_extraction.py` gains `resolve_charset_label` (the header's `charset=`, first 1024
+characters, resolved through the closed `_HTML_CHARSET_LABELS` table to a canonical Python codec or
+`None`) and `decode_html_bytes` (BOM, header label, `<meta>` prescan over the first 1024 bytes with
+comments skipped, strict UTF-8, then cp1252; never latin-1; never statistical detection, never
+raises). `orchestrator.py` no longer decodes: both `/retrieve` HTML paths pass the body and the
+resolved label into `extract_html_and_scan_bytes` (in-thread) or
+`extract_html_bytes_in_subprocess` (worker; the frame carries the label, the child re-validates it
+against the table's values). No response shape change, no contract bump (GOVERNANCE ruling (m)).
+
+| State | Revision (default, `config.yaml`, `bench/config.yaml`) |
+|---|---|
+| Before / both files reverted read-only (= all-reverted control) | `752ec92bf16c9dcc2e53747f49bc9ac09bcf512eeca5722cb6947b4665f46d52` |
+| `stage1_extraction.py` reverted alone | `01a0f3f73137abe8c03192be049fba008fee7fbfbfa9eb07c349abfad0a62925` |
+| `orchestrator.py` reverted alone | `6acd24e85118d537c07ac207dda26b0cba6f792e07642823df6ca6d81bfe72a3` |
+| After | `d0e548b78340d2a5a3a6e9d439bf25d1717f5c5d5739c0376c80993b95f4e5b9` |
+
+Controls were computed on a temporary copy of the tree with `git show HEAD:<file>` written over the
+copy, never by reverting the working tree. `html_subprocess.py` is not hashed.
+
+**Preflight (measured).** All 28 files under `tests/corpus/attacks/` and `tests/corpus/benign/` are
+valid UTF-8, and `scripts/corpus/drivers.py` sends `text/html; charset=utf-8`, so the header step
+decides every corpus record; the `<meta>`, strict-UTF-8 and default steps have unit-fixture
+coverage only (`tests/test_html_decoding.py`).
+
+**Decisions and limitations.**
+- ISO-2022-JP is deliberately excluded though WHATWG supports it: a stateful 7-bit escape encoding
+  (the UTF-7 risk class) on rare pages. `utf-7`, `hz`, `utf-8-sig`, `unicode_escape`, `idna` and the
+  rest resolve to `None` and fall through.
+- Python codecs differ from the WHATWG decoders only on bytes WHATWG leaves undefined (cp1252
+  0x81/0x8D/0x8F/0x90/0x9D and the same gaps in cp1250 and cp1253-1258 become U+FFFD where WHATWG
+  emits C1 controls; cp932 maps 0xA0 and 0xFD-0xFF to private-use characters). U+FFFD is the safer
+  result. Exact equivalence is not claimed.
+- A `<!--` inside a quoted attribute value is treated as a comment opener by the prescan (the full
+  WHATWG prescan would not); this can only change which label is chosen.
+- A UTF-16 page above the worker threshold: the byte threshold is unchanged and the decoded text may
+  be half the byte length.
+- Known change: an unlabelled mostly-UTF-8 page with one invalid byte now decodes as cp1252 (it was
+  UTF-8 with one U+FFFD). Pinned by a fixture; accepted residual in `kit_tools/arch/SECURITY.md`.
+
+Not replayed to Poppy.
+
 ### GPU validation on thelab: US-001 smoke and latency (`gpu-validation` US-001, 2026-10-09)
 
 No rotation. This is an owner-gate measurement of the `main` image at `2c9b28f`

@@ -48,7 +48,7 @@ from pipeline.extraction_limits import (
 )
 from pipeline.html_subprocess import (
     HTMLExtractionError,
-    extract_html_and_scan,
+    extract_html_and_scan_bytes,
     extract_html_bytes_in_subprocess,
 )
 from pipeline.pdf_subprocess import (
@@ -70,7 +70,11 @@ from pipeline.search_providers.searxng import (
     SEARXNG_PROVIDER_NAME,
     SearxngProvider,
 )
-from pipeline.stage1_extraction import ExtractionResult, extract_html
+from pipeline.stage1_extraction import (
+    ExtractionResult,
+    extract_html,
+    resolve_charset_label,
+)
 from pipeline.stage1_pdf import (
     PDFEncryptedError,
     PDFExtractionError,
@@ -626,6 +630,7 @@ async def run_retrieve_pipeline(
                         request.url,
                         settings.max_extracted_characters,
                         extraction_settings,
+                        resolve_charset_label(fetch_result.content_type),
                     )
                 ) as html_worker:
                     try:
@@ -647,17 +652,16 @@ async def run_retrieve_pipeline(
                             request_id=request_id,
                         ) from exc
             else:
-                html_text = fetch_result.response_body.decode("utf-8", errors="replace")
                 async with completed_thread(
                     asyncio.to_thread(
-                        extract_html_and_scan,
-                        html_text,
+                        extract_html_and_scan_bytes,
+                        fetch_result.response_body,
+                        resolve_charset_label(fetch_result.content_type),
                         request.url,
                         settings.max_extracted_characters,
                     )
                 ) as html_thread:
                     extraction, page_scan = html_thread.result()
-                del html_text
             extra_scans = (page_scan,) if page_scan is not None else ()
         # The three post-stage-1 scalars leave the fetch result here, so the
         # body and its decoded copy go with the slot: a request parked on the

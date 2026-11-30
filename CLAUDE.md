@@ -793,6 +793,16 @@ The sixty-sixth rotation is `e61c960e…` → `752ec92b…` for `search-query-gu
 reversal reproduces `e61c960e…` under default, `config.yaml` and `bench/config.yaml`. Not replayed
 to Poppy. Full values: `docs/bootstrap-notes.md`.
 
+The sixty-seventh rotation is `752ec92b…` → `d0e548b7…` for `extraction-fidelity` US-001 —
+**a sanitization-behaviour-changing rotation for non-UTF-8 pages**: fetched HTML is decoded from a
+closed WHATWG-subset label table (BOM, header `charset=`, `<meta>` prescan, strict UTF-8, cp1252)
+at one shared site, `decode_html_bytes`, inside the worker thread or child on both paths. Two
+hashed files move (`stage1_extraction.py`, `orchestrator.py`), each reverted alone
+(`01a0f3f7…`, `6acd24e8…`) with an all-reverted control reproducing `752ec92b…` under
+default, `config.yaml` and `bench/config.yaml`. An unlabelled page with one invalid byte now decodes
+as cp1252 (accepted residual, `kit_tools/arch/SECURITY.md`). Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
+
 ## Session Scratchpad
 
 After completing significant work (feature, bug fix, refactor, investigation, decision), append a note to `kit_tools/SESSION_SCRATCH.md`:
