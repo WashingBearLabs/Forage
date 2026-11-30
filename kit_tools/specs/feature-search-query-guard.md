@@ -104,23 +104,23 @@ cost and policy fix for the syntax vector with no orchestrator change.
   `tests/test_search_pipeline_pins.py`.
 
 **Acceptance Criteria:**
-- [ ] `neutralize_searxng_query` wraps every non-whitespace token starting with `!`, `<` or `:`
+- [x] `neutralize_searxng_query` wraps every non-whitespace token starting with `!`, `<` or `:`
       in double quotes, and leaves every other character unchanged, whitespace included
-- [ ] No token of the outbound `q` satisfies any vendored SearXNG predicate, for a table that
+- [x] No token of the outbound `q` satisfies any vendored SearXNG predicate, for a table that
       includes `<1 q`, `q <850`, `!!`, `!! q`, `!!w q`, `!ahmia q`, `q !bing`, `:en q`,
       `C# !important`, `<html> tag`, `a\t!b\nc`, `a !b`, `a　<1`, `"!x"`, `!x"y` and a
       query made only of modifiers
-- [ ] The outbound `q` is truncated *after* neutralisation, and no truncation offset of any
+- [x] The outbound `q` is truncated *after* neutralisation, and no truncation offset of any
       table entry yields a token that satisfies a vendored predicate
-- [ ] A property test over random queries drawn from an alphabet including `!`, `<`, `:`, `"`,
+- [x] A property test over random queries drawn from an alphabet including `!`, `<`, `:`, `"`,
       ASCII and Unicode whitespace finds no escaping token (fixed seed, at least 10 000 cases)
-- [ ] A query with no `!`/`<`/`:`-initial token is sent byte-identical to today's (pinned)
-- [ ] The paid Brave provider's outbound query is unchanged (pinned)
-- [ ] `derive_sanitizer_revision()` is unchanged by this story (measured, recorded in
+- [x] A query with no `!`/`<`/`:`-initial token is sent byte-identical to today's (pinned)
+- [x] The paid Brave provider's outbound query is unchanged (pinned)
+- [x] `derive_sanitizer_revision()` is unchanged by this story (measured, recorded in
       Implementation Notes)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: A SearXNG redirect stops the chain
 
