@@ -194,26 +194,26 @@ independent of US-001.
   applies after policy has shaped the chain.
 
 **Acceptance Criteria:**
-- [ ] (Pin) SearXNG answering 301/302/303/307/308 yields
+- [x] (Pin) SearXNG answering 301/302/303/307/308 yields
       `ProviderFailure("hard_error", "http_<code>")` before any body read
-- [ ] On a SearXNG → paid Brave chain, a SearXNG 3xx gives the existing search-unavailable
+- [x] On a SearXNG → paid Brave chain, a SearXNG 3xx gives the existing search-unavailable
       outcome, with zero paid calls, `fallback_fired` unchanged and the failure listed in
       `provider_errors`
-- [ ] A non-SearXNG provider returning `http_302` still advances the chain (name-keyed rule)
-- [ ] On the legacy single-SearXNG chain, a 3xx still produces today's `searxng_error`
+- [x] A non-SearXNG provider returning `http_302` still advances the chain (name-keyed rule)
+- [x] On the legacy single-SearXNG chain, a 3xx still produces today's `searxng_error`
       outcome (pinned unchanged)
-- [ ] Non-3xx SearXNG failures (timeout, 429, 5xx, the unresponsive-engines shape) still advance
+- [x] Non-3xx SearXNG failures (timeout, 429, 5xx, the unresponsive-engines shape) still advance
       exactly as before, and the six `8e449fc` captures are byte-identical
-- [ ] The rule sits after the legacy raise and tests the post-guard `failure.detail`
-- [ ] `kit_tools/arch/SECURITY.md` records the three accepted residuals from Out of Scope
-- [ ] No code path reads or logs the response's `Location` header (asserted on the log capture
+- [x] The rule sits after the legacy raise and tests the post-guard `failure.detail`
+- [x] `kit_tools/arch/SECURITY.md` records the three accepted residuals from Out of Scope
+- [x] No code path reads or logs the response's `Location` header (asserted on the log capture
       of the 3xx test)
-- [ ] The rotation is measured and recorded in `docs/bootstrap-notes.md`, the CLAUDE.md
+- [x] The rotation is measured and recorded in `docs/bootstrap-notes.md`, the CLAUDE.md
       narrative and the GOTCHAS rotation table, with the upgrade note
-- [ ] TROUBLESHOOTING has the redirecting-`SEARXNG_URL` entry in its existing format
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] TROUBLESHOOTING has the redirecting-`SEARXNG_URL` entry in its existing format
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: The companion SearXNG loads only the engines Forage queries
 
