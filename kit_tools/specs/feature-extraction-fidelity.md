@@ -6,7 +6,7 @@ session_ready: true
 depends_on: []
 vision_ref: "T2.2 — Forage hardening (stage 1 reads what a browser renders)"
 type: epic-child
-size: M
+size: L
 epic: forage-web-fidelity
 epic_seq: 2
 epic_final: false
