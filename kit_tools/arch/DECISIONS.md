@@ -1310,3 +1310,38 @@ behaviour and needs its own decision. Precedence for `extract_route_enabled` is
 `sanitizer_revision` rotation: `retrieval_app.py` and `pipeline/config_overlay.py` are not hashed.
 
 **Source:** `kit_tools/specs/archive/feature-config-overlay.md`.
+
+### 2026-11-30: Web fidelity: what was deferred and declined (2026-11-30)
+
+**Context:** The `forage-web-fidelity` epic compared Forage with sharp-search (`ba28252`) and built
+what the comparison justified: SearXNG query neutralisation, a closed WHATWG decode table,
+`upstream_status`/`challenge_signals` on `/retrieve` (contract 1.7.0), an exact redirect bound and the
+retrieval scorecard. It also considered eight ideas and built none of them. They are recorded here,
+with the clarification answers copied in, so they are not rediscovered and re-argued.
+
+**Decision:** Eight items, each with its decision:
+1. **TLS fingerprint impersonation (`curl_cffi`): deferred.** It is the biggest lever on
+   bot-protected sites (sharp-search reports 66% on its 64-site set). It would also mean a fetcher
+   rewrite (DNS pin via curl `CONNECT_TO`, bounded body reads, Forage's own decompression), a native
+   wheel in the supply chain, and a policy step toward evading detection. Decide from the US-005
+   baseline; if pursued, it gets its own epic.
+2. **The sparse-page challenge heuristic: deferred.** It fired on an ordinary short blog post in
+   validation. Decide from the baseline's `silent_miss` and `body_chars` data.
+3. **JavaScript challenge solver: declined.** Executing untrusted page scripts, even sandboxed, is
+   the attack surface Forage exists to avoid.
+4. **Link-preview User-Agent fallback: declined.** It gets content by pretending to be
+   Slack/iMessage. That is a policy question, and it is brittle.
+5. **SearXNG answers/infoboxes: declined for now.** New attacker-controlled text on a new response
+   field, for modest value.
+6. **Per-start SearXNG secret: declined.** It contradicts the companion Dockerfile's recorded "no
+   entrypoint wrapper, no forked code" and "a missing secret is a hard start failure" decisions.
+7. **Offset paging of long pages: declined.** It would mean extracting and scanning past
+   `max_extracted_characters`, against the PromptGuard budget, and the consumer can already slice the
+   served text.
+8. **An MCP adapter inside Forage: declined.** An adapter is a consumer and belongs outside this repo.
+
+**Consequences:** Items 1 and 2 are open and are decided from the US-005 baseline data; the other six
+need a new decision here to reopen. No code, contract or `sanitizer_revision` change.
+
+**Source:** `kit_tools/specs/epic-forage-web-fidelity.md` and its wrapper's Notes;
+`kit_tools/specs/feature-retrieval-scorecard.md` US-004; sharp-search at `ba28252`.
