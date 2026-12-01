@@ -30,7 +30,7 @@ from tests.fakes import (
     make_stream_cm,
     record_decompressors,
 )
-from url_validator import BlockedDomainError, PrivateIPError
+from url_validator import BlockedDomainError, PrivateIPError, validate_url
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -302,6 +302,93 @@ class TestRedirectTracking:
                 "https://example.com/start",
                 max_redirects=3,
             )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("max_redirects", "redirects", "ok"),
+        [
+            (5, 5, True),
+            (5, 6, False),
+            (1, 1, True),
+            (1, 2, False),
+            (0, 0, True),
+            (0, 1, False),
+        ],
+    )
+    async def test_redirect_bound_is_exact(
+        self, max_redirects: int, redirects: int, ok: bool
+    ) -> None:
+        responses = [
+            _make_redirect(f"https://example.com/hop{i + 1}") for i in range(redirects)
+        ]
+        responses.append(_make_response(content=b"Final"))
+        validated: list[str] = []
+        real_validate = validate_url
+
+        async def _spy(url: str, blocked: Any = None) -> tuple[str, str]:
+            validated.append(url)
+            return await real_validate(url, blocked)
+
+        with (
+            patch(
+                "url_validator.socket.getaddrinfo",
+                return_value=_fake_addrinfo(),
+            ),
+            patch(
+                "httpx.AsyncClient.stream",
+                side_effect=_stream_side_effect(*responses),
+            ),
+            patch("pipeline.stage5_url_audit.validate_url", side_effect=_spy),
+        ):
+            if not ok:
+                with pytest.raises(TooManyRedirectsError):
+                    await fetch_url(
+                        "https://example.com/hop0", max_redirects=max_redirects
+                    )
+                # The over-limit Location is never validated.
+                assert validated == [
+                    f"https://example.com/hop{i}" for i in range(max_redirects + 1)
+                ]
+                return
+            result = await fetch_url(
+                "https://example.com/hop0", max_redirects=max_redirects
+            )
+        assert result.status_code == 200
+        assert result.response_body == b"Final"
+        assert result.final_url == f"https://example.com/hop{redirects}"
+        assert result.redirect_chain == [
+            f"https://example.com/hop{i}" for i in range(redirects)
+        ]
+        assert validated == [
+            f"https://example.com/hop{i}" for i in range(redirects + 1)
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("max_redirects", [0, 1, 5])
+    async def test_redirect_without_location_is_final(self, max_redirects: int) -> None:
+        """A 3xx with no Location is final at any hop; status is reported."""
+        hops = [
+            _make_redirect(f"https://example.com/h{i + 1}")
+            for i in range(max_redirects)
+        ]
+        hops.append(_make_response(status_code=302, content=b"gone", headers={}))
+        with (
+            patch(
+                "url_validator.socket.getaddrinfo",
+                return_value=_fake_addrinfo(),
+            ),
+            patch(
+                "httpx.AsyncClient.stream",
+                side_effect=_stream_side_effect(*hops),
+            ),
+        ):
+            result = await fetch_url(
+                "https://example.com/h0", max_redirects=max_redirects
+            )
+        assert result.status_code == 302
+        assert result.status_code != 0
+        assert result.final_url == f"https://example.com/h{max_redirects}"
+        assert len(result.redirect_chain) == max_redirects
 
     @pytest.mark.asyncio
     async def test_redirect_to_private_ip_rejected(self) -> None:

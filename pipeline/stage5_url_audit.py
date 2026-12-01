@@ -135,16 +135,12 @@ async def fetch_url(
     # always find system CA certs on all OpenSSL/Debian combinations.
     ssl_context = ssl.create_default_context()
 
-    response_body = b""
-    final_status_code = 0
-    final_content_type = ""
-
     async with httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
         verify=ssl_context,
     ) as client:
-        for hop in range(max_redirects + 1):
+        while True:
             # Validate the current URL against RFC1918 + blocklist
             # and capture the resolved IP for DNS pinning
             resolved_ip, hostname = await validate_url(current_url, blocked_domains)
@@ -189,21 +185,24 @@ async def fetch_url(
                 headers=headers,
                 extensions={"sni_hostname": hostname},
             ) as response:
-                if response.is_redirect:
+                location = response.headers.get("location", "")
+                if response.is_redirect and location:
+                    # Bound check BEFORE the append and before ``current_url``
+                    # is reassigned: the over-limit Location is never passed
+                    # to validate_url, resolved or connected to.
+                    if len(redirect_chain) >= max_redirects:
+                        raise TooManyRedirectsError(
+                            f"Exceeded {max_redirects} redirects for URL: {url}"
+                        )
                     redirect_chain.append(current_url)
-                    location = response.headers.get("location", "")
-                    if location:
-                        # Resolve relative redirects
-                        current_url = urljoin(current_url, location)
-                        if hop == max_redirects - 1:
-                            raise TooManyRedirectsError(
-                                f"Exceeded {max_redirects} redirects for URL: {url}"
-                            )
-                        # Exit streaming context without reading body.
-                        # Closes the connection, discarding any body the
-                        # server is sending — no bytes are buffered.
-                        continue
-                    # No Location header — fall through and treat as final.
+                    # Resolve relative redirects
+                    current_url = urljoin(current_url, location)
+                    # Exit streaming context without reading body.
+                    # Closes the connection, discarding any body the
+                    # server is sending — no bytes are buffered.
+                    continue
+                # A 3xx without Location is final at any hop (its URL is not
+                # appended to the chain).
 
                 # Final response (non-redirect, or redirect with no Location).
                 # Fast-reject on Content-Length before reading any body bytes.
@@ -231,19 +230,15 @@ async def fetch_url(
                         f"Response body exceeds "
                         f"{max_content_bytes} bytes for URL: {url}"
                     ) from None
-                final_status_code = response.status_code
-                final_content_type = response.headers.get("content-type", "")
-                break
-
-    source_domain = urlparse(url).netloc
-    final_domain = urlparse(current_url).netloc
-    domain_changed = bool(redirect_chain) and source_domain != final_domain
-
-    return FetchResult(
-        final_url=current_url,
-        redirect_chain=redirect_chain,
-        domain_changed_on_redirect=domain_changed,
-        response_body=response_body,
-        content_type=final_content_type,
-        status_code=final_status_code,
-    )
+                source_domain = urlparse(url).netloc
+                final_domain = urlparse(current_url).netloc
+                return FetchResult(
+                    final_url=current_url,
+                    redirect_chain=redirect_chain,
+                    domain_changed_on_redirect=(
+                        bool(redirect_chain) and source_domain != final_domain
+                    ),
+                    response_body=response_body,
+                    content_type=response.headers.get("content-type", ""),
+                    status_code=response.status_code,
+                )
