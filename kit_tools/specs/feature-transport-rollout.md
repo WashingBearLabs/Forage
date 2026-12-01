@@ -145,7 +145,7 @@ check reporting `fail:` against a deliberately wrong server or transport.
     `HTTPS_PROXY` and `https_proxy` pointing at a listener that counts connections, the request
     succeeds and the listener sees zero connections.
   - **No protocols check in the smoke:** round 2 measured curl_cffi rejecting `ftp://` with its own
-    `InvalidSchema` before libcurl sees it, so a smoke check could not tell whether
+    `InvalidSchema` before libcurl sees it, so a smoke check cannot show whether
     `PROTOCOLS_STR` works. The option stays as defence in depth, asserted on the fake (spec 2), and
     the reason is recorded in Decisions.
   - `ok:redirect-abort`: a 302 that would send 512 MiB. The primary signal is the **server's
