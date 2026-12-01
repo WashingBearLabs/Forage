@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: fetch-outcome
-status: active
+status: completed
 session_ready: true
 depends_on: [extraction-fidelity]
 vision_ref: "T2.2 — Forage hardening (degradation is loud: honest fetch outcomes)"
@@ -11,7 +11,8 @@ epic: forage-web-fidelity
 epic_seq: 3
 epic_final: false
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
+completed: 2026-12-01
 ---
 
 # Feature Spec: Fetch Outcome — Report What the Upstream Actually Said
