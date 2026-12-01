@@ -331,6 +331,25 @@ CONTENT_KIND_CHUNK: ContentKind = "chunk"
 CONTENT_KINDS = frozenset(get_args(ContentKind))
 
 # ---------------------------------------------------------------------------
+# Fetch challenge evidence
+# ---------------------------------------------------------------------------
+
+ChallengeSignal = Literal[
+    "challenge_header",
+    "challenge_marker",
+]
+"""Precise evidence that a fetched page is a bot challenge, not content.
+
+``challenge_header``: the final response's headers say so (``cf-mitigated:
+challenge``, or ``x-amzn-waf-action`` of ``challenge`` / ``captcha``).
+``challenge_marker``: the first 64 KiB of the body carries a challenge-only
+marker. There is deliberately no status-only signal: ``upstream_status``
+already reports the status. The set is closed.
+"""
+
+CHALLENGE_SIGNALS = frozenset(get_args(ChallengeSignal))
+
+# ---------------------------------------------------------------------------
 # Quarantine diagnostics
 # ---------------------------------------------------------------------------
 

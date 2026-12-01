@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import httpx
 
 from pipeline.bounded_body import BodyTooLarge, read_bounded_body
+from pipeline.contract import ChallengeSignal
 from url_validator import validate_url
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,36 @@ class FetchResult:
     response_body: bytes = b""
     content_type: str = ""
     status_code: int = 0
+    # Final-hop challenge header evidence. Booleans only: the raw header
+    # values are never stored or logged.
+    cf_challenge: bool = False
+    waf_challenge: bool = False
+
+
+_CHALLENGE_MARKER_WINDOW = 65536
+_CHALLENGE_MARKERS = (
+    b"window._cf_chl_opt",  # Cloudflare challenge page
+    b'id="anubis_version"',  # Anubis
+    b'id="sec-if-cpt-container"',  # Akamai
+)
+_WAF_CHALLENGE_ACTIONS = frozenset({"challenge", "captcha"})
+
+
+def detect_challenge(
+    *, cf_challenge: bool, waf_challenge: bool, body: bytes
+) -> tuple[ChallengeSignal, ...]:
+    """Name precise evidence that a fetched page is a bot challenge.
+
+    Pure. Feeds only a response field and the cache skip, never sanitization.
+    Signals come back in fixed order, deduplicated.
+    """
+    signals: list[ChallengeSignal] = []
+    if cf_challenge or waf_challenge:
+        signals.append("challenge_header")
+    window = body[:_CHALLENGE_MARKER_WINDOW]
+    if any(window.find(marker) != -1 for marker in _CHALLENGE_MARKERS):
+        signals.append("challenge_marker")
+    return tuple(signals)
 
 
 # ---------------------------------------------------------------------------
@@ -241,4 +272,12 @@ async def fetch_url(
                     response_body=response_body,
                     content_type=response.headers.get("content-type", ""),
                     status_code=response.status_code,
+                    cf_challenge=any(
+                        v.strip().lower() == "challenge"
+                        for v in response.headers.get_list("cf-mitigated")
+                    ),
+                    waf_challenge=any(
+                        v.strip().lower() in _WAF_CHALLENGE_ACTIONS
+                        for v in response.headers.get_list("x-amzn-waf-action")
+                    ),
                 )

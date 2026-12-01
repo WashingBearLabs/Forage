@@ -2935,3 +2935,12 @@ rotation.
    security bounds included. Review release notes for default changes instead of re-syncing a file.
 5. Lists in the overlay replace the shipped list (`news_domains`, `user_agents`); carry them whole.
    Check the boot log for `config_invalid_value` after adding a threshold or domain-list value.
+
+### The sixty-eighth rotation: `ChallengeSignal` joins `contract.py` (`fetch-outcome` US-002)
+
+`d0e548b7…` → `3dfcae79…` (`3dfcae79b8d7d53b1da293c5b6b0bff3cabe24f109e116ea0bebf3816f9ea610`). **Not a sanitization-behaviour change**: only `pipeline/contract.py`
+moves among the hashed sources, gaining the closed `ChallengeSignal` Literal and `CHALLENGE_SIGNALS`.
+A read-only whole-file reversal of `contract.py` reproduces `d0e548b7…` under default, `config.yaml`
+and `bench/config.yaml`. `detect_challenge` and the `FetchResult.cf_challenge` / `waf_challenge`
+booleans live in `stage5_url_audit.py`, which is not hashed. No wire change yet (US-003). Old cache
+keys invalidate. Not replayed to Poppy.
