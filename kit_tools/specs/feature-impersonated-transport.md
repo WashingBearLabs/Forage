@@ -68,18 +68,24 @@ a fake transport injected into `fetch_url` sees exactly one pinned request per h
   - `HopResponse` (Protocol): `status_code: int`, `header(name) -> str | None`,
     `header_values(name) -> list[str]`, and `aiter_raw() -> AsyncIterator[bytes]` (raw,
     undecoded).
-  - `FetchTransport` (Protocol): `open() -> AbstractAsyncContextManager[HopOpener]`, entered once
-    per `fetch_url` call. `HopOpener.hop(request, *, timeout) ->
-    AbstractAsyncContextManager[HopResponse]` handles one hop. Cross-hop state (httpx's client,
-    curl's cookie jar) lives in the opener; per-hop cleanup lives in `hop`'s exit.
+  - `FetchTransport` (Protocol): `open(*, timeout: float, user_agents: Sequence[str]) ->
+    AbstractAsyncContextManager[HopOpener]`, entered once per `fetch_url` call. `fetch_url` passes
+    its own `timeout` and resolved UA pool. `HopOpener.hop(request) ->
+    AbstractAsyncContextManager[HopResponse]` handles one hop. Cross-hop state (httpx's client and
+    its chosen UA, curl's cookie jar) lives in the opener; per-hop cleanup lives in `hop`'s exit.
   - Constants `HTTPX = "httpx"` and `IMPERSONATE = "impersonate"`, shared with spec 3's
     `/health` and smoke, so wire values are never restated as literals.
+- **Precondition:** spec 1 (fetch-decoding) is merged, so `read_bounded_stream`,
+  `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist.
+- **`pipeline/fetch_transport.py` must import without curl_cffi.** Import it lazily, inside
+  `ImpersonateTransport` and the boot probe, so a broken native wheel cannot break the httpx path
+  or `/health` (spec 3 imports the constants).
 - `HttpxTransport` keeps today's behaviour exactly:
-  - one `httpx.AsyncClient` per `fetch_url` call, with `follow_redirects=False` and the stdlib SSL
-    context;
+  - in `open()`, one `httpx.AsyncClient(timeout=timeout, follow_redirects=False,
+    verify=<stdlib SSL context>)`, as `test_timeout_propagated` asserts, and one User-Agent chosen
+    from `user_agents` (`test_custom_ua_used` and the rotation tests, about lines 520–610);
   - the pinned URL with the IP as host, the `Host` header and `extensions={"sni_hostname": …}`;
   - `Accept-Encoding: gzip, deflate`;
-  - one User-Agent per `fetch_url` call, chosen from the pool.
   - It must call `httpx.AsyncClient(...)` through the module attribute (`import httpx`, never
     `from httpx import AsyncClient`). The existing tests patch `httpx.AsyncClient.stream` and
     `pipeline.stage5_url_audit.httpx.AsyncClient`, which is the same module object; keep
@@ -94,6 +100,8 @@ a fake transport injected into `fetch_url` sees exactly one pinned request per h
     values and `accepted_encodings=HTTPX_ENCODINGS` for this transport.
 - `tests/test_app.py` patches `pipeline.orchestrator.fetch_url`; keep the name, import path and
   `**kwargs` tolerance.
+- The httpx arm of the parity fakes reuses `tests/fakes.py` (`make_response`, `make_stream_cm`)
+  rather than a parallel family.
 
 **Acceptance Criteria:**
 - [ ] `pipeline/fetch_transport.py` defines `PinnedRequest`, `HopResponse`, `FetchTransport`,
@@ -190,14 +198,35 @@ connection to any address but the validated one is refused before the body is re
     - `PROTOCOLS_STR: "http,https"` and `REDIR_PROTOCOLS_STR: "http,https"`: measured, `ftp://`
       and `gopher://` were otherwise attempted;
     - `NETRC: 0` (ignored).
-  - TLS verification on: the default, against curl_cffi's bundled CA store, not Debian's (a parity
-    difference, recorded in Decisions).
+  - `MAXFILESIZE_LARGE: 4 * max_content_bytes` (the raw limit). With decoding off, libcurl
+    counts raw bytes, so it aborts the transfer at the raw cap however slowly Forage reads.
+    curl_cffi 0.17 has no bound on its stream queue: round 2 measured RSS from 32 MB to 785 MB in
+    2 s against an endless body with a stalled consumer. This option is the bound.
+  - CONNECTTIMEOUT from `open(timeout=…)`. In stream mode curl_cffi applies no total timeout; the
+    absolute deadline is the orchestrator's (US-004).
+  - `http_version` set so that plain `http://` requests send no `Upgrade: h2c` /
+    `HTTP2-Settings` (round 2 measured the chrome profile sending both, which real Chrome never
+    does; `http_version=V2TLS` removed them). **Verify on https that this does not change the
+    TLS/HTTP2 fingerprint** (compare JA4 and the HTTP/2 settings against the default before and
+    after). If it does, keep the default and record the h2c headers as accepted in Decisions.
+  - TLS verification on, against curl_cffi's bundled CA store, not Debian's. **This drops an
+    operator's `SSL_CERT_FILE` and private CAs under impersonate**: `CURL_CA_BUNDLE` was measured to
+    still be honoured even with `trust_env=False`, and `REQUESTS_CA_BUNDLE`/`SSL_CERT_FILE` were
+    not. Document all three in `docs/configuration.md` (US-006); the remedy for a private CA is
+    `FORAGE_FETCH_TRANSPORT=httpx` or `CURL_CA_BUNDLE`.
 - **The URL handed to curl is `PinnedRequest.url()`**: scheme, the canonical hostname
   (IPv6 bracketed), the explicit port, path and query. It never contains userinfo or a fragment.
   The `RESOLVE` key and the URL host are the same string by construction. Measured: a pin for
   `localhost` did not apply to `localhost.`, and `Pinned.TEST.` fell back to live DNS. That is the
   rebinding hole, closed here.
-- **Backstop:** after headers, compare `response.primary_ip` (set by curl_cffi from
+- **Streaming requests return at the first body byte, not at headers** (measured: headers then a
+  4 s stall made `request()` return after 4.04 s). So the pin check and the precheck run with body
+  bytes already queued, and a redirect whose body stalls ends as `fetch_timeout` under impersonate,
+  where httpx follows it at once. Model this in the fakes, add a parity case pinning the divergence,
+  and record it in Decisions.
+- The `RESOLVE` key uses the punycode (ASCII) hostname: a Unicode IDN key fell through to live DNS
+  in round 2. `validate_url` already returns the IDNA form; assert it.
+- **Backstop (detective, not preventive):** after the response arrives, compare `response.primary_ip` (set by curl_cffi from
   `CurlInfo.PRIMARY_IP`) with the validated IP, normalised with `ipaddress`. On a mismatch, raise
   `FetchTransportError("pin_mismatch")` and read no body.
 - Raw body: `session.request(..., stream=True)`, iterated with `aiter_content()` (raw because
@@ -226,7 +255,13 @@ connection to any address but the validated one is refused before the body is re
 - [ ] A `primary_ip` different from the validated IP raises `FetchTransportError("pin_mismatch")`
       before any body chunk is read
 - [ ] The parity suite runs every listed case on both transports and passes
-- [ ] IPv4 and IPv6 `RESOLVE` entries are tested in the bracketed form
+- [ ] IPv4 and IPv6 `RESOLVE` entries are tested in the bracketed form; an IDN host's key is its
+      punycode form
+- [ ] `MAXFILESIZE_LARGE` equals the raw limit and CONNECTTIMEOUT the open timeout (asserted on the
+      fake)
+- [ ] The `http_version` decision is recorded with the JA4/HTTP2 comparison; if V2TLS is kept, the
+      fake asserts it
+- [ ] A parity case pins the stalled-redirect-body divergence
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -254,8 +289,11 @@ abandoned after its bound, and a cookie set on a 302 is sent on the next hop.
 - **Bounded, shielded close:** curl_cffi issue #908 (open) can lose a cancellation raised during
   `close()`. Run the close as `asyncio.wait_for(asyncio.shield(close), CLOSE_BOUND_SECONDS)`, with
   `CLOSE_BOUND_SECONDS = 5`. If the bound expires, log the closed token
-  `fetch_transport_close_timeout` at WARNING and abandon the close. A pending `CancelledError` is
-  always re-raised after cleanup. The admission slot is released because `fetch_url` returns.
+  `fetch_transport_close_timeout` at WARNING and abandon the close. **Before closing, set the
+  response's `quit_now`** (synchronous; round 2 measured it stopping growth at about 1 MB), so an
+  abandoned close cannot keep filling the queue. Keep a strong reference to an abandoned close task
+  in a module-level set until it finishes. A pending `CancelledError` is always re-raised after
+  cleanup. The worst-case admission hold is the 30 s deadline plus the 5 s bound.
 - **Timeouts:** in stream mode curl_cffi sets `CONNECTTIMEOUT` plus a 1 byte/s low-speed limit, not
   a total timeout, so a slow-drip server is stopped by the orchestrator's absolute deadline
   (`asyncio.wait_for(..., DEFAULT_TIMEOUT)`, `pipeline/orchestrator.py:528`), that is, by
@@ -271,8 +309,9 @@ abandoned after its bound, and a cookie set on a 302 is sent on the next hop.
       `aclose()` nor a `stream()` exit is used (asserted on the fake)
 - [ ] Cancellation during connect, while awaiting headers, during a body read, between hops and
       during close propagates `CancelledError` after cleanup
-- [ ] A fake whose `close()` never returns is abandoned after `CLOSE_BOUND_SECONDS`, logging
-      `fetch_transport_close_timeout`, and `fetch_url` still returns or raises
+- [ ] `quit_now` is set before every close; a fake whose `close()` never returns is abandoned after
+      `CLOSE_BOUND_SECONDS`, logging `fetch_transport_close_timeout`, the abandoned task stays
+      referenced, and `fetch_url` still returns or raises
 - [ ] A slow-drip fake ends via the orchestrator's deadline, not a hang
 - [ ] A `Set-Cookie` on hop 1's 302 is present in hop 2's session; a second `fetch_url` call starts
       with an empty jar
@@ -297,7 +336,13 @@ text (hosts, IPs, ports, URLs) ever reaches a response or a log.
   of the error is the token only. The orchestrator's generic branch
   (`reason=f"Failed to fetch {request.url}: {exc}"`, `pipeline/orchestrator.py` about lines
   559–564) therefore serves only the token. Leave the orchestrator unchanged here.
-- A curl timeout becomes the builtin `TimeoutError` (already mapped to `fetch_timeout`).
+- **Wrap every curl raise site**: session construction, `request()`, iteration of the body (a
+  mid-body truncation raises `IncompleteRead` with curl text, measured), and `close()`. Re-raise
+  with `from None`, so the curl text is not kept on `__cause__`.
+- A curl timeout, including curl_cffi's `Timeout`, which is not the builtin, becomes the builtin
+  `TimeoutError` (already mapped to `fetch_timeout`).
+- The orchestrator's reason already contains `request.url` by design. The rule is about
+  curl-originated text: the reason must equal `f"Failed to fetch {request.url}: {token}"` exactly.
   `PrivateIPError`, `BlockedDomainError`, `TooManyRedirectsError` and `ContentTooLargeError` pass
   through from `fetch_url` unchanged.
 - Never log `str(curl_exc)`. A DEBUG line may carry the numeric curl code and token only.
@@ -305,8 +350,10 @@ text (hosts, IPs, ports, URLs) ever reaches a response or a log.
 
 **Acceptance Criteria:**
 - [ ] `FetchTransportError` exists with the closed token set; `str()` is the token
-- [ ] A fake curl error whose text includes a hostname, an IP, a port and a URL produces a
-      `fetch_error` response whose `reason` contains none of them (test through `/retrieve`)
+- [ ] A fake curl error (at construction, request, mid-body and close) whose text includes a
+      hostname, an IP, a port and a curl.se URL produces a `fetch_error` response whose `reason` is
+      exactly `Failed to fetch <requested url>: <token>` (test through `/retrieve`)
+- [ ] `FetchTransportError` is raised `from None` (its `__cause__` is `None`)
 - [ ] A curl timeout maps to `fetch_timeout`; the four pass-through errors keep their codes
 - [ ] No log record at WARNING or above contains curl exception text (`caplog` test)
 - [ ] Tests written/updated for new functionality
@@ -347,10 +394,25 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
   - compare the version with `CURL_CFFI_FLOOR`;
   - construct the session factory without network.
 
-  Any failure raises `FetchTransportConfigurationError` (a `RetrieveConfigurationError`
+  - check the version with `re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,31}", version)` (`fullmatch`, so
+    a trailing newline fails); the tuple parser reads the leading integers, so `0.18.0b1` compares
+    as `(0, 18, 0)`.
+
+  Constructing a session with an unknown profile succeeds and fails only at the first request, so
+  the probe cannot prove the `chrome` alias exists. Record that limitation; the in-image smoke
+  (spec 4) proves the alias works. Any failure raises `FetchTransportConfigurationError` (a `RetrieveConfigurationError`
   subclass) with a fixed message, and boot refuses. Never fall back to httpx (invariant 5). Store
   the probed version on `app.state.fetch_transport_state` (transport, source, version or `None`)
   for spec 3.
+- Register `retrieve.fetch_transport` in `KNOWN_CONFIG_KEYS` (`retrieval_app.py`), or boot warns
+  about the shipped key and the config overlay rejects it. Add `FORAGE_FETCH_TRANSPORT` to
+  `_CLEARED_ENV_VARS` in `tests/conftest.py`, and to the explicit environment passthrough lists in
+  `compose/minimal.yml`, `compose/full.yml` and `compose/gpu.yml` (bare name, like
+  `FORAGE_EXTRACT_ROUTE_ENABLED`), so the no-rebuild opt-out reaches Compose deployments.
+- Put the env-var constant `FETCH_TRANSPORT_ENV_VAR` and the `FetchTransportSource` literal beside
+  the resolver, following `extraction_limits.py`'s `EXTRACT_ROUTE_ENV_VAR` / `ExtractRouteSource`.
+  The new `RetrieveSettings` fields get defaults (`DEFAULT_FETCH_TRANSPORT`, `"default"`): 39 tests
+  construct the dataclass directly.
 - Boot log token in the house style: `fetch_transport_resolved — transport=%s source=%s` (compare
   `extract_route_resolved — …`, `retrieval_app.py:1910`). Transport and source only.
 - `orchestrator.py` maps `settings.fetch_transport` to a transport instance at the `fetch_url`
@@ -377,13 +439,18 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
 - [ ] With `impersonate` resolved, a patched failing import, and separately a version below the
       floor, each refuse boot with `FetchTransportConfigurationError`; there is no httpx fallback
 - [ ] `app.state.fetch_transport_state` holds transport, source and the probed version (`None` for
-      httpx)
+      httpx); a version failing the `fullmatch` shape refuses boot (test)
+- [ ] `retrieve.fetch_transport` is in `KNOWN_CONFIG_KEYS` (an overlay setting it is accepted);
+      `FORAGE_FETCH_TRANSPORT` is in `_CLEARED_ENV_VARS` and passed through by all three compose
+      files
+- [ ] `pipeline/fetch_transport.py` imports with curl_cffi absent (a test hides the module)
 - [ ] A test patches `fetch_url` and asserts the transport type it receives for each source
 - [ ] `config.yaml` and `bench/config.yaml` set `fetch_transport: httpx` with the comments above
 - [ ] The boot log line uses the token above with transport and source only
 - [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
-- [ ] `docs/configuration.md` documents the key, the env var, the precedence, the boot refusal and
-      the `user_agents` note
+- [ ] `docs/configuration.md` documents the key, the env var, the precedence, the boot refusal, the
+      `user_agents` note and the CA behaviour under impersonate (`SSL_CERT_FILE` ignored,
+      `CURL_CA_BUNDLE` honoured)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -470,7 +537,11 @@ smoke can, and the update runbook must exist first.
 
 - The transport is not a cache-key input.
 - No profile knob: the `chrome` alias plus the lock.
-- CA store: curl_cffi's bundle under impersonate, Debian's/certifi via httpx under httpx.
+- CA store: curl_cffi's bundle under impersonate (plus `CURL_CA_BUNDLE`), Debian's/certifi via
+  httpx under httpx.
+- Known divergence: a redirect whose body stalls times out under impersonate (streaming returns at
+  the first body byte).
+- The boot probe cannot prove the `chrome` alias; the image smoke does.
 
 ## Clarifications
 

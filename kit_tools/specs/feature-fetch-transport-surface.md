@@ -60,16 +60,22 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
     `curl_cffi.__version__` at boot by spec 2's probe, when the transport is `impersonate`;
     otherwise null. State in the description that it identifies the bundled native stack for
     update tracking.
-  - Report the version only, never paths or build flags. Validate that it matches
-    `^[0-9][0-9A-Za-z.+-]{0,31}$` at boot (closed shape; spec 2's probe refuses otherwise).
+  - Report the version only, never paths or build flags. Its closed shape is enforced by spec 2
+    US-006's boot probe (`re.fullmatch`), which owns that check.
+  - Null when the transport is `httpx`, **and** in a lifespan-free app that never ran the boot
+    probe. Say both in the description. Under a real boot, it is non-null iff the transport is
+    `impersonate`.
 - **Source:** `app.state.fetch_transport_state` from spec 2 US-006, read through a total
   `_resolved_fetch_transport(state)` helper in the `_resolved_*` style (`retrieval_app.py`
-  about lines 357–410). Lifespan-free apps (tests using `httpx.ASGITransport`) get
-  `(DEFAULT_FETCH_TRANSPORT, None)`. Never re-resolve per request.
+  about lines 357–410). Lifespan-free apps (tests using `httpx.ASGITransport`) get the transport
+  from `app.state.retrieve_settings.fetch_transport` and a version of `None`; a missing or
+  malformed state falls back the same way. Never re-resolve per request.
 - **Disclosure, a deliberate decision:** `/health` is unauthenticated (CLAUDE.md: no auth exists;
   deploy on a private network only). Publishing the curl_cffi version follows the precedent of
-  `promptguard_model` and `sanitizer_revision`: operability outweighs the marginal help to an
-  attacker who can already reach an unauthenticated SSRF-capable service. Say so in the field
+  `promptguard_model` and `sanitizer_revision`. The impersonated fingerprint is already visible to
+  every site Forage fetches, through its TLS/HTTP2 handshake, so the version adds little.
+  Operability outweighs the marginal help to an attacker who can already reach an unauthenticated
+  SSRF-capable service. Say so in the field
   description and in the GOVERNANCE entry.
 - **`pipeline/contract.py`:** `CONTRACT_VERSION = "1.8.0"` plus a 1.8.0 change entry. **It is a
   `_REVISION_SOURCES` member, so `sanitizer_revision` rotates.** Measure it by a read-only
@@ -93,18 +99,23 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
   Then run `git grep -n "1\.7\.0"`. Update every live reference, leave historical ones, and list
   both groups in Implementation Notes. `scripts/retrieval_scorecard.py`'s `MIN_CONTRACT` is a
   minimum and stays 1.7.0.
-- **`contract_smoke.py`:**
-  - parse both fields into its health model;
+- **`contract_smoke.py`** (its `HEALTH_MODEL` is `HealthResponse`, so the model gains the fields
+  automatically; the work is in `evaluate_health` and the fixtures):
   - add `--expect-transport {impersonate,httpx}`, defaulting to none, on the existing
     `--expect-requested-device` pattern;
-  - without the flag it checks shape only: `fetch_transport` is a non-empty string, and the
-    version is null iff the transport is httpx, otherwise parses at or above `CURL_CFFI_FLOOR`;
+  - without the flag it checks shape only: `fetch_transport` is a non-empty string; when it is
+    `impersonate` the version parses at or above `CURL_CFFI_FLOOR`; when it is `httpx` the version
+    is null; any other value is accepted with a null version (the open vocabulary);
   - import `HTTPX`, `IMPERSONATE`, `CURL_CFFI_FLOOR` and the tuple parser from
     `pipeline/fetch_transport.py`, never literals, per the smoke's
     `test_no_wire_value_is_restated_as_a_code_literal` rule; add the new names to that test.
 
   The CI `smoke` job passes `--expect-transport httpx` now, matching spec 2's shipped default.
-  Spec 4's flip changes it to `impersonate`. Pin the invocation in `tests/test_ci_workflow.py`.
+  **Add a second run** that starts the candidate with `-e FORAGE_FETCH_TRANSPORT=impersonate` and
+  passes `--expect-transport impersonate`, modelled on the cuda-failover runs. It boots the real
+  impersonate path (import, probe, `/health`) on the image before spec 4 flips the default. Spec 4's
+  flip swaps the two: the default run expects `impersonate` and the extra run becomes the `httpx`
+  opt-out. Pin both invocations in `tests/test_ci_workflow.py`.
 - `tests/test_contract_smoke.py`: add both fields to the `_health_body` fixture (about line 68),
   plus pass and fail cases for the new checks.
 - Consumer note for Poppy in `docs/bootstrap-notes.md`: two additive `/health` fields; a consumer
@@ -119,8 +130,9 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
       value
 - [ ] The weights-free degraded app still reports both fields
 - [ ] The field descriptions state the open vocabulary and the deliberate version disclosure
-- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry; GOVERNANCE classifies it as MINOR and
-      updates the version line and the unpublished-window paragraph
+- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry that names both fields, pinned by a test in
+      the style of the 1.5.0/1.7.0 change-entry pins; GOVERNANCE classifies it as MINOR and updates
+      the version line and the unpublished-window paragraph
 - [ ] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
 - [ ] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
       are regenerated; `tests/test_contract_export.py` and `tests/test_governance_docs.py` pass
@@ -128,7 +140,8 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
       tables, CLAUDE.md invariant 4); Implementation Notes list live and historical hits
 - [ ] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
       `tests/test_contract_smoke.py` covers pass and each failure; the CI smoke passes
-      `--expect-transport httpx`, pinned in `tests/test_ci_workflow.py`
+      `--expect-transport httpx` and a second run boots with `FORAGE_FETCH_TRANSPORT=impersonate`
+      and `--expect-transport impersonate`, both pinned in `tests/test_ci_workflow.py`
 - [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
 - [ ] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
 - [ ] Tests written/updated for new functionality
@@ -142,7 +155,8 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
   is loaded (US-001).
 - Env override: the field follows the resolved value (US-001).
 - Weights-free degraded image: both fields present (US-001, smoke).
-- A version string outside the closed shape refuses boot (spec 2's probe; US-001 states the shape).
+- A version string outside the closed shape refuses boot (spec 2 US-006 owns and tests it).
+- A lifespan-free app reports the settings transport with a null version (US-001).
 
 ## Out of Scope
 

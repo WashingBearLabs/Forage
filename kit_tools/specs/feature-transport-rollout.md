@@ -66,8 +66,9 @@ cached through `/retrieve`.
   - **AWS WAF challenge, 202, no `x-amzn-waf-action`:** a `<script src="https://<site>/__challenge_<random
     segment>/<…>/challenge.js">`. The src is absolute, so a `src="/__challenge_` anchor would miss
     it. Add an **all-of group**: `_CHALLENGE_MARKERS` gains support for a tuple meaning every part
-    must appear in the window. The AWS entry is `(b"/__challenge_", b"/challenge.js")`. Existing
-    single markers keep working unchanged.
+    must appear in the window. The AWS entry is `(b"/__challenge_", b"/challenge.js")`. Store
+    **every** entry as a tuple (existing singles become one-element tuples), so the type is uniform
+    under strict pyright.
   - **Akamai, newer variant** (about 1.9 KB): ids `sec-if-container` and `sec-cpt-if`. Add
     `b'id="sec-if-container"'` and `b'id="sec-cpt-if"'`, and keep `id="sec-if-cpt-container"`.
 - **Decided: leave out `id="challenge-container"`.** It is a generic id that captcha widgets and
@@ -135,25 +136,46 @@ check reporting `fail:` against a deliberately wrong server or transport.
     `max_bytes`; the zstd bomb uses a window ≤ 2 MiB. Each raises `BodyTooLarge`.
   - `ok:pin-applied`: a request to `pinned.invalid` succeeds (it resolves only via `RESOLVE`) and
     `primary_ip == "127.0.0.1"`.
+  - `ok:pin-canonical`: a request whose input host is mixed-case with a trailing dot
+    (`Pinned.INVALID.`), built through `PinnedRequest` from `canonicalize_host`, still lands on the
+    pin.
+  - `ok:pin-not-dns`: `localhost` pinned to `127.0.0.2`, with a decoy listener on `127.0.0.1` that
+    counts connections. The request reaches `127.0.0.2` and the decoy sees zero connections.
   - `ok:proxy-env-ignored`: with `ALL_PROXY`, `all_proxy`, `HTTP_PROXY`, `http_proxy`,
     `HTTPS_PROXY` and `https_proxy` pointing at a listener that counts connections, the request
     succeeds and the listener sees zero connections.
-  - `ok:protocols-restricted`: an `ftp://` request is refused without a connection to an ftp
-    listener.
-  - `ok:redirect-abort`: a 302 carrying a 512 MiB body; the hop exits within 2 s and process RSS
-    (`/proc/self/status` VmRSS) grows by less than 64 MiB.
-  - `ok:profile-headers`: the server saw a Chrome User-Agent and an `Accept-Encoding` containing
-    `br` and `zstd`.
-  - `ok:plaintext-http11`: a plain-HTTP/1.1 server returns the fixture. Record the observed
-    `Upgrade: h2c` / `HTTP2-Settings` headers as pinned behaviour (validation saw the chrome
-    profile send them on `http://`). **TLS ALPN fallback is not tested in CI**; the docstring says
-    so.
+  - **No protocols check in the smoke:** round 2 measured curl_cffi rejecting `ftp://` with its own
+    `InvalidSchema` before libcurl sees it, so a smoke check could not tell whether
+    `PROTOCOLS_STR` works. The option stays as defence in depth, asserted on the fake (spec 2), and
+    the reason is recorded in Decisions.
+  - `ok:redirect-abort`: a 302 that would send 512 MiB. The primary signal is the **server's
+    bytes-written count**, which must stay under 16 MiB, so a drain regression shows as a `fail:`
+    line rather than an OOM kill. The hop must also exit within 2 s and VmRSS grow by less than
+    64 MiB.
+  - `ok:raw-cap-abort`: an endless body read by a deliberately slow consumer is aborted by
+    `MAXFILESIZE_LARGE` at the raw limit, and VmRSS grows by less than the raw limit plus 64 MiB.
+  - `ok:tls-verify-refuses`, `ok:tls-http11-fallback`: a TLS loopback server with a throwaway
+    certificate. The runner generates it with `openssl` and mounts it read-only beside the script.
+    Without the test CA the request fails verification; with `CURL_CA_BUNDLE` pointing at the test
+    CA it succeeds against a server whose ALPN offers only `http/1.1`. That proves verification is
+    on and that HTTP/1.1 fallback over TLS works. `CURL_CA_BUNDLE` is honoured even with
+    `trust_env=False` (measured), which is why the trust path works.
+  - `ok:profile-headers`: header names compared case-insensitively (the profile sends them
+    lowercase). The User-Agent contains `Chrome/`, never a pinned version, and `Accept-Encoding`
+    contains `br` and `zstd`.
+  - `ok:plaintext-http11`: a plain-HTTP/1.1 server returns the fixture. If spec 2 kept the
+    `http_version` that suppresses h2c, assert no `Upgrade: h2c` / `HTTP2-Settings` headers. If spec
+    2 recorded them as accepted, assert nothing about them (never fail on a harmless upstream
+    change).
 - Hermetic helper tests (`tests/test_transport_smoke.py`, mirroring `tests/test_contract_smoke.py`):
   the token vocabulary and exit-code logic, plus negatives where a server that returns a decoded
   body yields `fail:undecoded-*` and a never-refusing decoder yields `fail:bomb-refused-*`. Real
   sockets stay out of pytest.
 - `tests/test_ci_workflow.py` (`TestSmokeJob`): pin the step's command, `--network none`, the
   read-only mount, no `continue-on-error`, and a step `timeout-minutes`.
+- **arm64:** the smoke runs the amd64 candidate only. The published arm64 image's native stack is
+  never executed in CI. That is an accepted risk, recorded in DECISIONS (US-006), with the runbook
+  noting a manual arm64 check when one is available.
 - JA4 verification is optional. If added, compare JA4, not a fixed JA3 hash: Chrome permutes its
   extension order.
 
@@ -165,10 +187,13 @@ check reporting `fail:` against a deliberately wrong server or transport.
 - [ ] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
       correctly
 - [ ] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
-- [ ] `ok:pin-applied`, `ok:proxy-env-ignored`, `ok:protocols-restricted` as specified
-- [ ] `ok:redirect-abort`: exit within 2 s, RSS growth < 64 MiB
-- [ ] `ok:profile-headers` and `ok:plaintext-http11` as specified; the docstring states TLS ALPN
-      fallback is untested
+- [ ] `ok:pin-applied`, `ok:pin-canonical`, `ok:pin-not-dns` and `ok:proxy-env-ignored` as
+      specified
+- [ ] `ok:redirect-abort` (server bytes written < 16 MiB, exit within 2 s, RSS growth < 64 MiB)
+      and `ok:raw-cap-abort`
+- [ ] `ok:tls-verify-refuses` and `ok:tls-http11-fallback` with a runner-generated throwaway
+      certificate; the CI step generates and mounts it
+- [ ] `ok:profile-headers` (case-insensitive, `Chrome/`) and `ok:plaintext-http11` as specified
 - [ ] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
 - [ ] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
       `tests/test_ci_workflow.py` pins the step
@@ -198,16 +223,22 @@ hermetically; on Linux it prints samples and a slope.
 - The server runs in a separate process (`multiprocessing`), so its memory does not confound the
   measurement. Fetches go through `ImpersonateTransport.open()`/`hop()` exactly as `fetch_url`
   makes them: a session per hop, closed on exit.
-- Defaults `N=20000` fetches, sampled every `K=1000`. Output lines `rss:<fetches>:<kib>` and a
+- Flags `--fetches N` and `--sample-every K`: positive integers, `K ≤ N`, otherwise
+  `fail:bad-arguments` and exit 2. Defaults `N=20000`, `K=1000` (round 2 measured 0.37 ms per
+  fetch, so the defaults take seconds). Output lines `rss:<fetches>:<kib>` and a
   final `slope_kib_per_1000:<float>` (least squares). Report only: exit 0 whatever the slope.
 - The docstring states what it covers (per-hop session create and close over plaintext loopback)
   and what it does not (TLS, HTTP/2, BoringSSL contexts).
-- Never a CI gate.
+- In-image command, for the runbook (same mount pattern as the smoke, with both files):
+  `docker run --rm --network none -e PYTHONPATH=/app:/smoke -v "${PWD}/transport_smoke.py:/smoke/transport_smoke.py:ro" -v "${PWD}/scripts/transport_soak.py:/smoke/transport_soak.py:ro" --entrypoint /app/.venv/bin/python <image> /smoke/transport_soak.py`.
+- Never a CI gate. The runbook records a baseline slope from the first thelab run (US-007) to
+  compare against.
 
 **Acceptance Criteria:**
 - [ ] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
       server in a separate process and prints `rss:` lines and `slope_kib_per_1000:`
-- [ ] On non-Linux it prints `fail:unsupported-platform` and exits 2
+- [ ] On non-Linux it prints `fail:unsupported-platform` and exits 2; invalid `--fetches` or
+      `--sample-every` print `fail:bad-arguments` and exit 2
 - [ ] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
 - [ ] It is not invoked by `uv run pytest` or CI
 - [ ] Tests written/updated for new functionality
@@ -237,8 +268,9 @@ named section with runnable commands.
     `lexiforest/curl-impersonate`, checked by the repo owner at each Forage release and within
     7 days of a published advisory.
   - **Tier 1, security bump** (stack advisory, no profile change):
-    1. bump the floor and lock (`uv lock --upgrade-package curl_cffi`), checking the new wheel
-       hashes in `uv.lock`;
+    1. bump the floor in **both** places (`pyproject.toml`'s `curl_cffi>=` and
+       `pipeline/fetch_transport.CURL_CFFI_FLOOR`) when the advisory requires it, then
+       `uv lock --upgrade-package curl_cffi`, checking the new wheel hashes in `uv.lock`;
     2. `uv run pytest` (the floor guard and the conftest guard);
     3. build a local candidate and run the transport smoke with the exact `docker run` command
        from US-002;
@@ -247,6 +279,10 @@ named section with runnable commands.
   - **Tier 2, profile change or rising refusals:** Tier 1, plus the thelab scorecard A/B
     (`docs/scorecard.md` procedure), recorded there.
   - **Rollback:** revert the lock change, or set `FORAGE_FETCH_TRANSPORT=httpx`.
+  - **arm64:** CI never executes the arm64 image. When an arm64 host is available, run the
+    transport smoke there after a stack bump.
+  - **Soak baseline:** the slope recorded by US-007, with the in-image soak command from US-003.
+  - **No dependency-audit CI job exists:** advisory watching is manual, by the owner.
   - **Upstream issues to recheck on upgrade:** curl_cffi #908 (lost cancellation on close) and
     #677 (session memory with `RESOLVE`).
 
@@ -271,7 +307,18 @@ Shipped `config.yaml` says `impersonate`, the CI smoke expects `impersonate`, an
 - `DEFAULT_FETCH_TRANSPORT = IMPERSONATE` in `pipeline/retrieve_limits.py`. Shipped `config.yaml`:
   `fetch_transport: impersonate`, with the comment rewritten (the opt-out is
   `FORAGE_FETCH_TRANSPORT=httpx`). `bench/config.yaml` stays `httpx` (spec 2's decision).
-- CI `smoke`: `--expect-transport impersonate` (`tests/test_ci_workflow.py` pin updated).
+- CI `smoke`: swap spec 3's two runs. The default run now expects `impersonate`; the extra run
+  starts with `-e FORAGE_FETCH_TRANSPORT=httpx` and `--expect-transport httpx`. Update the
+  `tests/test_ci_workflow.py` pins.
+- **Test migration:** the test app loads the shipped `config.yaml`, so after the flip every
+  app-level test that patches httpx would trip the conftest guard (for example
+  `tests/test_retrieve_admission.py:491`). Add an autouse fixture in `tests/conftest.py` that sets
+  `FORAGE_FETCH_TRANSPORT=httpx` for tests by default, overridable per test. Add one test that
+  clears it and asserts the real default resolves `impersonate`.
+- **Loud about the ignored pool:** when the resolved transport is `impersonate` and `user_agents`
+  is non-empty, log one INFO line at boot, `fetch_transport_user_agents_ignored — count=%d`
+  (count only). The shipped config has a non-empty pool, so this fires by default and documents
+  itself.
 - Tests that exercise the real `fetch_url` through the app must still pin `httpx` or inject a
   fake. The conftest guard (spec 2 US-002) fails any that do not.
 - `fetch_transport` is not a revision input: confirm `sanitizer_revision` is unchanged under
@@ -283,7 +330,12 @@ Shipped `config.yaml` says `impersonate`, the CI smoke expects `impersonate`, an
       `impersonate` with source `default` (test)
 - [ ] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
       `httpx`
-- [ ] The CI smoke passes `--expect-transport impersonate`, pinned in `tests/test_ci_workflow.py`
+- [ ] The CI smoke's default run expects `impersonate` and the extra run expects `httpx`, both
+      pinned in `tests/test_ci_workflow.py`
+- [ ] The conftest default `FORAGE_FETCH_TRANSPORT=httpx` exists, one test asserts the real default,
+      and the full suite passes after the flip
+- [ ] The `fetch_transport_user_agents_ignored` INFO line is emitted when `impersonate` and a
+      non-empty pool coincide (test)
 - [ ] `sanitizer_revision` is unchanged under all three configs (measured)
 - [ ] `docs/configuration.md` shows the new default
 - [ ] Tests written/updated for new functionality
@@ -309,8 +361,9 @@ written where the repo keeps them, so that nobody has to rediscover them.
   `user_agents`" statement in the `fetch_url` section with the transport seam. SSRF rules are
   transport-independent; the impersonating transport builds its URL from validated parts and
   checks `primary_ip`.
-- `kit_tools/docs/ENV_REFERENCE.md`: `FORAGE_FETCH_TRANSPORT`. `kit_tools/docs/CI_CD.md`: the
-  transport smoke step.
+- `kit_tools/docs/ENV_REFERENCE.md`: a `FORAGE_FETCH_TRANSPORT` row (values `impersonate`/`httpx`,
+  default `impersonate`, invalid refuses boot). `kit_tools/docs/CI_CD.md`: the transport smoke step
+  (command, `--network none`, certificate generation) and the two contract-smoke runs.
 - `kit_tools/arch/DECISIONS.md` (`### YYYY-MM-DD: <title>` entries; update "Last updated"):
   1. Impersonation on by default: an agent fetching on a user's behalf, as a browser would; owner
      decision 2026-12-01; `httpx` the opt-out.
@@ -318,7 +371,9 @@ written where the repo keeps them, so that nobody has to rediscover them.
   3. wreq-python/rnet deferred: no documented Python DNS override or decoding switch.
   4. The transport is not a cache-key input.
   5. One curl session per hop with the cookie jar carried within a fetch; hop exit closes the
-     session.
+     session; `MAXFILESIZE_LARGE` bounds the stream queue.
+  6. arm64 image's native stack not executed in CI (accepted risk), and `PROTOCOLS_STR` not
+     smoke-testable because curl_cffi's scheme check fronts libcurl.
 - `kit_tools/docs/GOTCHAS.md`:
   - never set a custom UA with impersonation;
   - `HTTP_CONTENT_DECODING=0` and `trust_env=False` are load-bearing;
@@ -337,7 +392,7 @@ written where the repo keeps them, so that nobody has to rediscover them.
 - [ ] `docs/configuration.md` covers each checklist item
 - [ ] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
       `ENV_REFERENCE.md` and `CI_CD.md` are updated
-- [ ] `kit_tools/arch/DECISIONS.md` has the five entries, and its "Last updated" is current
+- [ ] `kit_tools/arch/DECISIONS.md` has the six entries, and its "Last updated" is current
 - [ ] `kit_tools/docs/GOTCHAS.md` has the four entries
 - [ ] The Poppy note and the scorecard pointer are written
 - [ ] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
@@ -443,3 +498,7 @@ round 1 found the original `docker exec` plan had nothing to exec.
 - Q: Acceptance gate? → A: Record only, no threshold (owner).
 - Validation round 1 (2026-12-01): smoke delivery, honest HTTP/1.1 naming, Linux-only soak,
   DECISIONS path, flip ordering.
+- Validation round 2 (2026-12-01): stronger pin checks, TLS verify and ALPN fallback via a throwaway
+  cert, raw-cap abort, server-side byte count, no vacuous protocol check, conftest migration for the
+  flip, user_agents notice, arm64 risk recorded. Owner: flip before the A/B is accepted
+  (`httpx` is a no-rebuild opt-out).

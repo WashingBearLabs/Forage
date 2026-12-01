@@ -89,8 +89,9 @@ Landscape research, verified against PyPI where load-bearing:
   The CVE identifiers came from secondary reporting; the floor stands regardless.
 - **libcurl cannot cap decoded size**, so decoding moves to Forage (goal 1).
 - **Cancellation:** curl_cffi issue #908 (open) loses a cancellation raised while an
-  `AsyncSession` closes. Spec 2 tests cancellation at every await and prefers one session per
-  fetch over one per hop.
+  `AsyncSession` closes. Spec 2 tests cancellation at every await, bounds the close and sets
+  `quit_now` first. curl_cffi 0.17 has no per-request `curl_options`, so it is one session per hop,
+  with the cookie jar carried within a fetch.
 - **Memory:** issue #677 reported a leak in long-running sessions using `CURLOPT_RESOLVE`, closed
   stale. Spec 4 adds a soak script outside the hermetic suite.
 - **Pinning:** use the `chrome` alias and let `uv.lock` pin the version, so UA, headers and TLS
@@ -133,3 +134,35 @@ measured curl_cffi 0.17.0, brotli 1.2.1 and zstandard 0.25.0 directly. Resolved 
   after the real-curl smoke.
 
 Re-review: the affected reviewers on all four specs (round 2).
+
+### Round 2 (2026-12-01): 15 affected reviewers
+
+Every round-1 critical was confirmed resolved, by re-measurement on curl_cffi 0.17.0, brotli 1.2.1
+and zstandard 0.25.0. Worst score per spec: decoding 6, transport 6, surface 7, rollout 7. There
+were 3 new criticals (2 distinct), 60 warnings and 58 info. Resolved in the specs:
+
+- **Brotli drained only at the end:** real pages failed mid-stream. Fixed: drain after every chunk.
+- **The seam's `open()` carried no timeout or UA pool:** fixed with `open(*, timeout,
+  user_agents)`.
+- **Unbounded stream queue while reading:** fixed with `MAXFILESIZE_LARGE` at the raw limit.
+- **Abandoned close:** fixed with `quit_now` first and the task kept referenced.
+- **Error mapping:** now wraps every raise site, re-raises `from None`, and pins the exact reason.
+- **zstd:** half-budget slices, offset consumption, and the magic/skippable-frame rule.
+- **Missing registrations:** `KNOWN_CONFIG_KEYS`, the compose passthrough and the cleared test
+  env vars.
+- **Version shape:** owned by spec 2, with `fullmatch`.
+- **CA behaviour under impersonate:** documented.
+- **h2c headers on `http://`:** `http_version` fixed if JA4 is unchanged.
+- **Smoke:** stronger pin checks, TLS verification and HTTP/1.1-over-TLS fallback via a throwaway
+  certificate, a raw-cap abort, and a server-side byte count. The vacuous protocol check is
+  dropped.
+- **CI:** a second contract-smoke run boots `impersonate` before the flip.
+- **The flip:** a conftest migration, and a notice when the `user_agents` pool is ignored.
+
+Owner decisions (2026-12-01):
+- the flip before the thelab A/B is accepted (`httpx` is a no-rebuild opt-out);
+- h2c is suppressed where the fingerprint allows;
+- arm64 is not executed in CI (an accepted risk).
+
+Round 3: a narrow re-check of the decoding salty and second opinion, and the transport codebase
+fit.

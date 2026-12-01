@@ -49,9 +49,10 @@ or zstd.
   its caller names.
 - With the current set, every existing caller's behaviour and every existing test are unchanged.
 - With Brotli or zstd accepted, a compressed body cannot make Forage keep more than `max_bytes` of
-  decoded output or `4 × max_bytes` of raw input. A single decompress call returns at most one
-  library-granularity unit beyond the remaining budget, and a zstd frame cannot demand a window
-  over 8 MiB.
+  decoded output or `4 × max_bytes` of raw input. Simultaneously live decoded bytes stay at or
+  below `max_bytes + 1 + slack`, where slack is one decompress call's library granularity
+  (`BROTLI_CALL_SLACK` / `ZSTD_CALL_SLACK`, 128 KiB). A zstd frame cannot demand a window over
+  8 MiB.
 
 ## User Stories
 
@@ -95,6 +96,8 @@ pass unchanged, and new tests drive the core with an async generator and plain h
   - the deflate replay retry (wrapped, then raw, at most once);
   - the incomplete-stream refusal;
   - the order in which errors are raised.
+- The wrapper does no validation of its own, so the existing error order holds
+  (`tests/test_search_providers.py:993`).
 - The three callers (`stage5_url_audit.py:24`, `search_providers/brave.py:47`,
   `search_providers/searxng.py:35`) keep calling `read_bounded_body`. None changes in this story.
 - A stacked encoding (`gzip, br`) stays `UnsupportedEncoding` under any accepted set.
@@ -106,8 +109,9 @@ pass unchanged, and new tests drive the core with an async generator and plain h
       called by a plain-`def` `read_bounded_body` that passes `HTTPX_ENCODINGS`
 - [ ] `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist with exactly the members above
 - [ ] `tests/test_bounded_body.py`, `tests/test_fakes.py`, `tests/test_stage5_url_audit.py`,
-      `tests/test_brave_provider.py` and `tests/test_search_providers.py` pass with no edits to
-      existing test bodies
+      `tests/test_brave_provider.py`, `tests/test_search_providers.py` and
+      `tests/test_provider_transport.py` pass with no edits to existing test bodies (new tests may
+      be appended to those files)
 - [ ] New tests drive `read_bounded_stream` with an async generator for identity, gzip and
       deflate. They cover exact-cap acceptance, refusal one byte over, an oversized announced
       length (refused before any chunk is read), a truncated stream and trailing data
@@ -144,7 +148,20 @@ covers, both import, pyright is clean, and the dependency-lock test passes.
   symbols used, and a row in `typings/README.md`'s table. zstandard ships its own types.
   Type-ignore comments are disabled repo-wide.
 - An import test is enough here: the image installs from the same lock (`uv sync --locked`), and
-  spec 4's in-image smoke exercises both decoders on the built image.
+  spec 4's in-image smoke exercises both decoders on the built image. Prefer wheel-only
+  resolution for both; record if either would fall back to an sdist.
+- Installing both packages turns on httpx's built-in `br`/`zstd` decoding process-wide, and its
+  default `Accept-Encoding` grows to match. Forage's three clients pin their header, so Forage's
+  paths are unaffected. Rewrite the whole comment above `stage5_url_audit._ACCEPT_ENCODING` in this
+  story: the pin is now deliberate per caller, independent of what is installed. The existing test
+  at `tests/test_stage5_url_audit.py:813` stays green; rename it
+  `test_accept_encoding_is_pinned_to_advertised_set`.
+- **Test seams for US-003 and US-004:** add module-level factories `_brotli_decompressor()` and
+  `_zstd_decompressobj()` in `bounded_body.py` (the analogue of `_decompressobj`). Add recording
+  proxies for them in `tests/fakes.py`, recording each call's output length, and widen
+  `record_decoded_buffers()` from `_BoundedDecoder` to a shared base `_BufferedDecoder` that owns
+  the `body` `BytesIO`, which `_BoundedDecoder` and both new decoders subclass. Keep the traced
+  local names (`body`, `output`, `result`).
 
 **Acceptance Criteria:**
 - [ ] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
@@ -153,6 +170,11 @@ covers, both import, pyright is clean, and the dependency-lock test passes.
 - [ ] `typings/brotli/__init__.pyi` declares only the symbols used, with a `typings/README.md`
       row; `uv run pyright` is clean
 - [ ] A test imports both modules
+- [ ] The `_ACCEPT_ENCODING` comment is rewritten and the existing test renamed; `uv run pytest`
+      stays green
+- [ ] `_brotli_decompressor`, `_zstd_decompressobj` and `_BufferedDecoder` exist; `tests/fakes.py`
+      has recording proxies for both factories and `record_decoded_buffers` recognises the base
+      class
 - [ ] Implementation Notes record the image size delta
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -180,10 +202,14 @@ accepted at exactly the stated bounds, with the largest single call's output ass
     past `max_bytes` raises `BodyTooLarge` before the output is kept;
   - treat one call's possible overshoot as a library-granularity constant, `BROTLI_CALL_SLACK`
     (128 KiB), and test the largest single output against `limit + BROTLI_CALL_SLACK`.
-- **Draining:** `can_accept_more_data()` being true does not mean the output has drained. A
-  7-byte-chunk feed recovered only 33,749 of 1,001,000 bytes until a final `process(b"")` loop
-  ran. After the last chunk, keep calling `process(b"", output_buffer_limit=…)` while it returns
-  output, under the same checks.
+- **Drain after every chunk, not only at the end.** On brotli 1.2.1, once a call hits the output
+  limit, `can_accept_more_data()` is false, and passing *new input* then raises `brotli.error`
+  (two reviewers in round 2 measured real pages failing: a 6 MB page compressed about 20× failed
+  after 4–50 chunks). The library's documented rule: after a call, keep calling
+  `process(b"", output_buffer_limit=…)` until it returns no output and `can_accept_more_data()` is
+  true, with the total check after each call. Only then feed the next chunk. After the last chunk,
+  drain the same way. Draining per chunk also keeps compressed input from piling up in native
+  memory.
 - **Completeness:** a truncated stream is silent in Brotli. At the end, `is_finished()` must be
   true or the body is `MalformedBody`. Trailing data raises `brotli.error`, which maps to
   `MalformedBody`. Any `brotli.error` maps to `MalformedBody`.
@@ -204,7 +230,10 @@ accepted at exactly the stated bounds, with the largest single call's output ass
       output at most `limit + BROTLI_CALL_SLACK` (recorded via the fakes pattern)
 - [ ] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
       `MalformedBody`; a stream reaching the cap with input still pending raises `BodyTooLarge`
-- [ ] Tests: a stream fed in 7-byte chunks decodes completely (the drain loop)
+- [ ] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
+      decoded, compressed at least 20×, decodes completely when fed in 4 KiB, 16 KiB and 64 KiB
+      chunks (the per-chunk drain)
+- [ ] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
 - [ ] ` BR ` (padded, mixed case) decodes
 - [ ] Implementation Notes record the measured per-call overshoot and the native-window statement
 - [ ] Tests written/updated for new functionality
@@ -234,13 +263,21 @@ in-test, each get the specified verdict, with the largest single call's output a
   65 MB in a single call. Bound each call by **bounding its input slice**:
   - a zstd block yields at most 128 KiB of output and needs at least about 4 input bytes (an RLE
     block);
-  - so feed `slice = 4 * max(1, remaining // 131072)` bytes per call, which caps one call's output
-    at roughly `remaining + 128 KiB`; 4-byte slices measured 128 KiB per call;
+  - so feed `slice = 4 * max(1, (remaining // 2) // 131072)` bytes per call, which halves the
+    budget as the zlib path does. python-zstandard joins its output chunks inside the call, so
+    `remaining` instead of `remaining // 2` measured a peak of about 2× the cap. One call's output is
+    then at most about `remaining // 2 + 128 KiB`;
+  - **consume the pending buffer by offset** (a `memoryview` and an index), never by re-slicing
+    `bytes`. On a 10 MiB incompressible body that is about 195,000 calls: 0.075 s by offset, 5.76 s
+    with quadratic re-slicing, which a hostile server could trigger on demand;
   - check the accumulated total after every call (authoritative), and keep `ZSTD_CALL_SLACK =
     128 KiB` as the tested per-call bound.
 
   Input arrives in chunks: keep a small pending buffer of unconsumed raw bytes. Raw total stays
   under `4 × max_bytes`.
+- **The body must start with the zstd frame magic** (`28 B5 2F FD`). A leading skippable frame,
+  or a body of skippable frames only, is `MalformedBody`; `decompressobj` would otherwise accept
+  one silently. A frame that decodes to zero bytes is also `MalformedBody` (an empty body).
 - **Exactly one frame.** After `eof` becomes true, any remaining or further raw bytes (`unused_data`
   or later chunks) are `MalformedBody`; this refuses a second frame and trailing data. At the end,
   `eof` must be true or the body is `MalformedBody` (truncation). RFC 8878 allows several frames;
@@ -252,7 +289,9 @@ in-test, each get the specified verdict, with the largest single call's output a
   single-segment frame identical to `window_log=23`, which never declares a large window. Use
   content larger than the window (over 16 MiB of compressible bytes for `window_log=24`), and
   assert the declared window with `zstandard.get_frame_parameters(frame).window_size` before
-  asserting the decoder's verdict. Build the bomb fixture with a window of at most 2 MiB, so it
+  asserting the decoder's verdict. The exact-8 MiB acceptance test needs a cap of at least 9 MiB.
+  A single-segment frame whose content exceeds 8 MiB is refused too (its window equals its size):
+  RFC-allowed, recorded in Decisions as a limitation. Build the bomb fixture with a window of at most 2 MiB, so it
   hits the decoded cap rather than the window cap.
 - Raw limit reached before `eof`: refused, as for gzip.
 - Memory proof: the same `body`-attribute and `record_decoded_buffers` pattern as US-003, not
@@ -270,6 +309,9 @@ in-test, each get the specified verdict, with the largest single call's output a
 - [ ] Tests: a frame whose header declares a window over 8 MiB (asserted via
       `get_frame_parameters`) raises `MalformedBody`; a frame declaring exactly 8 MiB decodes
 - [ ] ` ZSTD ` (padded, mixed case) decodes
+- [ ] A leading skippable frame and a skippable-only body raise `MalformedBody`
+- [ ] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
+- [ ] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -277,12 +319,12 @@ in-test, each get the specified verdict, with the largest single call's output a
 
 ### Story-level housekeeping (done in US-004)
 
-- Rewrite the whole comment above `stage5_url_audit._ACCEPT_ENCODING`. The pin is deliberate and
-  per caller now: httpx's default `Accept-Encoding` grows `br` and `zstd` once those packages are
-  installed, which is now always. The existing test at `tests/test_stage5_url_audit.py:813`
-  stays green; rename it to `test_accept_encoding_is_pinned_to_advertised_set`.
-- `kit_tools/docs/GOTCHAS.md`: one entry for Brotli/zstd bounding (soft Brotli limit, drain
-  loop, slice-bounded zstd, exactly one frame, error mapping, per-caller accepted set).
+- `kit_tools/docs/GOTCHAS.md`: reconcile the existing decompression entry (about line 271) and add
+  one for Brotli/zstd: soft Brotli limit with per-chunk drain, slice-bounded and offset-consumed
+  zstd, exactly one frame starting with the magic, error mapping, per-caller accepted set, and the
+  process-wide httpx `br`/`zstd` note.
+- `kit_tools/arch/CODE_ARCH.md` (about line 531) says the module accepts only identity, gzip and
+  deflate: update it to describe per-caller accepted encodings.
 
 ## Edge Cases
 
@@ -359,3 +401,6 @@ native window memory.
   Forage's; turn libcurl decoding off; add Brotli and zstd here (owner accepted 2026-12-01).
 - Validation round 1 (2026-12-01): per-caller accepted encodings; measured decoder mechanisms;
   story split.
+- Validation round 2 (2026-12-01): Brotli drains after every chunk; zstd slices from half the
+  budget and consumes by offset; magic and skippable-frame rule; live-buffer bound stated; test
+  seams named; CODE_ARCH and GOTCHAS reconciled.
