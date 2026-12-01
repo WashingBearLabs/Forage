@@ -526,7 +526,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`8fa753beb3decaef8454bab0c430f590083bcce0d855bc77cd3c01aca8637d90`).
+`568ba835e3034035e747f370ce3d60084b063b802da43e28200e42f8fc5b26de`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

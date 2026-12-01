@@ -11,6 +11,7 @@ while trimming filler.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -26,6 +27,7 @@ from pipeline.contract import (
     DIAG_INJECTION_DETECTED,
     DIAG_PROMPTGUARD_UNAVAILABLE,
     DIAG_STRUCTURAL_BLOCKED,
+    ChallengeSignal,
     PromptGuardState,
 )
 from pipeline.smart_extraction import extract_summary
@@ -226,6 +228,8 @@ def build_retrieved_content(
     sanitization: SanitizationResult,
     redirect_chain: list[str],
     domain_changed_on_redirect: bool,
+    upstream_status: int,
+    challenge_signals: Sequence[ChallengeSignal],
     cache_hit: bool = False,
     cached_at: datetime | None = None,
 ) -> RetrievedContent:
@@ -248,6 +252,11 @@ def build_retrieved_content(
         Ordered list of redirect URLs.
     domain_changed_on_redirect:
         Whether the domain changed between *source_url* and *final_url*.
+    upstream_status:
+        HTTP status of the final upstream response, captured before the fetch
+        result was released.
+    challenge_signals:
+        Challenge evidence from the fetched response; empty for a PDF.
     cache_hit:
         Whether this result came from cache.
     cached_at:
@@ -278,6 +287,8 @@ def build_retrieved_content(
         domain=domain,
         redirect_chain=redirect_chain,
         domain_changed_on_redirect=domain_changed_on_redirect,
+        upstream_status=upstream_status,
+        challenge_signals=list(challenge_signals),
         truncation_notice=sanitization.truncation_notice,
     )
 

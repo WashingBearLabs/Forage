@@ -79,7 +79,7 @@ is now load-bearing for the two consumers above.
 ### 4. A change to a response shape is a contract change.
 
 The response contract is versioned (`pipeline/contract.py`, `contract_version` currently
-**1.6.0**), and consumers are expected to refuse activation on a major mismatch rather
+**1.7.0**), and consumers are expected to refuse activation on a major mismatch rather
 than guess. Changing any response shape means: bump the version, add a golden fixture
 under `tests/golden/` (older ones are retained, never edited), and note the change for the
 consuming repo.
@@ -802,6 +802,13 @@ hashed files move (`stage1_extraction.py`, `orchestrator.py`), each reverted alo
 default, `config.yaml` and `bench/config.yaml`. An unlabelled page with one invalid byte now decodes
 as cp1252 (accepted residual, `kit_tools/arch/SECURITY.md`). Not replayed to Poppy. Full values:
 `docs/bootstrap-notes.md`.
+
+The sixty-ninth rotation is `3dfcae79…` → `691e18dd…` for `fetch-outcome` US-003 (contract
+`1.7.0`) — **not a sanitization-behaviour change**: `/retrieve` responses carry `upstream_status`
+and `challenge_signals`, quarantined ones included. `contract.py`, `stage4_structuring.py` and
+`orchestrator.py` move, each reverted alone read-only against `HEAD` (`517229b4…`, `bbae3aef…`,
+`c35556fb…`) with an all-reverted control reproducing `3dfcae79…` under default, `config.yaml` and
+`bench/config.yaml`. Not replayed to Poppy. Full values: `docs/bootstrap-notes.md`.
 
 ## Session Scratchpad
 

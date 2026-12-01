@@ -709,6 +709,7 @@ async def test_retrieve_task_cancellation_keeps_admission_until_pdf_cleanup(
             final_url="https://example.com/document.pdf",
             redirect_chain=[],
             domain_changed_on_redirect=False,
+            status_code=200,
         )
     )
     monkeypatch.setattr(orchestrator, "fetch_url", fetch)

@@ -124,6 +124,7 @@ class _Harness:
                 final_url=_URL,
                 redirect_chain=[],
                 domain_changed_on_redirect=False,
+                status_code=200,
             )
         )
         monkeypatch.setattr(orchestrator, "validate_url", AsyncMock())

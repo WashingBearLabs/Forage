@@ -2944,3 +2944,20 @@ A read-only whole-file reversal of `contract.py` reproduces `d0e548b7…` under 
 and `bench/config.yaml`. `detect_challenge` and the `FetchResult.cf_challenge` / `waf_challenge`
 booleans live in `stage5_url_audit.py`, which is not hashed. No wire change yet (US-003). Old cache
 keys invalidate. Not replayed to Poppy.
+
+### The sixty-ninth rotation: `upstream_status` and `challenge_signals` on the wire (`fetch-outcome` US-003)
+
+`3dfcae79…` → `691e18dd…` (`691e18ddc97ca1119a91247b32d620dec048635bde7e8b1ac83d8461302cfc29`). **Not a sanitization-behaviour change**: served text is
+unchanged; only two fields move. Contract `1.7.0` (MINOR, additive): `RetrievedContent` gains
+`upstream_status` and `challenge_signals`. Three hashed sources move: `contract.py`
+(`CONTRACT_VERSION` and the held 1.7.0 entry), `stage4_structuring.py` (the two required
+keyword-only parameters on `build_retrieved_content`) and `orchestrator.py` (both captured before
+`del fetch_result`, inside the admission slot; PDFs carry no signals). Read-only whole-file
+reversals against `HEAD`, identical under default, `config.yaml` and `bench/config.yaml`:
+`c35556fb…` with only the orchestrator reverted, `bbae3aef…` with only stage 4 reverted,
+`517229b4…` with only the contract reverted, and an all-reverted control reproducing
+`3dfcae79…` exactly. `models.py` and `stage5_url_audit.py` are not hashed. Stage 3's input is
+unchanged and both cassettes are byte-unchanged; no corpus wire snapshot carries full responses.
+`/extract`'s `ExtractedContent` is unchanged. Old cache keys invalidate; US-004 adds the no-cache
+rule. Consumer note: add `upstream_status` and `challenge_signals` to the `/retrieve` model.
+Not replayed to Poppy.

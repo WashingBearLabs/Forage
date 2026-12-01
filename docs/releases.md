@@ -12,7 +12,11 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-Contract **1.6.0** (MINOR, additive), awaiting the next image tag:
+Contract **1.7.0** (MINOR, additive; carries 1.6.0 too), awaiting the next image tag:
+
+- `POST /retrieve` responses gain `upstream_status` (the final upstream HTTP status) and
+  `challenge_signals` (closed list: `challenge_header`, `challenge_marker`), on every fetched
+  response including quarantined ones. A non-2xx status does not fail the request.
 
 - `FORAGE_CONFIG_OVERLAY=<path>` merges a small YAML file over `config.yaml`, so changing one key
   no longer means copying the whole file. Blocks merge, lists replace, unknown names, nulls and

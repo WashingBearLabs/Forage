@@ -95,6 +95,8 @@ def _build_default(**overrides: Any) -> RetrievedContent:
         trust_tier=TrustTier.STANDARD,
         redirect_chain=[],
         domain_changed_on_redirect=False,
+        upstream_status=200,
+        challenge_signals=(),
     )
     kwargs.update(overrides)
     sanitization = structure_sanitization_result(

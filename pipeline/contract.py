@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.6.0"
+CONTRACT_VERSION = "1.7.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -229,6 +229,14 @@ MINOR when fields are only added.
   boot). Every change is additive; a consumer comparing MAJOR keeps working
   untouched, and one that pins the ``/extract`` code set must add
   ``route_disabled``.
+* ``1.7.0`` — held entry (``fetch-outcome``; US-004 completes it).
+  ``POST /retrieve``'s ``RetrievedContent`` gains ``upstream_status`` (the final
+  hop's HTTP status as an integer; ``null`` only for a response built without a
+  fetch, never on a fresh ``/retrieve``) and ``challenge_signals`` (a list drawn
+  from the closed ``ChallengeSignal`` set, empty by default), on every fetched
+  response including quarantined ones, so a failed fetch cannot pass for
+  content. A non-2xx or challenge-flagged response is never written to the
+  content cache. Both additions are additive; ``/extract`` is unchanged.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

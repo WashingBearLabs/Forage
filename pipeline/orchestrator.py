@@ -114,7 +114,12 @@ from pipeline.stage4_structuring import (
     build_retrieved_content,
     structure_sanitization_result,
 )
-from pipeline.stage5_url_audit import DEFAULT_TIMEOUT, ContentTooLargeError, fetch_url
+from pipeline.stage5_url_audit import (
+    DEFAULT_TIMEOUT,
+    ContentTooLargeError,
+    detect_challenge,
+    fetch_url,
+)
 from promptguard.classifier import PromptGuardBudgetExceededError, device_snapshot
 from url_validator import (
     BlockedDomainError,
@@ -669,6 +674,18 @@ async def run_retrieve_pipeline(
         final_url = fetch_result.final_url
         redirect_chain = fetch_result.redirect_chain
         domain_changed_on_redirect = fetch_result.domain_changed_on_redirect
+        # Captured before the body goes. PDFs carry no signals: the markers
+        # are HTML strings.
+        upstream_status = fetch_result.status_code
+        challenge_signals = (
+            ()
+            if content_type == "pdf"
+            else detect_challenge(
+                cf_challenge=fetch_result.cf_challenge,
+                waf_challenge=fetch_result.waf_challenge,
+                body=fetch_result.response_body,
+            )
+        )
         del fetch_result
     finally:
         await admission.release()
@@ -765,6 +782,8 @@ async def run_retrieve_pipeline(
         sanitization=sanitization,
         redirect_chain=redirect_chain,
         domain_changed_on_redirect=domain_changed_on_redirect,
+        upstream_status=upstream_status,
+        challenge_signals=challenge_signals,
     )
 
     # -- Step 8: Cache safe result --
