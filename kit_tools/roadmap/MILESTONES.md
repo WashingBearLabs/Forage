@@ -117,6 +117,12 @@ Poppy.
       contract or revision change. Owner accepted all four recommendations 2026-12-25 (topology B; context per
       session in one long-lived Chromium; per-session proxy credentials; three optional services behind a compose
       profile). Wrapper `../specs/epic-forage-browser-egress-spike.md`.
+- [ ] **TLS impersonation / contract 1.8.0** (`epic-forage-tls-impersonation`, planned 2026-12-01, four specs / twelve
+      stories; P1, follows web fidelity, which must merge first): curl_cffi ≥ 0.17.0 transport with Chrome's fingerprint,
+      on by default with `httpx` as the opt-out, behind a seam that keeps every SSRF/redirect/bounds rule; Brotli and zstd
+      decoded by Forage's bounded decoder; `/health.fetch_transport` + `fetch_impersonation_version`; two challenge
+      markers; real-curl CI smoke; update runbook; `[HUMAN]` thelab A/B (recorded only). Prototype A/B: content 16 → 25
+      of 48. Wrapper `../specs/epic-forage-tls-impersonation.md`.
 - [ ] **Policy core / T4.1** (`epic-forage-policy-core`, planned 2026-12-25, five specs / eighteen stories; P1, Phase 7,
       after the TLS epic — whichever merges second takes the next contract MINOR): one operator `policy:` block and a
       narrow-only resolver for all content routes (caller trusted/verified lists, fail-closed-off and threshold
