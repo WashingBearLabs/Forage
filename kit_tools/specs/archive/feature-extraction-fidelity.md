@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: extraction-fidelity
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T2.2 — Forage hardening (stage 1 reads what a browser renders)"
@@ -11,7 +11,8 @@ epic: forage-web-fidelity
 epic_seq: 2
 epic_final: false
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
+completed: 2026-12-01
 ---
 
 # Feature Spec: Extraction Fidelity — Decode Fetched HTML as a Browser Does
