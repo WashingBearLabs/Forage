@@ -2961,3 +2961,18 @@ unchanged and both cassettes are byte-unchanged; no corpus wire snapshot carries
 `/extract`'s `ExtractedContent` is unchanged. Old cache keys invalidate; US-004 adds the no-cache
 rule. Consumer note: add `upstream_status` and `challenge_signals` to the `/retrieve` model.
 Not replayed to Poppy.
+
+### The seventieth rotation: no cache for non-2xx or flagged responses (`fetch-outcome` US-004)
+
+`691e18dd…` → `d9e4be3f…` (`d9e4be3fb19aa2153f0fedc817ae4d1c934860d1e559faf0e4fdb5b635420ebe`). **Not a sanitization-behaviour change**: served text is
+unchanged. Two hashed sources move: `orchestrator.py` (step 8 requires a 2xx `upstream_status` and
+no `challenge_signals`; `None` is refused) and `contract.py` (the 1.7.0 entry now names
+`retrieve.upstream_non_2xx`, `retrieve.challenge_flagged` and the cache rule; the entry is no
+longer "held"). Read-only whole-file reversals against `HEAD`, identical under default,
+`config.yaml` and `bench/config.yaml`: `cb00002e…` with only the orchestrator reverted,
+`9af86c3f…` with only the contract reverted, and an all-reverted control reproducing `691e18dd…`
+exactly. This is **not** folded into US-003's record (separate commit). The counters live in
+`retrieval_app.py` (not hashed): counted per served `/retrieve` response built from a fetch,
+never for a cache hit, and not for a fetch that ends in a coded 422. `contract/openapi.yaml` and
+its anchor are regenerated (`0bd93860…`) and the four quoted copies updated. Consumer note:
+`/metrics.retrieve` gains two integer fields. Not replayed to Poppy.

@@ -532,6 +532,7 @@ async def test_retrieve_full_pipeline_happy_path(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     mock_build.return_value = expected_content
 
@@ -720,6 +721,7 @@ async def test_retrieve_ttl_zero_deletes_without_cache_read_or_write(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     cache_mock = MagicMock()
     cache_mock.get = AsyncMock()
@@ -2427,6 +2429,7 @@ async def test_post_retrieve_endpoint(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
 
     resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
@@ -2503,6 +2506,7 @@ async def test_post_retrieve_repeat_is_served_from_the_in_memory_cache(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
 
     first = await memory_cache_client.post(
@@ -2580,6 +2584,7 @@ async def test_a_rotated_sanitizer_revision_invalidates_the_cached_entry(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     monkeypatch.setattr(app.state, "sanitizer_revision", "0" * 64, raising=False)
 
@@ -7777,6 +7782,96 @@ async def test_post_retrieve_clean_page_still_serves_its_title(
     assert resp.status_code == 200
     assert resp.json()["title"] == "A Fine Title"
     assert len(cache.puts) == 1
+
+
+@pytest.mark.parametrize("status", [403, 404, 503, 301])
+async def test_post_retrieve_non_2xx_is_never_cached_and_is_counted(
+    client: httpx.AsyncClient, status: int
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    before = _app.state.retrieve_metrics.upstream_non_2xx
+    validate_patch, _ = _retrieve_patches()
+    with (
+        validate_patch,
+        patch(
+            "pipeline.orchestrator.fetch_url",
+            new_callable=AsyncMock,
+            return_value=_make_fetch_result(status_code=status),
+        ),
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+
+    assert resp.status_code == 200
+    assert resp.json()["upstream_status"] == status
+    assert cache.puts == []
+    assert _app.state.retrieve_metrics.upstream_non_2xx == before + 1
+
+
+async def test_post_retrieve_challenge_flagged_is_never_cached_and_is_counted(
+    client: httpx.AsyncClient,
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    before = _app.state.retrieve_metrics.challenge_flagged
+    validate_patch, _ = _retrieve_patches()
+    with (
+        validate_patch,
+        patch(
+            "pipeline.orchestrator.fetch_url",
+            new_callable=AsyncMock,
+            return_value=_make_fetch_result(status_code=200),
+        ),
+        patch(
+            "pipeline.orchestrator.detect_challenge",
+            return_value=("challenge_header",),
+        ),
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+
+    assert resp.status_code == 200
+    assert resp.json()["challenge_signals"] == ["challenge_header"]
+    assert cache.puts == []
+    assert _app.state.retrieve_metrics.challenge_flagged == before + 1
+
+
+async def test_post_retrieve_clean_200_round_trips_through_the_cache(
+    client: httpx.AsyncClient,
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    validate_patch, fetch_patch = _retrieve_patches()
+    with (
+        validate_patch,
+        fetch_patch,
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+    assert resp.status_code == 200
+    assert len(cache.puts) == 1
+    restored = RetrievedContent.model_validate_json(cache.puts[0].model_dump_json())
+    assert restored.upstream_status == 200
+    assert restored.challenge_signals == []
 
 
 async def test_post_extract_structural_block_serves_a_null_title(

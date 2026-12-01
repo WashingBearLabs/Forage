@@ -786,6 +786,12 @@ components:
           description: Requests that had to fetch.
           title: Cache Misses
           type: integer
+        challenge_flagged:
+          description: Served `/retrieve` responses built from a fetch that carried at least
+            one `challenge_signals` entry. Never counted for a cache hit; a fetch that ends
+            in a coded 422 is not counted.
+          title: Challenge Flagged
+          type: integer
         classification_wait_timeouts:
           description: '`/retrieve` requests that waited `promptguard_wait_seconds` for the
             classification permit and gave up, taking the classifier-unavailable outcome under
@@ -851,6 +857,12 @@ components:
             always >= busy_rejections.'
           title: Semaphore Saturation
           type: integer
+        upstream_non_2xx:
+          description: Served `/retrieve` responses built from a fetch whose final upstream
+            status was not 2xx. Never counted for a cache hit; a fetch that ends in a coded
+            422 is not counted.
+          title: Upstream Non 2Xx
+          type: integer
       required:
       - requests
       - errors
@@ -867,6 +879,8 @@ components:
       - html_worker_spawns
       - html_worker_refusals
       - promptguard_budget_refusals
+      - upstream_non_2xx
+      - challenge_flagged
       title: RetrieveMetricsResponse
       type: object
     RetrieveRequest:

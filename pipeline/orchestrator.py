@@ -814,6 +814,11 @@ async def run_retrieve_pipeline(
         cache is not None
         and request.cache_ttl_hours > 0
         and not content.injection_detected
+        # An error or challenge page is never replayed for `cache_ttl_hours`.
+        # `None` (no fetch) is not a 2xx either, so it is refused too.
+        and content.upstream_status is not None
+        and 200 <= content.upstream_status < 300
+        and not content.challenge_signals
         and not wait_timed_out
         and not (
             content.promptguard_state == "unavailable_allowed" and classifier_loaded

@@ -229,14 +229,20 @@ MINOR when fields are only added.
   boot). Every change is additive; a consumer comparing MAJOR keeps working
   untouched, and one that pins the ``/extract`` code set must add
   ``route_disabled``.
-* ``1.7.0`` — held entry (``fetch-outcome``; US-004 completes it).
+* ``1.7.0`` — ``fetch-outcome``.
   ``POST /retrieve``'s ``RetrievedContent`` gains ``upstream_status`` (the final
   hop's HTTP status as an integer; ``null`` only for a response built without a
   fetch, never on a fresh ``/retrieve``) and ``challenge_signals`` (a list drawn
   from the closed ``ChallengeSignal`` set, empty by default), on every fetched
   response including quarantined ones, so a failed fetch cannot pass for
   content. A non-2xx or challenge-flagged response is never written to the
-  content cache. Both additions are additive; ``/extract`` is unchanged.
+  content cache (a ``null`` status is not 2xx either), so a failed fetch is never
+  replayed for ``cache_ttl_hours``. ``GET /metrics`` gains
+  ``retrieve.upstream_non_2xx`` and ``retrieve.challenge_flagged``, each counted
+  per served ``/retrieve`` response built from a fetch, never for a cache hit; a
+  fetch whose non-2xx outcome ends in a coded 422 (``extraction_failed``,
+  ``busy``, a PDF refusal) is not counted. All additions are additive;
+  ``/extract`` is unchanged.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
