@@ -520,7 +520,7 @@ def test_loader_accepts_forty_character_phrase(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["ftp://a.example/", "javascript:alert(1)", "a.example"]
+    "url", ["ftp://a.example/", "javascript:alert(1)", "a.example", "http://[bad"]
 )
 def test_loader_refuses_non_http_url(tmp_path: Path, url: str) -> None:
     doc = _valid_doc()

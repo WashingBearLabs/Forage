@@ -398,7 +398,11 @@ def _site_entries(
         url, phrase = item.get("url"), item.get("phrase")
         if not isinstance(url, str) or not isinstance(phrase, str):
             raise ScorecardError("each site needs a url and a phrase string")
-        if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            raise ScorecardError("each site url must be http or https") from None
+        if parts.scheme not in ("http", "https") or not parts.netloc:
             raise ScorecardError("each site url must be http or https")
         if not phrase.strip() or len(phrase) > MAX_PHRASE_CHARS:
             raise ScorecardError(

@@ -183,3 +183,21 @@ def test_sentinel_never_printed() -> None:
     assert "must-not-print" not in out
     assert "SENTINEL" not in out
     assert "other: total=" in out
+
+
+def _no_request(
+    _url: str, _params: Mapping[str, str | int], _timeout: float
+) -> tuple[int, str]:
+    raise AssertionError("no request may be sent")
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "soon"])
+def test_interval_refuses_negative_or_non_finite(value: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        probe.main(
+            ["--searxng-url", "http://sx:8080", "--interval", value],
+            get=_no_request,
+            sleep=lambda _s: None,
+            out=io.StringIO(),
+        )
+    assert exc.value.code == 2

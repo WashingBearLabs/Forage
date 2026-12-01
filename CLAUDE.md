@@ -803,12 +803,27 @@ default, `config.yaml` and `bench/config.yaml`. An unlabelled page with one inva
 as cp1252 (accepted residual, `kit_tools/arch/SECURITY.md`). Not replayed to Poppy. Full values:
 `docs/bootstrap-notes.md`.
 
+The sixty-eighth rotation is `d0e548b7…` → `3dfcae79…` for `fetch-outcome` US-002 — **not a
+sanitization-behaviour change**: only `pipeline/contract.py` moves, gaining the closed
+`ChallengeSignal` Literal and `CHALLENGE_SIGNALS`. A read-only whole-file reversal reproduces
+`d0e548b7…` under default, `config.yaml` and `bench/config.yaml`. `detect_challenge` and the header
+booleans live in unhashed `stage5_url_audit.py`. Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
+
 The sixty-ninth rotation is `3dfcae79…` → `691e18dd…` for `fetch-outcome` US-003 (contract
 `1.7.0`) — **not a sanitization-behaviour change**: `/retrieve` responses carry `upstream_status`
 and `challenge_signals`, quarantined ones included. `contract.py`, `stage4_structuring.py` and
 `orchestrator.py` move, each reverted alone read-only against `HEAD` (`517229b4…`, `bbae3aef…`,
 `c35556fb…`) with an all-reverted control reproducing `3dfcae79…` under default, `config.yaml` and
 `bench/config.yaml`. Not replayed to Poppy. Full values: `docs/bootstrap-notes.md`.
+
+The seventieth rotation is `691e18dd…` → `d9e4be3f…` for `fetch-outcome` US-004 — **not a
+sanitization-behaviour change**: served text is unchanged. `orchestrator.py` (step 8 caches only a
+2xx `upstream_status` with no `challenge_signals`) and `contract.py` (the 1.7.0 entry names
+`retrieve.upstream_non_2xx`, `retrieve.challenge_flagged` and the cache rule) move, each reverted
+alone read-only (`cb00002e…`, `9af86c3f…`) with an all-reverted control reproducing `691e18dd…`
+under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
 
 ## Session Scratchpad
 

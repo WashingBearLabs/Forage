@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -224,6 +225,17 @@ def render(tally: Tally) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _interval(value: str) -> float:
+    """Parse ``--interval``: a finite number of seconds, zero or more."""
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("interval must be a number") from None
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("interval must be a finite number >= 0")
+    return seconds
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -233,7 +245,7 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description="Per-engine SearXNG URL probe")
     parser.add_argument("--searxng-url", required=True)
-    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    parser.add_argument("--interval", type=_interval, default=DEFAULT_INTERVAL)
     args = parser.parse_args(argv)
     tally = Tally()
     for index, query in enumerate(QUERIES):

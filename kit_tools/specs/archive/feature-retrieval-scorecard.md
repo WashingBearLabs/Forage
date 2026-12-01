@@ -395,6 +395,17 @@ snapshot and counts, and the Brave decision is recorded.
 
 ## Implementation Notes
 
+
+**US-005 close-out (2026-12-01, owner-accepted):**
+- **Brave criterion:** the owner accepted a deferral with no measured share and no threshold.
+  No run on the residential host produced a Brave sample (0 results in 20 queries, upstream
+  rate-limited, in both passes and the rerun). The decision and its revisit condition are in
+  `docs/scorecard.md`, "Brave SearXNG engine decision".
+- **Thelab cleanup confirmed:** after each run, the scratch directory `~/forage-validation`, the
+  candidate images (`forage-scorecard:*`, `forage-scorecard-searxng:*`) and the compose network
+  were removed. Production containers were untouched (the same 24 before and after). The owner
+  then pruned the BuildKit cache to a 12 GB reserve.
+
 ## Refinement Notes
 
 ### Research Findings
