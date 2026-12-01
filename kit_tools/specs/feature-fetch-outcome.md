@@ -371,14 +371,14 @@ fields correctly.
   `kit_tools/arch/patterns/ERROR_HANDLING.md` is unchanged (no new error code); say so.
 
 **Acceptance Criteria:**
-- [ ] GOVERNANCE records the 1.7.0 classification, adds no ruling, and `test_governance_docs.py`
+- [x] GOVERNANCE records the 1.7.0 classification, adds no ruling, and `test_governance_docs.py`
       passes
-- [ ] API_GUIDE documents both fields, their forgeability, that an empty list is not assurance,
+- [x] API_GUIDE documents both fields, their forgeability, that an empty list is not assurance,
       and the recommended handling
-- [ ] MONITORING documents both counters; TROUBLESHOOTING has the challenge entry in its existing
+- [x] MONITORING documents both counters; TROUBLESHOOTING has the challenge entry in its existing
       format
-- [ ] `docs/bootstrap-notes.md` carries the Poppy consumer note for 1.7.0
-- [ ] CODE_ARCH reflects the detector and the `FetchResult` flags
+- [x] `docs/bootstrap-notes.md` carries the Poppy consumer note for 1.7.0
+- [x] CODE_ARCH reflects the detector and the `FetchResult` flags
 
 ## Edge Cases
 
