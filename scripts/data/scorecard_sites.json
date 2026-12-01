@@ -1,0 +1,229 @@
+{
+  "_source": "Hand-curated by the owner; seeded from sharp-search tests/bots.py (MIT) for the vendor grouping. Vendor attribution is best-effort and unverified (sites change vendors), so per-vendor numbers are indicative and totals are the headline. Phrases are short generic page words checked at the US-005 baseline.",
+  "vendors": {
+    "Cloudflare": [
+      {
+        "url": "https://www.discord.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.medium.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.shopify.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.zendesk.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.canva.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.coindesk.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.nordvpn.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.indeed.com/",
+        "phrase": "Sign"
+      }
+    ],
+    "Akamai": [
+      {
+        "url": "https://www.airbnb.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.nike.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.adidas.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.ebay.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.bestbuy.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.costco.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.target.com/",
+        "phrase": "Shop"
+      },
+      {
+        "url": "https://www.homedepot.com/",
+        "phrase": "Shop"
+      }
+    ],
+    "DataDome": [
+      {
+        "url": "https://www.reddit.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.tripadvisor.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.footlocker.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.leboncoin.fr/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.vinted.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.deezer.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.seloger.com/",
+        "phrase": "Search"
+      }
+    ],
+    "PerimeterX": [
+      {
+        "url": "https://www.zillow.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.walmart.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.grubhub.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.wayfair.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.fiverr.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.booking.com/",
+        "phrase": "Home"
+      },
+      {
+        "url": "https://www.hibbett.com/",
+        "phrase": "Home"
+      }
+    ],
+    "Kasada": [
+      {
+        "url": "https://www.twitch.tv/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.hyatt.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.canadagoose.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.realtor.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.vividseats.com/",
+        "phrase": "Sign"
+      },
+      {
+        "url": "https://www.pokemoncenter.com/",
+        "phrase": "Sign"
+      }
+    ],
+    "AWS WAF": [
+      {
+        "url": "https://www.amazon.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.imdb.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.audible.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.goodreads.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.twitch.com/",
+        "phrase": "Search"
+      },
+      {
+        "url": "https://www.zappos.com/",
+        "phrase": "Search"
+      }
+    ],
+    "Imperva": [
+      {
+        "url": "https://www.usps.com/",
+        "phrase": "Contact"
+      },
+      {
+        "url": "https://www.ticketmaster.com/",
+        "phrase": "Contact"
+      },
+      {
+        "url": "https://www.dell.com/",
+        "phrase": "Contact"
+      },
+      {
+        "url": "https://www.lenovo.com/",
+        "phrase": "Contact"
+      },
+      {
+        "url": "https://www.hp.com/",
+        "phrase": "Contact"
+      },
+      {
+        "url": "https://www.bhphotovideo.com/",
+        "phrase": "Contact"
+      }
+    ]
+  },
+  "control": [
+    {
+      "url": "https://example.com/",
+      "phrase": "Example Domain"
+    },
+    {
+      "url": "https://www.wikipedia.org/",
+      "phrase": "Wikipedia"
+    },
+    {
+      "url": "https://www.python.org/",
+      "phrase": "Python"
+    },
+    {
+      "url": "https://httpbin.org/",
+      "phrase": "httpbin"
+    }
+  ]
+}

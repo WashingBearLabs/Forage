@@ -78,6 +78,10 @@ def _sites(tmp_path: Path, n: int = 1, control: bool = False) -> Path:
     return path
 
 
+def _small(path: Path) -> sc.Sites:
+    return sc.load_sites(path, min_urls=0, min_vendors=0)
+
+
 def _run(
     tmp_path: Path,
     *args: str,
@@ -90,6 +94,7 @@ def _run(
         ["--sites", str(_sites(tmp_path, n, control)), "--interval", "0", *args],
         get_fn=get or (lambda _u, _t: _health()),
         post_fn=post or (lambda _u, _p, _t: _ok()),
+        load_fn=_small,
         clock=lambda: 0.0,
         sleep=lambda _s: None,
         now=lambda: datetime(2026, 1, 1, tzinfo=UTC),
@@ -339,7 +344,7 @@ def test_workers_above_four_rejected(tmp_path: Path) -> None:
 def test_interval_spaces_same_host_only(tmp_path: Path) -> None:
     doc = {
         "vendors": {
-            "V": [
+            "Akamai": [
                 {"url": "https://a.example/1", "phrase": "p"},
                 {"url": "https://a.example/2", "phrase": "p"},
                 {"url": "https://b.example/1", "phrase": "p"},
@@ -353,6 +358,7 @@ def test_interval_spaces_same_host_only(tmp_path: Path) -> None:
         ["--sites", str(path), "--interval", "2"],
         get_fn=lambda _u, _t: _health(),
         post_fn=lambda _u, _p, _t: _ok(),
+        load_fn=_small,
         clock=lambda: 10.0,
         sleep=sleeps.append,
     )
@@ -439,3 +445,131 @@ def test_bad_site_list_exits_2(tmp_path: Path) -> None:
 def test_base_url_validator(value: str) -> None:
     with pytest.raises(SystemExit):
         sc.main(["--sites", "s.json", "--base-url", value])
+
+
+# ---------------------------------------------------------------------------
+# Site list loader
+# ---------------------------------------------------------------------------
+
+_VENDOR_NAMES = ["Cloudflare", "Akamai", "DataDome", "PerimeterX", "Kasada", "AWS WAF"]
+
+
+def _valid_doc() -> dict[str, Any]:
+    vendors: dict[str, Any] = {
+        name: [{"url": f"https://{i}-{j}.example/", "phrase": "News"} for j in range(7)]
+        for i, name in enumerate(_VENDOR_NAMES)
+    }
+    return {"_source": "test", "vendors": vendors, "control": []}
+
+
+def _load(tmp_path: Path, doc: object) -> sc.Sites:
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc))
+    return sc.load_sites(path)
+
+
+def _refused(tmp_path: Path, doc: object) -> None:
+    with pytest.raises(sc.ScorecardError):
+        _load(tmp_path, doc)
+
+
+def test_loader_accepts_valid_document_with_source(tmp_path: Path) -> None:
+    assert len(_load(tmp_path, _valid_doc())) == 42
+
+
+def test_loader_accepts_document_without_source(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    del doc["_source"]
+    assert len(_load(tmp_path, doc)) == 42
+
+
+def test_loader_refuses_unknown_top_level_key(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["extra"] = 1
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_unknown_entry_key(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][0]["note"] = "x"
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_vendor_outside_closed_list(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Fastly"] = doc["vendors"].pop("Akamai")
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_empty_phrase(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][0]["phrase"] = ""
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_overlong_phrase(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][0]["phrase"] = "x" * 41
+    _refused(tmp_path, doc)
+
+
+def test_loader_accepts_forty_character_phrase(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][0]["phrase"] = "x" * 40
+    assert len(_load(tmp_path, doc)) == 42
+
+
+@pytest.mark.parametrize(
+    "url", ["ftp://a.example/", "javascript:alert(1)", "a.example"]
+)
+def test_loader_refuses_non_http_url(tmp_path: Path, url: str) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][0]["url"] = url
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_duplicate_url_within_vendor(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"][1]["url"] = doc["vendors"]["Akamai"][0]["url"]
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_duplicate_url_across_vendors_and_control(
+    tmp_path: Path,
+) -> None:
+    doc = _valid_doc()
+    doc["control"] = [{"url": doc["vendors"]["Akamai"][0]["url"], "phrase": "News"}]
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_fewer_than_forty_urls(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"] = doc["vendors"]["Akamai"][:1]
+    _refused(tmp_path, doc)
+
+
+def test_loader_refuses_fewer_than_six_vendors(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"] = {
+        "Cloudflare": [
+            {"url": f"https://x{j}.example/", "phrase": "News"} for j in range(45)
+        ]
+    }
+    _refused(tmp_path, doc)
+
+
+def test_control_group_does_not_count_toward_minimum(tmp_path: Path) -> None:
+    doc = _valid_doc()
+    doc["vendors"]["Akamai"] = doc["vendors"]["Akamai"][:1]
+    doc["control"] = [
+        {"url": f"https://c{j}.example/", "phrase": "News"} for j in range(20)
+    ]
+    _refused(tmp_path, doc)
+
+
+def test_committed_site_list_meets_minimums() -> None:
+    sites = sc.load_sites(Path("scripts/data/scorecard_sites.json"))
+    protected = [s for s in sites if not s.control]
+    assert len(protected) >= 40
+    assert len({s.vendor for s in protected}) >= 6
+    assert any(s.control for s in sites)

@@ -365,7 +365,27 @@ def run_sites(
 # ---------------------------------------------------------------------------
 
 
-def _site_entries(raw: object, vendor: str, control: bool) -> list[Site]:
+VENDORS: Final = (
+    "Cloudflare",
+    "Akamai",
+    "DataDome",
+    "PerimeterX",
+    "Kasada",
+    "AWS WAF",
+    "Imperva",
+)
+MIN_PROTECTED_URLS: Final = 40
+MIN_VENDORS: Final = 6
+MAX_PHRASE_CHARS: Final = 40
+_TOP_KEYS: Final = frozenset({"_source", "vendors", "control"})
+_ENTRY_KEYS: Final = frozenset({"url", "phrase"})
+
+Sites = list[Site]
+
+
+def _site_entries(
+    raw: object, vendor: str, control: bool, seen: set[str]
+) -> list[Site]:
     if not isinstance(raw, list):
         raise ScorecardError("site list entries must be a list")
     sites: list[Site] = []
@@ -373,14 +393,30 @@ def _site_entries(raw: object, vendor: str, control: bool) -> list[Site]:
         if not isinstance(entry, dict):
             raise ScorecardError("each site must be an object")
         item = cast(dict[str, object], entry)
+        if set(item) - _ENTRY_KEYS:
+            raise ScorecardError("a site has an unknown key")
         url, phrase = item.get("url"), item.get("phrase")
-        if not isinstance(url, str) or not url or not isinstance(phrase, str):
+        if not isinstance(url, str) or not isinstance(phrase, str):
             raise ScorecardError("each site needs a url and a phrase string")
+        if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+            raise ScorecardError("each site url must be http or https")
+        if not phrase.strip() or len(phrase) > MAX_PHRASE_CHARS:
+            raise ScorecardError(
+                f"each phrase must be 1 to {MAX_PHRASE_CHARS} characters"
+            )
+        if url in seen:
+            raise ScorecardError("the site list repeats a url")
+        seen.add(url)
         sites.append(Site(vendor, url, phrase, control))
     return sites
 
 
-def load_sites(path: Path) -> list[Site]:
+def load_sites(
+    path: Path,
+    *,
+    min_urls: int = MIN_PROTECTED_URLS,
+    min_vendors: int = MIN_VENDORS,
+) -> Sites:
     try:
         document = cast(object, json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -388,15 +424,26 @@ def load_sites(path: Path) -> list[Site]:
     if not isinstance(document, dict):
         raise ScorecardError("the site list must be a JSON object")
     doc = cast(dict[str, object], document)
+    if set(doc) - _TOP_KEYS:
+        raise ScorecardError("the site list has an unknown key")
+    if "_source" in doc and not isinstance(doc["_source"], str):
+        raise ScorecardError("_source must be a string")
     vendors = doc.get("vendors")
     if not isinstance(vendors, dict):
         raise ScorecardError("the site list needs a vendors object")
+    seen: set[str] = set()
     sites: list[Site] = []
     for vendor, entries in cast(dict[str, object], vendors).items():
-        sites.extend(_site_entries(entries, vendor, False))
-    sites.extend(_site_entries(doc.get("control", []), "control", True))
-    if not sites:
-        raise ScorecardError("the site list is empty")
+        if vendor not in VENDORS:
+            raise ScorecardError("the site list names a vendor outside the closed list")
+        sites.extend(_site_entries(entries, vendor, False, seen))
+    sites.extend(_site_entries(doc.get("control", []), "control", True, seen))
+    protected = [s for s in sites if not s.control]
+    if len(protected) < min_urls or len({s.vendor for s in protected}) < min_vendors:
+        raise ScorecardError(
+            f"the site list needs at least {min_urls} protected urls "
+            f"across at least {min_vendors} vendors"
+        )
     return sites
 
 
@@ -551,6 +598,7 @@ def main(
     *,
     get_fn: Get = http_get,
     post_fn: Post = post_retrieve,
+    load_fn: Callable[[Path], Sites] = load_sites,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -558,7 +606,7 @@ def main(
     options = _options(argv)
     base_url = cast(str, options.base_url)
     try:
-        sites = load_sites(cast(Path, options.sites))
+        sites = load_fn(cast(Path, options.sites))
         health = preflight(
             base_url, get_fn, allow_degraded=cast(bool, options.allow_degraded)
         )
