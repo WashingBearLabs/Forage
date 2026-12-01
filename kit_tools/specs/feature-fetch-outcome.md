@@ -321,19 +321,19 @@ and observability on top of US-003.
   US-003's record if both land in one commit, and say which.
 
 **Acceptance Criteria:**
-- [ ] No cache write occurs for a 403, 404, 503 or 3xx-without-Location response, or for any
+- [x] No cache write occurs for a 403, 404, 503 or 3xx-without-Location response, or for any
       response with non-empty `challenge_signals`; a clean 200 is cached exactly as before
-- [ ] A cache round trip of a clean 200 returns `upstream_status == 200` and
+- [x] A cache round trip of a clean 200 returns `upstream_status == 200` and
       `challenge_signals == []`
-- [ ] `/metrics` reports `retrieve.upstream_non_2xx` and `retrieve.challenge_flagged`, with the
+- [x] `/metrics` reports `retrieve.upstream_non_2xx` and `retrieve.challenge_flagged`, with the
       stated semantics: served fetched responses only, never cache hits, never coded 422s
-- [ ] The unmodeled-counter pin and the pinned counter set (`test_contract_metrics.py` about :196)
+- [x] The unmodeled-counter pin and the pinned counter set (`test_contract_metrics.py` about :196)
       pass with both counters, and `RetrieveMetricsSink` is unchanged
-- [ ] The 1.7.0 entry lists both fields, both counters and the cache rule. The export is
+- [x] The 1.7.0 entry lists both fields, both counters and the cache rule. The export is
       regenerated and the rotation recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-005: Contract 1.7.0 documentation and consumer handoff
 
