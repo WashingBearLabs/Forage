@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: retrieval-scorecard
-status: active
+status: completed
 session_ready: true
 depends_on: [fetch-outcome]
 vision_ref: "T2.2 — Forage hardening (measured retrieval success)"
@@ -11,7 +11,8 @@ epic: forage-web-fidelity
 epic_seq: 4
 epic_final: true
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
+completed: 2026-12-01
 ---
 
 # Feature Spec: Retrieval Scorecard — Measure How Often `/retrieve` Gets the Page
