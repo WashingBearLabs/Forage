@@ -105,21 +105,21 @@ the over-limit target is never validated. Delivers the fix alone.
   `test_redirect_bound_is_exact`.
 
 **Acceptance Criteria:**
-- [ ] With `max_redirects=5`, a 5-redirect chain returns the final page and a 6-redirect chain
+- [x] With `max_redirects=5`, a 5-redirect chain returns the final page and a 6-redirect chain
       raises `TooManyRedirectsError`
-- [ ] With `max_redirects=1`, 1 redirect succeeds and 2 raise
-- [ ] With `max_redirects=0`, a direct page succeeds and any redirect raises (never a status-0
+- [x] With `max_redirects=1`, 1 redirect succeeds and 2 raise
+- [x] With `max_redirects=0`, a direct page succeeds and any redirect raises (never a status-0
       empty result)
-- [ ] `validate_url` is called once per fetched hop and never with the over-limit `Location`
+- [x] `validate_url` is called once per fetched hop and never with the over-limit `Location`
       (spy assertion); no DNS lookup or connection is made for it
-- [ ] `redirect_chain` lists exactly N entries for an N-redirect success
-- [ ] A redirect response without `Location` is final, and `FetchResult.status_code` carries its
+- [x] `redirect_chain` lists exactly N entries for an N-redirect success
+- [x] A redirect response without `Location` is final, and `FetchResult.status_code` carries its
       3xx code (pinned)
-- [ ] No code path can return a `FetchResult` with `status_code == 0` (asserted for each loop
+- [x] No code path can return a `FetchResult` with `status_code == 0` (asserted for each loop
       exit)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: A precise, closed-vocabulary challenge detector
 
