@@ -311,9 +311,9 @@ written down with their reasons, so that they aren't rediscovered and re-argued.
     repo.
 
 **Acceptance Criteria:**
-- [ ] DECISIONS.md has one dated entry listing all eight items, each with its decision
+- [x] DECISIONS.md has one dated entry listing all eight items, each with its decision
       (deferred/declined) and reason, and with the clarification answers quoted in the entry
-- [ ] The entry cites sharp-search at `ba28252`
+- [x] The entry cites sharp-search at `ba28252`
 
 ### US-005: [HUMAN] Run the baseline and decide the Brave engine
 
