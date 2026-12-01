@@ -187,12 +187,12 @@ loads the committed file and checks the minimums. Delivers the data set.
   numbers as indicative, with the totals as the headline.
 
 **Acceptance Criteria:**
-- [ ] The committed file has ≥ 40 protected URLs across ≥ 6 vendors, plus a control group, and
+- [x] The committed file has ≥ 40 protected URLs across ≥ 6 vendors, plus a control group, and
       loads cleanly
-- [ ] The loader refuses each invalid case above, one test per case, and accepts `_source`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The loader refuses each invalid case above, one test per case, and accepts `_source`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Per-engine SearXNG URL probe
 
