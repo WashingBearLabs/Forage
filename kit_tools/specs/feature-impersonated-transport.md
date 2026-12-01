@@ -18,30 +18,34 @@ updated: 2026-12-01
 
 ## Overview
 
-`fetch_url` in `pipeline/stage5_url_audit.py` does two jobs in one function:
+`fetch_url` (`pipeline/stage5_url_audit.py:118`) does two jobs in one function:
 
 - **Rules:** the redirect loop, `validate_url` on every hop (SSRF and blocklist), DNS pinning to
-  the validated IP, the redirect bound, the `Content-Length` precheck, bounded reading and the
+  the validated IP, the redirect bound, the `Content-Length` precheck, bounded reading, and the
   challenge-header booleans.
-- **Transport:** one `httpx.AsyncClient`, the pinned URL, `Host`, SNI, `Accept-Encoding` and a
+- **Transport:** one `httpx.AsyncClient`, a pinned URL, `Host`, SNI, `Accept-Encoding` and a
   rotated User-Agent.
 
-This spec separates them. Then it adds a second transport, `curl_cffi` with
-`impersonate="chrome"`, which reproduces Chrome's TLS and HTTP/2 fingerprint and its headers. The
-rules stay in `fetch_url`, identical for both transports. Finally it makes the transport
-configurable, defaulting to impersonation (owner decision 2026-12-01).
+This spec separates them, then adds a second transport: `curl_cffi` with `impersonate="chrome"`,
+which reproduces Chrome's TLS and HTTP/2 fingerprint and its headers. The rules stay in
+`fetch_url`, identical for both transports.
 
-The thelab A/B on 2026-12-01 (`docs/scorecard.md`) took bot-protected content from 16 to 25 of 48,
-with no URL worse. That was on curl_cffi 0.11.4; this spec ships ≥ 0.17.0 (see Research).
+The transport becomes selectable (`retrieve.fetch_transport`, `FORAGE_FETCH_TRANSPORT`), but
+**the shipped default stays `httpx` in this spec.** Spec 4 flips it to `impersonate` once its
+real-curl smoke has proven, against the built image, the properties this spec can only test
+through fakes: pinning applied, proxies ignored, protocols restricted, decoding off, hop abort.
+At the end of the epic impersonation is the default, as the owner decided on 2026-12-01.
+
+Validation round 1 measured curl_cffi 0.17.0 and found five ways a naive transport would fail
+open. Every one is now a requirement (US-003, US-004, US-005, US-006).
 
 ## Goals
 
-- The impersonating transport passes every SSRF, redirect and bounds test the `httpx` transport
-  passes.
+- The impersonating transport passes every SSRF, redirect and bounds test the httpx transport
+  passes, and refuses a connection that did not land on the validated IP.
 - With `fetch_transport: httpx`, every `/retrieve` response is byte-identical to today's.
-- The shipped default fetches with Chrome's fingerprint, and boot refuses an invalid transport
-  value without echoing it.
-- Cancelling a fetch at any point releases everything it holds.
+- No curl-originated text reaches a response or a log at WARNING or above.
+- A transport that cannot load refuses boot; cancelling a fetch releases everything it holds.
 
 ## User Stories
 
@@ -52,206 +56,334 @@ with no URL worse. That was on curl_cffi 0.11.4; this spec ships ≥ 0.17.0 (see
 **Description:** As the maintainer, I want `fetch_url`'s rules separated from the HTTP client, so
 that a second transport inherits the rules instead of copying them.
 
-**Independent Test:** All existing stage-5 and fetch-outcome tests pass unchanged, and a fake
-transport injected into `fetch_url` sees exactly one pinned request per hop.
+**Independent Test:** All existing stage-5, fetch-outcome and admission tests pass unchanged, and
+a fake transport injected into `fetch_url` sees exactly one pinned request per hop.
 
 **Implementation Hints:**
-- `fetch_url` is at `pipeline/stage5_url_audit.py:118`. The loop body that changes is the
-  `async with client.stream(...)` block. Put the transport in a new module
-  `pipeline/fetch_transport.py` (not hashed, like `stage5_url_audit.py`):
-  - a `Protocol` for one hop: given the URL, the validated IP, the hostname and the timeout, an
-    async context manager yielding a response view with `status_code`, header lookup (single value
-    and all values, for `cf-mitigated` and `x-amzn-waf-action`), and an async iterator of **raw**
-    (undecoded) chunks;
-  - `HttpxTransport`, which keeps today's behaviour exactly: one `httpx.AsyncClient` per
-    `fetch_url` call with `follow_redirects=False` and the stdlib SSL context, the pinned URL,
-    the `Host` header, `extensions={"sni_hostname": ...}`, `Accept-Encoding: gzip, deflate`, and
-    one User-Agent chosen per `fetch_url` call from the pool.
-- `fetch_url` gains a keyword-only `transport` argument whose default is the `httpx` transport,
-  so every existing caller and test behaves as before. It keeps the redirect decision (3xx with
-  `Location`), `TooManyRedirectsError` before the append, `urljoin`, the precheck, and the
-  `FetchResult` construction. Reading goes through `read_bounded_stream` (spec 1) with the hop's
-  raw chunks and its two header values.
-- `tests/test_stage5_url_audit.py` patches `httpx.AsyncClient.stream` (46 tests). Those patches
-  must keep working: `HttpxTransport` still calls `client.stream`.
-- `tests/test_app.py` patches `pipeline.orchestrator.fetch_url` in several places. Keep the name
-  and the import path.
+- New module `pipeline/fetch_transport.py` (not hashed, like `stage5_url_audit.py`). Define:
+  - `PinnedRequest`, frozen: `scheme`, `hostname` (the canonical host `validate_url` returned),
+    `ip`, `port` (always explicit; the scheme default when the URL has none), and `target` (path,
+    params and query; no fragment, no userinfo). Its `url()` builds the request URL from these
+    parts only.
+  - `HopResponse` (Protocol): `status_code: int`, `header(name) -> str | None`,
+    `header_values(name) -> list[str]`, and `aiter_raw() -> AsyncIterator[bytes]` (raw,
+    undecoded).
+  - `FetchTransport` (Protocol): `open() -> AbstractAsyncContextManager[HopOpener]`, entered once
+    per `fetch_url` call. `HopOpener.hop(request, *, timeout) ->
+    AbstractAsyncContextManager[HopResponse]` handles one hop. Cross-hop state (httpx's client,
+    curl's cookie jar) lives in the opener; per-hop cleanup lives in `hop`'s exit.
+  - Constants `HTTPX = "httpx"` and `IMPERSONATE = "impersonate"`, shared with spec 3's
+    `/health` and smoke, so wire values are never restated as literals.
+- `HttpxTransport` keeps today's behaviour exactly:
+  - one `httpx.AsyncClient` per `fetch_url` call, with `follow_redirects=False` and the stdlib SSL
+    context;
+  - the pinned URL with the IP as host, the `Host` header and `extensions={"sni_hostname": …}`;
+  - `Accept-Encoding: gzip, deflate`;
+  - one User-Agent per `fetch_url` call, chosen from the pool.
+  - It must call `httpx.AsyncClient(...)` through the module attribute (`import httpx`, never
+    `from httpx import AsyncClient`). The existing tests patch `httpx.AsyncClient.stream` and
+    `pipeline.stage5_url_audit.httpx.AsyncClient`, which is the same module object; keep
+    `import httpx` in `stage5_url_audit.py` too.
+- `fetch_url` gains keyword-only `transport: FetchTransport` (default: an `HttpxTransport`).
+  - It keeps the redirect decision, now computed from `status_code`: **exactly 301, 302, 303, 307
+    and 308 with a non-empty `Location` header** are redirects, matching httpx's `is_redirect`. A
+    300 or 304 with `Location` stays final.
+  - It keeps `TooManyRedirectsError` before the append, `urljoin`, the precheck, and the
+    `FetchResult` construction.
+  - Reading calls `read_bounded_stream` (spec 1) with the hop's raw iterator, its two header
+    values and `accepted_encodings=HTTPX_ENCODINGS` for this transport.
+- `tests/test_app.py` patches `pipeline.orchestrator.fetch_url`; keep the name, import path and
+  `**kwargs` tolerance.
 
 **Acceptance Criteria:**
-- [ ] `pipeline/fetch_transport.py` defines the hop `Protocol` and `HttpxTransport`; `fetch_url`
-      contains no `httpx` client construction
-- [ ] `tests/test_stage5_url_audit.py` and `tests/test_retrieve_fetch_outcome.py` pass with no
-      edits to existing test bodies
-- [ ] A fake transport test pins, for a three-hop redirect chain: one request per hop, each with
-      the IP `validate_url` returned for that hop, and `validate_url` called before each request
-- [ ] A test pins that the over-limit `Location` is never passed to `validate_url` or the
-      transport (the existing bound behaviour, now via the seam)
-- [ ] `sanitizer_revision` is unchanged (no hashed file moves in this story; measured)
+- [ ] `pipeline/fetch_transport.py` defines `PinnedRequest`, `HopResponse`, `FetchTransport`,
+      `HttpxTransport` and the two name constants; `fetch_url` constructs no HTTP client
+- [ ] `tests/test_stage5_url_audit.py`, `tests/test_retrieve_fetch_outcome.py` and
+      `tests/test_retrieve_admission.py` pass with no edits to existing test bodies or patch
+      targets
+- [ ] A fake-transport test pins, for a three-hop chain: one `hop` per hop, each with the IP
+      `validate_url` returned for that hop, `validate_url` called before each, and one `open` per
+      `fetch_url`
+- [ ] Parity cases: 300 and 304 with `Location` are final; 301, 302, 303, 307 and 308 redirect;
+      the over-limit `Location` reaches neither `validate_url` nor the transport
+- [ ] `sanitizer_revision` is unchanged (no hashed file moves; measured)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-002: Pin curl_cffi with a version floor guard
+### US-002: Pin curl_cffi with a version floor and a hermetic guard
 
 **Priority:** P1
 
 **Description:** As the operator, I want curl_cffi pinned at or above the release that fixes the
-known Brotli and redirect issues, so that a lock change cannot quietly reintroduce them.
+known Brotli and redirect issues, and impossible to reach the network from tests, so that neither
+a lock change nor a careless test can bite.
 
-**Independent Test:** The lock resolves curl_cffi ≥ 0.17.0 for both architectures, the package
-imports under strict pyright, and a test fails if the installed version drops below the floor.
+**Independent Test:** The lock resolves curl_cffi ≥ 0.17.0 for every locked platform; a test fails
+below the floor; a test that forgets to inject a fake session fails loudly instead of connecting.
 
 **Implementation Hints:**
-- Add `curl_cffi>=0.17.0` to `pyproject.toml` `dependencies` with an inline reason (the
-  0.11.4-era bundled Brotli memory-corruption bug fixed in curl-impersonate 2.3.1 / curl_cffi
-  0.17.0, and the redirect-SSRF fix in 0.15.0), in the style of the `idna` entry. `uv lock`, then
-  confirm `uv.lock` lists manylinux wheels for x86_64 and aarch64.
-- The wheel bundles its own curl-impersonate, BoringSSL, Brotli, zstd and zlib. Debian security
-  updates never reach them; spec 4 writes the update runbook. Record the resolved version in
-  Implementation Notes.
-- Version guard: a test reading `importlib.metadata.version("curl_cffi")` and comparing it to the
-  floor as a parsed version, not a string.
-- Strict pyright: check whether curl_cffi ships `py.typed`. If anything the transport calls is
-  untyped, add minimal stubs under `typings/curl_cffi/` per `typings/README.md`.
-- `Dockerfile` needs no change: dependencies come from the lock (`uv sync --locked`), and the
-  file must still declare no `ARG` (`tests/test_dockerfile.py`).
-- Licences: curl_cffi and curl-impersonate are MIT; BoringSSL is under OpenSSL/ISC-style terms.
-  Check whether `NOTICE` lists bundled third-party licences, and follow its convention if so.
+- Add `curl_cffi>=0.17.0` with an inline reason in the `idna` style: the bundled Brotli
+  memory-corruption fix (curl-impersonate 2.3.1 / curl_cffi 0.17.0, 2026-10-26) and the
+  redirect-SSRF fix (0.15.0). Run `uv lock` (`tests/test_dependency_lock.py`). Confirm wheels for
+  linux x86_64/aarch64 (manylinux, glibc ≤ 2.36 for Debian bookworm) and macOS arm64; record the
+  image size delta.
+- Floor constant `CURL_CFFI_FLOOR = (0, 17, 0)` in `pipeline/fetch_transport.py`. Add a version
+  parser that compares integer tuples (no `packaging`, which is only a transitive dependency).
+  Spec 3's smoke reuses both. A test compares `curl_cffi.__version__` against the floor.
+- **The wheel bundles its own libcurl, BoringSSL, zlib, Brotli, zstd and nghttp2.** On 0.17.0,
+  `curl_cffi.__curl_version__` reads `libcurl/8.23.0-IMPERSONATE BoringSSL zlib/1.3.1 brotli/1.2.1
+  zstd/1.5.7 … curl-impersonate/2.3.1`. Debian updates never reach these. Record the string in
+  Implementation Notes; spec 4 writes the update runbook. Until then the shipped default is
+  `httpx`, so nothing ships on this stack by default.
+- **Hermetic guard:** `pytest-socket` patches Python's `socket`, and libcurl opens native sockets
+  it cannot see. Add an autouse fixture in `tests/conftest.py` that replaces
+  `fetch_transport`'s curl session factory with one that raises a fixed error unless the test
+  injects its own fake. Test the guard itself.
+- Strict pyright: curl_cffi ships `py.typed`. Add stubs under `typings/` only for anything still
+  untyped, per `typings/README.md`.
+- `Dockerfile` needs no change (`uv sync --locked`; `tests/test_dockerfile.py` still forbids
+  `ARG`). `NOTICE` has no bundled-licence convention: record that in Implementation Notes.
 
 **Acceptance Criteria:**
-- [ ] `curl_cffi>=0.17.0` is a direct dependency with an inline reason, and `uv.lock` carries
-      linux x86_64 and aarch64 wheels for it
-- [ ] A test fails when the installed curl_cffi version is below 0.17.0
-- [ ] `uv run pyright` is clean with any needed stubs under `typings/`, and no type-ignore comments
-- [ ] `tests/test_dockerfile.py` passes unchanged (no build arguments)
-- [ ] `NOTICE` is updated if its convention lists bundled licences (or Implementation Notes say
-      why not)
+- [ ] `curl_cffi>=0.17.0` is a direct dependency with an inline reason; the lock covers linux
+      x86_64/aarch64 (glibc ≤ 2.36) and macOS arm64; `tests/test_dependency_lock.py` passes
+- [ ] `CURL_CFFI_FLOOR` and the tuple version parser exist; a test fails when the installed
+      version is below the floor
+- [ ] An autouse conftest fixture makes any un-injected curl session raise; a test proves a test
+      that forgets to inject fails without a connection
+- [ ] `uv run pyright` is clean; `tests/test_dockerfile.py` passes unchanged
+- [ ] Implementation Notes record `__curl_version__`, the image size delta and the NOTICE check
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 
-### US-003: The impersonating transport
+### US-003: The impersonating transport: request shape and pinning
 
 **Priority:** P1
 
-**Description:** As an agent fetching a page, I want Forage to connect with Chrome's handshake
-while keeping every fetch rule, so that bot-management vendors stop refusing it at the
-fingerprint layer.
+**Description:** As an agent fetching a page, I want Forage to connect with Chrome's handshake to
+exactly the address it validated, so that bot-management vendors stop refusing it without any SSRF
+rule weakening.
 
-**Independent Test:** With a fake curl session injected, the transport passes the same SSRF,
-redirect, bounds, header and cancellation tests as `HttpxTransport`, and configures the session
-exactly as specified.
+**Independent Test:** With a fake session injected, every request is built from the validated
+parts with the specified session options. The parity suite passes on both transports, and a
+connection to any address but the validated one is refused before the body is read.
 
 **Implementation Hints:**
-- `ImpersonateTransport` in `pipeline/fetch_transport.py`, built on
-  `curl_cffi.requests.AsyncSession(impersonate="chrome", ...)`. Use the `chrome` alias, pinned
-  by the lock: the profile owns the User-Agent, header order and `Accept-Encoding`. **Never set a
-  User-Agent or `Accept-Encoding` on this transport**; the configured `user_agents` pool is
-  ignored here, because a UA that disagrees with the TLS fingerprint is itself a bot signal.
-- Per request:
-  - `allow_redirects=False`: `fetch_url` owns redirects. Do not use curl_cffi's
-    `CurlFollow.SAFE`; it checks a fixed private-range list and does not pin per hop.
-  - DNS pinning with `CurlOpt.RESOLVE` as `["{host}:{port}:{ip}"]`, using the IP `validate_url`
-    returned and the scheme's default port when none is given. **Verify the IPv6 form** (bracketed
-    or not) against libcurl's documentation for the bundled version, and test both families.
-  - `CurlOpt.HTTP_CONTENT_DECODING = 0`, so raw bytes reach `read_bounded_stream`. A test must
-    prove a compressed body arrives compressed.
-  - Proxies off: no proxy argument, and environment proxies ignored (`trust_env=False` or the
-    0.17 equivalent). A test sets `HTTPS_PROXY`/`HTTP_PROXY` and asserts the session sees none.
-  - TLS verification on (the default). Stream the body (`stream=True`) and iterate raw chunks.
-- **Session lifetime:** in the prototype, curl_cffi 0.11.4 accepted `curl_options` only on the
-  session. Check 0.17: if per-request `curl_options` exist, use **one session per `fetch_url`
-  call** with pinning set per request; otherwise one session per hop. Record which in
-  Implementation Notes. The prototype is in the session scratchpad, not the repo.
-- **Cancellation (curl_cffi issue #908, open):** a cancellation raised while
-  `AsyncSession.close()` awaits can be lost. The orchestrator cancels the fetch through
-  `asyncio.wait_for(..., timeout=DEFAULT_TIMEOUT)` (`pipeline/orchestrator.py:528`). Close in
-  `finally` so that a `CancelledError` always propagates after cleanup: for example, shield the
-  close and re-raise. Test cancellation during connect, during a body read and during close.
-- **Exception mapping**, so `orchestrator.py` needs no curl import: a curl timeout becomes the
-  builtin `TimeoutError` (the orchestrator already maps `TimeoutError` to `fetch_timeout`);
-  `PrivateIPError`, `BlockedDomainError`, `TooManyRedirectsError` and `ContentTooLargeError` pass
-  through from `fetch_url` unchanged; any other curl error becomes one transport error class, which
-  falls to the existing `fetch_error` branch. Never put exception text from curl into a log line at
-  WARNING or above (closed vocabulary, as in `cache.py`).
-- Parity suite: parametrise one set of tests over both transports through fakes, covering a
-  private IP on hop 2, a blocked domain on a redirect, a relative redirect, a 3xx without
-  `Location` (final), the exact redirect bound, `cf-mitigated: challenge`, `x-amzn-waf-action:
-  captcha`, an oversized `Content-Length`, an unsupported encoding, and a Brotli body decoded by
-  Forage.
-- Hermetic: inject a session factory so tests never construct a real curl handle. The
-  `pytest-socket` guard stays; real-curl checks belong to spec 4's in-image smoke.
+- `ImpersonateTransport` in `pipeline/fetch_transport.py`. **One `curl_cffi.requests.AsyncSession`
+  per hop**: curl_cffi 0.17.0's `AsyncSession.request` takes no `curl_options` (measured,
+  TypeError), so per-hop options mean a per-hop session. Session arguments:
+  - `impersonate="chrome"`: the alias, pinned by the lock. The profile owns the User-Agent,
+    header order and `Accept-Encoding`. **Set no User-Agent and no `Accept-Encoding`.** Verify that
+    the request's `accept_encoding` default does not override the profile on 0.17. The configured
+    `user_agents` pool is ignored here, because a UA that disagrees with the TLS fingerprint is
+    itself a bot signal.
+  - `trust_env=False`: measured as the only setting that stops `ALL_PROXY`/`http_proxy` routing
+    (`proxy=""` did not). It also stops `CURL_CA_BUNDLE`/`REQUESTS_CA_BUNDLE` from being read.
+  - `allow_redirects=False`: `fetch_url` owns redirects. Never `CurlFollow.SAFE`.
+  - `curl_options`:
+    - `RESOLVE: [f"{hostname}:{port}:{ip}"]` (both IPv6 forms were measured to work; use
+      bracketed);
+    - `HTTP_CONTENT_DECODING: 0`;
+    - `PROTOCOLS_STR: "http,https"` and `REDIR_PROTOCOLS_STR: "http,https"`: measured, `ftp://`
+      and `gopher://` were otherwise attempted;
+    - `NETRC: 0` (ignored).
+  - TLS verification on: the default, against curl_cffi's bundled CA store, not Debian's (a parity
+    difference, recorded in Decisions).
+- **The URL handed to curl is `PinnedRequest.url()`**: scheme, the canonical hostname
+  (IPv6 bracketed), the explicit port, path and query. It never contains userinfo or a fragment.
+  The `RESOLVE` key and the URL host are the same string by construction. Measured: a pin for
+  `localhost` did not apply to `localhost.`, and `Pinned.TEST.` fell back to live DNS. That is the
+  rebinding hole, closed here.
+- **Backstop:** after headers, compare `response.primary_ip` (set by curl_cffi from
+  `CurlInfo.PRIMARY_IP`) with the validated IP, normalised with `ipaddress`. On a mismatch, raise
+  `FetchTransportError("pin_mismatch")` and read no body.
+- Raw body: `session.request(..., stream=True)`, iterated with `aiter_content()` (raw because
+  decoding is off). Hand `content-encoding` and `content-length` to `read_bounded_stream` with
+  `accepted_encodings=IMPERSONATE_ENCODINGS`.
+- **Parity suite**, one parametrised set over both transports through fakes:
+  - a private IP on hop 2;
+  - a blocked domain on a redirect;
+  - a relative redirect;
+  - 300/304 final;
+  - the exact redirect bound;
+  - `cf-mitigated: challenge` and `x-amzn-waf-action: captcha`;
+  - an oversized `Content-Length`;
+  - an encoding outside the transport's set;
+  - a Brotli body (impersonate only), decoded by Forage;
+  - IDN, uppercase, trailing-dot, explicit-port and userinfo URLs: the request host equals the
+    `RESOLVE` key, and userinfo never reaches the request.
 
 **Acceptance Criteria:**
-- [ ] `ImpersonateTransport` exists and sets, per request: `impersonate="chrome"`, no
-      redirects, `RESOLVE` pinned to the validated IP, content decoding off, proxies off, TLS
-      verification on, and no User-Agent or `Accept-Encoding` override
-- [ ] The parity suite runs every listed case against both transports and passes
-- [ ] IPv4 and IPv6 `RESOLVE` entries are tested in the verified libcurl form
-- [ ] A compressed (gzip and Brotli) body reaches `read_bounded_stream` undecoded and is decoded
-      by Forage
-- [ ] With `HTTPS_PROXY` and `HTTP_PROXY` set, the session is configured with no proxy
-- [ ] Cancellation during connect, body read and close propagates `CancelledError` and leaves no
-      session open (asserted on the fake)
-- [ ] A curl timeout surfaces as `TimeoutError`; another curl error surfaces as the transport
-      error and maps to `fetch_error`; no curl exception text is logged at WARNING or above
-- [ ] Implementation Notes record the session-lifetime choice and the IPv6 `RESOLVE` form, with
-      the documentation consulted
+- [ ] `ImpersonateTransport` opens one session per hop with exactly the arguments and
+      `curl_options` listed, and no User-Agent or `Accept-Encoding` override (asserted on the
+      fake)
+- [ ] Every request URL is `PinnedRequest.url()`; for IDN, uppercase, trailing-dot, explicit-port
+      and userinfo inputs, the URL host equals the `RESOLVE` host and contains no userinfo or
+      fragment
+- [ ] A `primary_ip` different from the validated IP raises `FetchTransportError("pin_mismatch")`
+      before any body chunk is read
+- [ ] The parity suite runs every listed case on both transports and passes
+- [ ] IPv4 and IPv6 `RESOLVE` entries are tested in the bracketed form
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-004: Select the transport, default impersonate
+### US-004: Hop lifecycle: abort, cancellation, bounded close and cookies
+
+**Priority:** P1
+
+**Description:** As the operator, I want every hop to end by aborting the transfer, with
+cancellation always propagating and cookies carried within one fetch, so that a redirect or refusal
+never downloads a body and a stuck close never holds the admission slot.
+
+**Independent Test:** With fakes, every exit path closes the hop's session exactly once and never
+drains it. Cancellation at each await propagates after cleanup, a never-returning close is
+abandoned after its bound, and a cookie set on a 302 is sent on the next hop.
+
+**Implementation Hints:**
+- **Never drain.** In curl_cffi, leaving `session.stream()` or calling `Response.aclose()` awaits
+  the whole body into an unbounded queue. Measured: a 302 carrying 300 MiB added about 420 MB in
+  0.15 s; closing the session stopped it in about 0.05 s. So `hop`'s exit, on every path, **closes
+  the hop's session** and never calls `aclose()` or exits a `stream()` context. The paths are:
+  normal end, redirect, `ContentTooLargeError`, `BodyTooLarge`, a decoding error, `pin_mismatch`,
+  and cancellation, including cancellation before headers.
+- **Bounded, shielded close:** curl_cffi issue #908 (open) can lose a cancellation raised during
+  `close()`. Run the close as `asyncio.wait_for(asyncio.shield(close), CLOSE_BOUND_SECONDS)`, with
+  `CLOSE_BOUND_SECONDS = 5`. If the bound expires, log the closed token
+  `fetch_transport_close_timeout` at WARNING and abandon the close. A pending `CancelledError` is
+  always re-raised after cleanup. The admission slot is released because `fetch_url` returns.
+- **Timeouts:** in stream mode curl_cffi sets `CONNECTTIMEOUT` plus a 1 byte/s low-speed limit, not
+  a total timeout, so a slow-drip server is stopped by the orchestrator's absolute deadline
+  (`asyncio.wait_for(..., DEFAULT_TIMEOUT)`, `pipeline/orchestrator.py:528`), that is, by
+  cancellation. httpx's 30 s per-operation inactivity is likewise inside that 30 s absolute bound.
+  Record the difference in Decisions. Test a slow-drip fake that ends by cancellation.
+- **Cookies across hops:** httpx's single client keeps cookies across hops. With per-hop sessions,
+  carry the jar: create each hop's session with `cookies=` set to the previous hop's
+  `session.cookies`, within one `fetch_url` call only and never across calls. Some bot walls set
+  a cookie on a 302.
+
+**Acceptance Criteria:**
+- [ ] On each exit path listed above, the hop's session is closed exactly once and neither
+      `aclose()` nor a `stream()` exit is used (asserted on the fake)
+- [ ] Cancellation during connect, while awaiting headers, during a body read, between hops and
+      during close propagates `CancelledError` after cleanup
+- [ ] A fake whose `close()` never returns is abandoned after `CLOSE_BOUND_SECONDS`, logging
+      `fetch_transport_close_timeout`, and `fetch_url` still returns or raises
+- [ ] A slow-drip fake ends via the orchestrator's deadline, not a hang
+- [ ] A `Set-Cookie` on hop 1's 302 is present in hop 2's session; a second `fetch_url` call starts
+      with an empty jar
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-005: Closed-vocabulary transport errors
+
+**Priority:** P1
+
+**Description:** As a consumer, I want transport failures to carry a fixed token, so that no curl
+text (hosts, IPs, ports, URLs) ever reaches a response or a log.
+
+**Independent Test:** A curl error whose message contains a hostname, an IP and a URL yields a
+`fetch_error` response whose reason contains none of them.
+
+**Implementation Hints:**
+- `FetchTransportError(token)`: `token` comes from a closed set (`connect_failed`, `dns_failed`,
+  `tls_failed`, `protocol_error`, `pin_mismatch`, `other`), mapped from curl's error code. `str()`
+  of the error is the token only. The orchestrator's generic branch
+  (`reason=f"Failed to fetch {request.url}: {exc}"`, `pipeline/orchestrator.py` about lines
+  559–564) therefore serves only the token. Leave the orchestrator unchanged here.
+- A curl timeout becomes the builtin `TimeoutError` (already mapped to `fetch_timeout`).
+  `PrivateIPError`, `BlockedDomainError`, `TooManyRedirectsError` and `ContentTooLargeError` pass
+  through from `fetch_url` unchanged.
+- Never log `str(curl_exc)`. A DEBUG line may carry the numeric curl code and token only.
+- The httpx transport's errors are unchanged.
+
+**Acceptance Criteria:**
+- [ ] `FetchTransportError` exists with the closed token set; `str()` is the token
+- [ ] A fake curl error whose text includes a hostname, an IP, a port and a URL produces a
+      `fetch_error` response whose `reason` contains none of them (test through `/retrieve`)
+- [ ] A curl timeout maps to `fetch_timeout`; the four pass-through errors keep their codes
+- [ ] No log record at WARNING or above contains curl exception text (`caplog` test)
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-006: Select the transport and probe it at boot (shipped default httpx)
 
 **Priority:** P1
 
 **Description:** As the operator, I want to choose the fetch transport in config or the
-environment, with impersonation by default, so that the gain ships out of the box and remains
-reversible.
+environment, with an impersonating transport that refuses boot if it cannot load, so that
+selection is explicit and never fails silently.
 
-**Independent Test:** Boot resolves `impersonate` from shipped config, `httpx` from the
-environment override, and refuses an invalid value in either place without echoing it; the
-resolved transport reaches `fetch_url`.
+**Independent Test:** Boot resolves each source correctly, refuses an invalid value or an
+unloadable curl_cffi with fixed messages, and passes the resolved transport to `fetch_url`.
 
 **Implementation Hints:**
-- Config key `retrieve.fetch_transport` with values `impersonate` and `httpx`. The shipped
-  `config.yaml` sets `impersonate` under the existing `retrieve:` block, with a comment in its
-  house style. Decide `bench/config.yaml` deliberately and say why.
-- Environment override `FORAGE_FETCH_TRANSPORT`, mirroring `resolve_extract_route` at
-  `pipeline/extraction_limits.py:116`. Precedence is env, then config, then the default
-  `impersonate`. The config value is validated even when env overrides it. Neither refusal echoes
-  the value. Return the value with its source (`env`/`config`/`default`).
-- Carry the result on `RetrieveSettings` (`pipeline/retrieve_limits.py:81`, not hashed), resolved
-  at boot next to `retrieve_settings_from_config(config)` (`retrieval_app.py:1918`). The handler
-  already passes `settings=retrieve_settings` into `run_retrieve_pipeline`
-  (`retrieval_app.py:2585`), so `orchestrator.py` changes only where it calls `fetch_url`
-  (`pipeline/orchestrator.py:528`), mapping the setting to a transport instance.
-- **`orchestrator.py` is a `_REVISION_SOURCES` member, so `sanitizer_revision` rotates.** Measure
-  it by a read-only revert of `orchestrator.py` under default, `config.yaml` and
-  `bench/config.yaml` config, and record before/after in `docs/bootstrap-notes.md`, the CLAUDE.md
+- **Precedence and refusals:**
+  - `resolve_fetch_transport(config, environ) -> tuple[str, Literal["env", "config", "default"]]`
+    goes in `pipeline/retrieve_limits.py`. Precedence: `FORAGE_FETCH_TRANSPORT`, then config
+    `retrieve.fetch_transport`, then the module default `DEFAULT_FETCH_TRANSPORT = HTTPX`. Spec 4
+    flips that default.
+  - The config value is validated even when env overrides it, mirroring `resolve_extract_route`
+    (`pipeline/extraction_limits.py:116`).
+  - Both refusals raise `RetrieveConfigurationError` with a fixed message, never echoing the value.
+- **Where it is called:**
+  - Call it in the lifespan beside `resolve_extract_route` (`retrieval_app.py:1906`).
+  - Pass the result as a keyword to `retrieve_settings_from_config(config, fetch_transport=…)`.
+    `RetrieveSettings` (`pipeline/retrieve_limits.py:81`) gains `fetch_transport` and
+    `fetch_transport_source`.
+  - When the keyword is omitted (the module-level fallback at `retrieval_app.py:2142` calls it with
+    `{}`), it validates config only and defaults otherwise.
+- **Boot probe:** when the resolved transport is `impersonate`:
+  - import `curl_cffi` and read `curl_cffi.__version__` from the real import, which proves the
+    native library loads; metadata alone does not;
+  - compare the version with `CURL_CFFI_FLOOR`;
+  - construct the session factory without network.
+
+  Any failure raises `FetchTransportConfigurationError` (a `RetrieveConfigurationError`
+  subclass) with a fixed message, and boot refuses. Never fall back to httpx (invariant 5). Store
+  the probed version on `app.state.fetch_transport_state` (transport, source, version or `None`)
+  for spec 3.
+- Boot log token in the house style: `fetch_transport_resolved — transport=%s source=%s` (compare
+  `extract_route_resolved — …`, `retrieval_app.py:1910`). Transport and source only.
+- `orchestrator.py` maps `settings.fetch_transport` to a transport instance at the `fetch_url`
+  call (`pipeline/orchestrator.py:528`). **`orchestrator.py` is a `_REVISION_SOURCES` member, so
+  `sanitizer_revision` rotates.** Measure it by a read-only revert under default, `config.yaml`
+  and `bench/config.yaml`, then record before/after in `docs/bootstrap-notes.md`, the CLAUDE.md
   Coexistence narrative and the GOTCHAS rotation table, in the established format. It is not a
   text-sanitization change. Not replayed to Poppy.
-- Under the shipped default, any test exercising the real `fetch_url` through the app must pin
-  `fetch_transport: httpx` or inject a fake. The suite stays hermetic and every existing test
-  stays green.
-- One INFO log line at boot names the resolved transport and its source (a closed vocabulary; no
-  config values).
-- Cache: the transport is **not** a cache-key or `cache_policy_fingerprint` input. It changes
-  reachability, not sanitization (Decisions).
+- `config.yaml` sets `fetch_transport: httpx` under `retrieve:`, with a comment saying spec 4
+  flips it. `bench/config.yaml` sets `fetch_transport: httpx` permanently, with a comment:
+  benchmarks measure the pipeline, not fetch fidelity, and stay offline-reproducible.
+- `docs/configuration.md`: the key, the env var, the precedence, the boot probe and its refusal,
+  and that `user_agents` is ignored when the transport is `impersonate`.
+- Cache: the transport is not a cache-key or `cache_policy_fingerprint` input. Web fidelity
+  caches only 2xx responses without challenge signals, and entries cached under httpx serve until
+  their TTL. Recorded in Decisions.
 
 **Acceptance Criteria:**
-- [ ] `retrieve.fetch_transport` accepts `impersonate` and `httpx`; shipped `config.yaml` sets
-      `impersonate`; `bench/config.yaml` is decided and commented
-- [ ] `FORAGE_FETCH_TRANSPORT` overrides config; an invalid value in env or config refuses boot
-      with a fixed message that does not contain the value
-- [ ] An unset key and env resolve to `impersonate` with source `default`
-- [ ] The resolved transport reaches `fetch_url`: a test patches `fetch_url` and asserts the
-      transport it received, for each source
-- [ ] A boot INFO line names transport and source only
+- [ ] `resolve_fetch_transport` returns the value and source for env, config and default;
+      invalid values in env or config raise `RetrieveConfigurationError` with a fixed message
+      that does not contain the value
+- [ ] `RetrieveSettings` carries `fetch_transport` and `fetch_transport_source`; the module-level
+      fallback app still builds
+- [ ] With `impersonate` resolved, a patched failing import, and separately a version below the
+      floor, each refuse boot with `FetchTransportConfigurationError`; there is no httpx fallback
+- [ ] `app.state.fetch_transport_state` holds transport, source and the probed version (`None` for
+      httpx)
+- [ ] A test patches `fetch_url` and asserts the transport type it receives for each source
+- [ ] `config.yaml` and `bench/config.yaml` set `fetch_transport: httpx` with the comments above
+- [ ] The boot log line uses the token above with transport and source only
 - [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
-- [ ] `docs/configuration.md` documents the key and the env var
+- [ ] `docs/configuration.md` documents the key, the env var, the precedence, the boot refusal and
+      the `user_agents` note
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -259,36 +391,35 @@ resolved transport reaches `fetch_url`.
 
 ## Edge Cases
 
-- A redirect from `https` to `http`: the default port changes per hop in `RESOLVE` (US-003).
-- An IPv6-only host (US-003).
-- A 3xx with an empty `Location` is final (US-001, unchanged).
-- A server that ignores `Accept-Encoding` and sends an unsupported encoding: `UnsupportedEncoding`
-  becomes `fetch_error`, as today (US-003).
-- An HTTP/1.1-only server: the impersonating transport must still work (HTTP/2 is negotiated, not
-  forced). Covered by a fake at the seam; the real negotiation runs in spec 4's smoke (US-003).
-- `user_agents` set in config with `impersonate` selected: ignored by design and documented
-  (US-004).
-- Cancellation while the session is closing (US-003).
+- A redirect from https to http: the port changes per hop, and so does the `RESOLVE` key (US-003).
+- IPv6-only host (US-003).
+- 3xx with an empty `Location` is final (US-001).
+- A server that sends an encoding outside the transport's set: `UnsupportedEncoding` becomes
+  `fetch_error`, as today (US-003).
+- A cookie set on a 302 (US-004).
+- A slow-drip server (US-004).
+- `user_agents` set with `impersonate` selected: ignored, documented (US-006).
 
 ## Out of Scope
 
 - `/search` provider transports and SearXNG.
-- Cookie persistence across requests (each `fetch_url` call is a fresh session).
-- Choosing a non-Chrome profile, or rotating profiles.
+- Cookie persistence across `fetch_url` calls.
+- Non-Chrome or rotating profiles.
+- Per-transport `/metrics` counters (spec 3 reports the live transport on `/health`; counters
+  deferred).
 - JS challenges and headless browsers.
 
 ## Assumptions
 
 - curl_cffi 0.17's `chrome` alias tracks a current Chrome closely enough to keep the A/B's gain.
   Spec 4's `[HUMAN]` run measures it.
-- Each `fetch_url` call is single-flight under the admission slot (`fetch_concurrency: 1`), so the
-  transport needs no shared connection pool.
+- Fetches are single-flight under the admission slot (`fetch_concurrency: 1`).
 
 ## Technical Considerations
 
 - `fetch_url` has one caller, `pipeline/orchestrator.py:528`.
-- The `httpx` transport stays a supported, tested path, not deprecated code.
-- One rotation (US-004, `orchestrator.py`). Contract unchanged in this spec (spec 3 bumps it).
+- One rotation (US-006, `orchestrator.py`). Contract unchanged here (spec 3 bumps it).
+- The shipped default stays `httpx` until spec 4's real-curl smoke and runbook exist.
 
 ## Related Documentation
 
@@ -304,33 +435,47 @@ _Filled in during execution._
 
 ### Research Findings
 
-**Decision:** curl_cffi ≥ 0.17.0 rather than the prototype's 0.11.4.
+**Decision:** curl_cffi ≥ 0.17.0.
 **Rationale:** 0.11.4 bundles a Brotli decoder with a reported memory-corruption bug and predates
-the 0.15.0 redirect-SSRF fix (landscape research 2026-12-01; PyPI confirms 0.17.0 current with
-both architectures' wheels).
-**Alternatives considered:** wreq-python/rnet, primp, impit — no documented Python DNS override or
-decoding switch; wreq recorded as the deferred alternative (spec 4).
+the 0.15.0 redirect-SSRF fix (landscape research 2026-12-01; PyPI confirms 0.17.0 with both
+architectures' wheels).
 
-**Decision:** Keep redirects, validation and pinning in `fetch_url`; transports do one request.
-**Rationale:** The SSRF rules are the security-critical part. One copy, tested across both
-transports, cannot drift.
+**Decision:** Rules stay in `fetch_url`; transports do one pinned request per hop.
 
-**Decision:** Prototype evidence (session scratchpad `tls-exp/`): per-hop sessions with
-`curl_options={RESOLVE: …}` worked on 0.11.4, `private_ip` still fired for a loopback URL, and
-`example.com` loaded.
+**Decision (validation round 1, measured on 0.17.0):**
+- the request URL is built from validated parts, with a `primary_ip` backstop;
+- `trust_env=False`;
+- protocols limited to `http,https`;
+- `.netrc` off;
+- one session per hop, cookies carried within a fetch;
+- hop exit closes the session, never drains it;
+- a bounded, shielded close;
+- closed-token errors;
+- a boot import probe;
+- a conftest guard against real curl sessions.
+
+**Rationale:** Each was measured failing open or unbounded without the rule (numbers in the
+hints).
+
+**Decision:** The shipped default stays httpx until spec 4.
+**Rationale:** The fake-only tests here cannot prove libcurl's real behaviour; spec 4's in-image
+smoke can, and the update runbook must exist first.
 
 ### Scope Adjustments
 
-- The dependency pin is its own story so the native-stack review is not buried in transport code.
+- Round 1 split the old US-003 into request shape and pinning (US-003), lifecycle (US-004) and
+  errors (US-005). The boot probe joined selection (US-006). The default flip moved to spec 4.
 
 ### Decisions Made
 
-- Transport is not a cache-key input.
+- The transport is not a cache-key input.
 - No profile knob: the `chrome` alias plus the lock.
+- CA store: curl_cffi's bundle under impersonate, Debian's/certifi via httpx under httpx.
 
 ## Clarifications
 
 ### Session 2026-12-01
 
-- Q: Default on or opt-in? → A: On by default; `httpx` is the opt-out (owner).
+- Q: Default on or opt-in? → A: On by default, `httpx` the opt-out (owner). Delivered by spec 4's
+  flip, after the real-curl smoke.
 - Q: Library? → A: curl_cffi after research; ≥ 0.17.0.

@@ -41,8 +41,11 @@ This epic ships that transport properly:
 2. **The transport becomes a seam.** The redirect loop, per-hop SSRF validation, DNS pinning,
    bounds and challenge headers stay in `fetch_url`; a transport only performs one pinned request.
    `httpx` remains a selectable transport with byte-identical behaviour.
-3. **Impersonation is on by default** (owner decision 2026-12-01). `retrieve.fetch_transport:
-   impersonate | httpx`, overridden by `FORAGE_FETCH_TRANSPORT`.
+3. **Impersonation becomes the default** (owner decision 2026-12-01), selected by
+   `retrieve.fetch_transport: impersonate | httpx` and overridden by `FORAGE_FETCH_TRANSPORT`.
+   Spec 2 ships the transport with the default still `httpx`. Spec 4 flips it once a real-curl
+   smoke on the built image has proven pinning, proxy isolation, protocol limits, decoding-off and
+   hop abort, and the update runbook exists.
 4. **`/health` says which transport is live**, plus the `curl_cffi` version so a stale native
    stack is visible. Contract **1.7.0 → 1.8.0, MINOR**.
 5. **Two challenge-marker gaps close**, found by the same A/B: an AWS WAF challenge served as 202
@@ -58,10 +61,10 @@ own), and `/search` provider transports.
 
 | Seq | Feature spec | Concern | Stories | Size | Depends on |
 |---|---|---|---|---|---|
-| 1 | `feature-fetch-decoding.md` | Source-agnostic bounded decoder; Brotli and zstd with per-call output bounds and an 8 MiB zstd window cap | 2 | M | — |
-| 2 | `feature-impersonated-transport.md` | Transport seam; `curl_cffi` ≥ 0.17.0 dependency; the impersonating transport with parity tests; selection config, default impersonate | 4 | L | fetch-decoding |
-| 3 | `feature-fetch-transport-surface.md` | Contract 1.8.0: `/health.fetch_transport` and `fetch_impersonation_version`; golden, export, governance, smoke | 1 | M | impersonated-transport |
-| 4 | `feature-transport-rollout.md` | Challenge markers; transport smoke in CI; docs, runbook, DECISIONS, Poppy note; soak script; `[HUMAN]` thelab A/B | 5 | M | fetch-transport-surface |
+| 1 | `feature-fetch-decoding.md` | Source-agnostic core with per-caller accepted encodings; dependencies; Brotli; zstd with an 8 MiB window cap | 4 | M | — |
+| 2 | `feature-impersonated-transport.md` | Transport seam; curl_cffi ≥ 0.17.0 with floor and hermetic guard; request shape and pinning; hop lifecycle; closed-token errors; selection with boot probe (default still httpx) | 6 | L | fetch-decoding |
+| 3 | `feature-fetch-transport-surface.md` | Contract 1.8.0: `/health.fetch_transport` and `fetch_impersonation_version`; golden, export, governance, every live version reference, smoke `--expect-transport` | 1 | M | impersonated-transport |
+| 4 | `feature-transport-rollout.md` | Challenge markers; real-curl CI smoke; soak; update runbook; **default flip**; docs and handoff; `[HUMAN]` thelab A/B | 7 | M | fetch-transport-surface |
 
 ## Dependencies
 
@@ -105,4 +108,28 @@ Landscape research, verified against PyPI where load-bearing:
 
 ## Validation History
 
-_Not yet validated._
+### Round 1 (2026-12-01): full panel, 24 reviewers
+
+Matrix (worst score per spec): fetch-decoding 6, impersonated-transport 5, fetch-transport-surface 7,
+transport-rollout 5. 16 criticals (about nine distinct), 111 warnings, 73 info. Several reviewers
+measured curl_cffi 0.17.0, brotli 1.2.1 and zstandard 0.25.0 directly. Resolved in the specs:
+
+- **DNS pin fail-open:** `localhost.` and `Pinned.TEST.` fell back to live DNS. Fixed by building
+  curl's URL from the validated parts, plus a `primary_ip` backstop.
+- **Proxy env:** variables bypassed the pin. Fixed with `trust_env=False`, mandated.
+- **Protocols:** ftp and gopher were attempted. Fixed with `PROTOCOLS_STR` /
+  `REDIR_PROTOCOLS_STR` limited to `http,https`.
+- **Hop drain:** a 302 with 300 MiB added about 420 MB. Fixed: hop exit closes the session.
+- **curl text on the wire:** fixed with closed-token errors.
+- **Import failure undefined:** fixed with a boot probe that refuses to start.
+- **Session lifetime:** 0.17 has no per-request options. One session per hop, with the cookie jar
+  carried within a fetch.
+- **Global br/zstd acceptance changed current callers:** fixed with per-caller accepted encodings.
+- **Decoder mechanisms:** soft Brotli limit, silent zstd truncation and second frame, blind
+  `tracemalloc`. Each is now specified from the measurements.
+- **The smoke couldn't run as planned:** delivered with `docker run --network none` and a
+  read-only mount.
+- **Fake-only verification of the security properties:** the default flip moved to spec 4,
+  after the real-curl smoke.
+
+Re-review: the affected reviewers on all four specs (round 2).

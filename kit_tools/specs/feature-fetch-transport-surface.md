@@ -14,23 +14,26 @@ created: 2026-12-01
 updated: 2026-12-01
 ---
 
-# Feature Spec: Fetch Transport Surface — Say on `/health` Which Transport Is Live
+# Feature Spec: Fetch Transport Surface — Say on `/health` Which Transport Is Loaded
 
 ## Overview
 
-After spec 2, the fetch transport is a boot-time choice with a non-obvious default, and the
-impersonating transport carries a bundled native stack (curl-impersonate, BoringSSL, Brotli, zstd)
-that Debian updates never reach. Invariant 5 says degradation and configuration are loud: an
-operator, or Poppy's settings page, must be able to see which transport is live and how old its
-stack is, without reading logs.
+After spec 2, the fetch transport is a boot-time choice, and the impersonating transport carries
+a bundled native stack (libcurl, BoringSSL, Brotli, zstd, nghttp2) that Debian updates never reach.
+Spec 2's boot probe refuses to start if the selected transport cannot load, so a running process
+has exactly one transport, proven loadable.
 
-This spec adds two fields to `GET /health` and bumps the contract **1.7.0 → 1.8.0 (MINOR,
-additive)**, per `contract/GOVERNANCE.md`.
+Invariant 5 says configuration and degradation are loud. An operator, or Poppy's settings page,
+should see which transport is loaded and how old its stack is without reading logs. This spec adds
+two fields to `GET /health` and bumps the contract **1.7.0 → 1.8.0 (MINOR, additive)** under
+`contract/GOVERNANCE.md`.
 
 ## Goals
 
-- `/health` reports the live transport and, for impersonation, the curl_cffi version.
-- The contract, golden, OpenAPI export, governance record and CI smoke all agree on 1.8.0.
+- `/health` reports the transport resolved and loaded at boot and, for impersonation, the
+  curl_cffi version.
+- Contract, golden, OpenAPI export, governance record, every live version reference and the CI
+  smoke all agree on 1.8.0.
 
 ## User Stories
 
@@ -38,52 +41,95 @@ additive)**, per `contract/GOVERNANCE.md`.
 
 **Priority:** P1
 
-**Description:** As an operator or consumer, I want `/health` to name the fetch transport and the
-impersonation library version, so that a fallback to `httpx` or a stale native stack is visible.
+**Description:** As an operator or consumer, I want `/health` to name the loaded fetch transport
+and the impersonation library version, so that the setting and a stale native stack are visible.
 
-**Independent Test:** `/health` returns both fields for each transport; the 1.8.0 golden, the
-exported contract and its anchor agree; the smoke asserts `impersonate` on the candidate image.
+**Independent Test:** `/health` returns both fields for each transport, with and without the
+lifespan. The 1.8.0 golden, the export, its anchor and every live version reference agree, and
+the smoke's new check passes and fails correctly in `tests/test_contract_smoke.py`.
 
 **Implementation Hints:**
 - Read `contract/GOVERNANCE.md` first. An added, always-present response field is the
-  standing-example MINOR case; classify it there in the same form as the 1.6.0 and 1.7.0 entries.
-- `HealthResponse` is at `retrieval_app.py:566`. Add:
-  - `fetch_transport: Literal["impersonate", "httpx"]`, always present: the transport this start
-    resolved (spec 2 US-004). Field description in the house style, ending "Added in contract
-    1.8.0."
-  - `fetch_impersonation_version: str | None`: the installed curl_cffi version
-    (`importlib.metadata.version("curl_cffi")`, read once at boot) when the transport is
-    `impersonate`, else null. Say in the description that it identifies the bundled native stack
-    for update tracking. Report the version only, never library paths or build flags.
-- `pipeline/contract.py`: `CONTRACT_VERSION = "1.8.0"` plus a 1.8.0 change entry in the docstring
-  style of 1.6.0 and 1.7.0. **`contract.py` is a `_REVISION_SOURCES` member, so
-  `sanitizer_revision` rotates.** Measure it by a read-only whole-file revert under default,
-  `config.yaml` and `bench/config.yaml`, then record before/after in `docs/bootstrap-notes.md`, the
-  CLAUDE.md Coexistence narrative (and bump CLAUDE.md invariant 4's "currently **1.7.0**") and the
-  GOTCHAS table. Not a sanitization change. Not replayed to Poppy.
-- Golden: add `tests/golden/contract_1_8_0.json` the way `contract_1_7_0.json` was made. Older
-  goldens are never edited.
-- Regenerate `contract/openapi.yaml` and its `.sha256` anchor with
-  `uv run python -m scripts.export_contract`; `tests/test_contract_export.py` is red until you do.
-  Never hand-edit either.
-- `contract_smoke.py` (CI `smoke` job, weights-free candidate image): assert
-  `fetch_transport == "impersonate"` and that `fetch_impersonation_version` parses as a version at
-  or above 0.17.0.
-- Consumer note for Poppy in `docs/bootstrap-notes.md`'s consumer-note style: two additive
-  `/health` fields; a consumer refusing only on a major mismatch activates unchanged. Poppy's
-  `CoreRetrievalSettings` page may want to show them (Poppy's call; nothing is pushed to Poppy).
-- `README.md`/`docs/configuration.md`'s `/health` field table gains both rows.
+  standing-example MINOR case; classify it there in the 1.6.0/1.7.0 form.
+- **Fields** on `HealthResponse` (`retrieval_app.py:566`):
+  - `fetch_transport: str`, always present: the transport this start resolved and loaded (spec 2
+    US-006). Today the values are `impersonate` and `httpx`. Describe it as an **open
+    vocabulary**, so a future transport (wreq is the recorded deferred alternative) is an
+    additive MINOR change. End the description with "Added in contract 1.8.0."
+  - `fetch_impersonation_version: str | None`: curl_cffi's version, read from
+    `curl_cffi.__version__` at boot by spec 2's probe, when the transport is `impersonate`;
+    otherwise null. State in the description that it identifies the bundled native stack for
+    update tracking.
+  - Report the version only, never paths or build flags. Validate that it matches
+    `^[0-9][0-9A-Za-z.+-]{0,31}$` at boot (closed shape; spec 2's probe refuses otherwise).
+- **Source:** `app.state.fetch_transport_state` from spec 2 US-006, read through a total
+  `_resolved_fetch_transport(state)` helper in the `_resolved_*` style (`retrieval_app.py`
+  about lines 357–410). Lifespan-free apps (tests using `httpx.ASGITransport`) get
+  `(DEFAULT_FETCH_TRANSPORT, None)`. Never re-resolve per request.
+- **Disclosure, a deliberate decision:** `/health` is unauthenticated (CLAUDE.md: no auth exists;
+  deploy on a private network only). Publishing the curl_cffi version follows the precedent of
+  `promptguard_model` and `sanitizer_revision`: operability outweighs the marginal help to an
+  attacker who can already reach an unauthenticated SSRF-capable service. Say so in the field
+  description and in the GOVERNANCE entry.
+- **`pipeline/contract.py`:** `CONTRACT_VERSION = "1.8.0"` plus a 1.8.0 change entry. **It is a
+  `_REVISION_SOURCES` member, so `sanitizer_revision` rotates.** Measure it by a read-only
+  whole-file revert under default, `config.yaml` and `bench/config.yaml`, then record it in
+  `docs/bootstrap-notes.md`, the CLAUDE.md Coexistence narrative and the GOTCHAS table. It is not
+  a sanitization change. Not replayed to Poppy.
+- **Every surface the 1.7.0 bump touched** (commit `2b64314`; follow its file list):
+  - `contract/openapi.yaml` and `openapi.yaml.sha256`, regenerated by `uv run python -m
+    scripts.export_contract` and never hand-edited;
+  - `tests/golden/contract_1_8_0.json`, with older goldens untouched;
+  - `tests/fixtures/contract/unregenerated_openapi.yaml`;
+  - the four anchor-quoting pages that `tests/test_governance_docs.py` checks:
+    `kit_tools/docs/API_GUIDE.md`, `kit_tools/docs/CI_CD.md`, `kit_tools/docs/DEPLOYMENT.md`,
+    `kit_tools/arch/SERVICE_MAP.md`;
+  - `contract/GOVERNANCE.md` line ~29 (current version) and the "no window open / unpublished
+    MINORs" paragraph (~75–84). 1.8.0 rides the same unpublished window as 1.6.0 and 1.7.0;
+  - `README.md` ~line 70, `docs/releases.md` ~line 15 (pending-release entry);
+  - CLAUDE.md invariant 4 ("currently **1.7.0**" becomes 1.8.0);
+  - the `/health` field tables in `docs/configuration.md` (~line 1602) and API_GUIDE.
+
+  Then run `git grep -n "1\.7\.0"`. Update every live reference, leave historical ones, and list
+  both groups in Implementation Notes. `scripts/retrieval_scorecard.py`'s `MIN_CONTRACT` is a
+  minimum and stays 1.7.0.
+- **`contract_smoke.py`:**
+  - parse both fields into its health model;
+  - add `--expect-transport {impersonate,httpx}`, defaulting to none, on the existing
+    `--expect-requested-device` pattern;
+  - without the flag it checks shape only: `fetch_transport` is a non-empty string, and the
+    version is null iff the transport is httpx, otherwise parses at or above `CURL_CFFI_FLOOR`;
+  - import `HTTPX`, `IMPERSONATE`, `CURL_CFFI_FLOOR` and the tuple parser from
+    `pipeline/fetch_transport.py`, never literals, per the smoke's
+    `test_no_wire_value_is_restated_as_a_code_literal` rule; add the new names to that test.
+
+  The CI `smoke` job passes `--expect-transport httpx` now, matching spec 2's shipped default.
+  Spec 4's flip changes it to `impersonate`. Pin the invocation in `tests/test_ci_workflow.py`.
+- `tests/test_contract_smoke.py`: add both fields to the `_health_body` fixture (about line 68),
+  plus pass and fail cases for the new checks.
+- Consumer note for Poppy in `docs/bootstrap-notes.md`: two additive `/health` fields; a consumer
+  refusing only on a major mismatch activates unchanged; Poppy's `CoreRetrievalSettings` may show
+  them (Poppy's call; nothing pushed).
 
 **Acceptance Criteria:**
 - [ ] `/health` includes `fetch_transport` (always) and `fetch_impersonation_version` (string for
-      `impersonate`, null for `httpx`); tests cover both transports
-- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry; GOVERNANCE classifies the change as MINOR
-- [ ] `tests/golden/contract_1_8_0.json` exists; no older golden changed
-- [ ] `contract/openapi.yaml` and `openapi.yaml.sha256` are regenerated by the export script, and
-      `tests/test_contract_export.py` passes
-- [ ] `contract_smoke.py` asserts both fields on the candidate image
-- [ ] The `sanitizer_revision` rotation is measured and recorded in all three places; CLAUDE.md
-      invariant 4 names 1.8.0
+      `impersonate`, null for `httpx`), read via `_resolved_fetch_transport`; tests cover both
+      transports with the lifespan and the lifespan-free default
+- [ ] With `FORAGE_FETCH_TRANSPORT` overriding config, `fetch_transport` reports the overridden
+      value
+- [ ] The weights-free degraded app still reports both fields
+- [ ] The field descriptions state the open vocabulary and the deliberate version disclosure
+- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry; GOVERNANCE classifies it as MINOR and
+      updates the version line and the unpublished-window paragraph
+- [ ] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
+- [ ] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
+      are regenerated; `tests/test_contract_export.py` and `tests/test_governance_docs.py` pass
+- [ ] Every live `1.7.0` reference is updated (README, releases, the four anchor pages, field
+      tables, CLAUDE.md invariant 4); Implementation Notes list live and historical hits
+- [ ] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
+      `tests/test_contract_smoke.py` covers pass and each failure; the CI smoke passes
+      `--expect-transport httpx`, pinned in `tests/test_ci_workflow.py`
+- [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
 - [ ] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
@@ -92,29 +138,33 @@ exported contract and its anchor agree; the smoke asserts `impersonate` on the c
 
 ## Edge Cases
 
-- `httpx` selected: `fetch_impersonation_version` is null even though curl_cffi is installed.
-  The field reports what is live, not what is installed (US-001).
-- The degraded weights-free image (no HF token) still reports both fields (US-001, smoke).
-- The break-glass override does not touch either field (US-001).
+- `httpx` selected with curl_cffi installed: the version is null, because the field reports what
+  is loaded (US-001).
+- Env override: the field follows the resolved value (US-001).
+- Weights-free degraded image: both fields present (US-001, smoke).
+- A version string outside the closed shape refuses boot (spec 2's probe; US-001 states the shape).
 
 ## Out of Scope
 
 - `/metrics` per-transport counters.
-- A degraded reason for a stale stack (no reliable staleness signal; the runbook in spec 4 owns
+- A degraded reason for a stale stack (no reliable staleness signal; spec 4's runbook owns
   updates).
+- The bundled component list (`__curl_version__`): logged at DEBUG at boot and documented in the
+  runbook, not on the contract.
 
 ## Assumptions
 
-- No consumer pins `/health`'s exact key set (governance treats added fields as MINOR).
+- No consumer pins `/health`'s exact key set (GOVERNANCE treats added fields as MINOR).
 
 ## Technical Considerations
 
-- One rotation (`contract.py`).
+- One rotation (`contract.py`). Spec 2's rotation (`orchestrator.py`) lands first, so the
+  recorded "before" value is spec 2's "after".
 
 ## Related Documentation
 
 - `contract/GOVERNANCE.md`, `pipeline/contract.py`, `retrieval_app.py`, `contract_smoke.py`
-- `docs/bootstrap-notes.md`
+- `docs/bootstrap-notes.md`, commit `2b64314` (the 1.7.0 bump's file list)
 
 ## Implementation Notes
 
@@ -125,17 +175,25 @@ _Filled in during execution._
 ### Research Findings
 
 **Decision:** Report the curl_cffi version on `/health`.
-**Rationale:** The wheel bundles its own BoringSSL, Brotli, zstd and zlib, outside Debian's update
-stream (landscape research 2026-12-01); a visible version makes staleness checkable.
+**Rationale:** The wheel bundles its own BoringSSL, Brotli, zstd and zlib outside Debian's update
+stream. A visible version makes staleness checkable. Disclosure accepted under the private-network
+rule.
+
+**Decision (validation round 1):**
+- source the fields from spec 2's boot probe via `_resolved_fetch_transport`;
+- the version comes from the real import, not metadata;
+- an opt-in `--expect-transport` with imported constants;
+- the full 1.7.0-bump file list;
+- an open vocabulary for `fetch_transport`.
 
 ### Scope Adjustments
 
-- Kept to one story: the field, the bump and its mandatory artefacts are one unit under
-  GOVERNANCE.
+- One story: the field, the bump and its mandatory artefacts are one unit under GOVERNANCE.
 
 ### Decisions Made
 
-- Field names `fetch_transport` and `fetch_impersonation_version`, flat rather than nested.
+- Field names `fetch_transport` and `fetch_impersonation_version`, flat.
+- Removed the old "break-glass override" edge case: no such mechanism applies to these fields.
 
 ## Clarifications
 

@@ -14,29 +14,34 @@ created: 2026-12-01
 updated: 2026-12-01
 ---
 
-# Feature Spec: Transport Rollout — Markers, Real-Curl Smoke, Runbook and the Thelab A/B
+# Feature Spec: Transport Rollout — Prove It on the Image, Then Make It the Default
 
 ## Overview
 
-Specs 1–3 ship the transport. This spec makes it safe to run and keep running:
+Specs 1–3 ship the impersonating transport with the default still `httpx`. This spec proves it
+and switches it on, in order:
 
-1. **Two challenge-marker gaps.** The 2026-12-01 A/B and a follow-up capture found an AWS WAF
-   challenge served as 202 with no WAF header, and a newer Akamai variant that the existing
-   `id="sec-if-cpt-container"` marker misses.
-2. **A real-curl smoke in CI.** The hermetic suite only tests the transport through fakes. Real
-   libcurl behaviour — decoding really off, bombs refused, HTTP/1.1 fallback — is checked inside
-   the candidate image.
-3. **Operations docs:** configuration, a fingerprint and native-stack update runbook, DECISIONS,
-   GOTCHAS, and a Poppy note.
-4. **A memory soak script** for the reported long-session leak, outside the hermetic suite.
-5. **A `[HUMAN]` thelab A/B** on the shipped version, recorded only.
+1. **Two challenge-marker gaps**, found by the 2026-12-01 A/B and a structural capture: an AWS WAF
+   challenge served as 202 with no WAF header, and a newer Akamai variant the existing marker
+   misses (US-001).
+2. **A real-curl smoke in CI.** It runs the candidate image's own interpreter against loopback
+   servers and proves, through libcurl itself, what specs 1–2 could only test through fakes:
+   decoding off, bombs refused, pin applied, proxy variables ignored, protocols restricted, hop
+   abort, profile headers (US-002).
+3. **A memory soak script**, Linux-only and outside CI (US-003).
+4. **The update runbook** (US-004).
+5. **The default flip** to `impersonate`, after the smoke is green and the runbook exists (US-005),
+   then docs, DECISIONS and the handoff (US-006).
+6. **A `[HUMAN]` thelab A/B** on the shipped build, recorded only (US-007).
 
 ## Goals
 
-- Both captured challenge shapes produce `challenge_signals`.
-- CI proves, on the built image, that libcurl hands Forage compressed bytes and that a bomb in
-  each advertised encoding is refused.
-- An operator can update the fingerprint and native stack from a written runbook.
+- Both captured challenge shapes produce `challenge_signals` and are not cached.
+- CI proves on the built image that libcurl delivers compressed bytes, applies the pin, ignores
+  proxy variables, refuses non-HTTP protocols and aborts an abandoned hop, and that a bomb in each
+  advertised encoding is refused.
+- Impersonation is the shipped default at the end of the epic, with a written runbook to update
+  the stack or turn it off.
 
 ## User Stories
 
@@ -44,44 +49,49 @@ Specs 1–3 ship the transport. This spec makes it safe to run and keep running:
 
 **Priority:** P1
 
-**Description:** As a consumer, I want these two challenge pages flagged, so that they are never
-served or cached as ordinary content.
+**Description:** As a consumer, I want these two challenge pages flagged and kept out of the
+cache, so that a challenge is never mistaken for, or cached as, page content.
 
-**Independent Test:** Synthetic pages carrying each new marker produce `challenge_marker`, and a
-benign page that mentions the vendor or a captcha in prose does not.
+**Independent Test:** Synthetic pages carrying each marker produce `challenge_marker` from
+`detect_challenge`, prose-only negatives do not, and a 202 page carrying the AWS WAF marker is not
+cached through `/retrieve`.
 
 **Implementation Hints:**
-- `_CHALLENGE_MARKERS` is at `pipeline/stage5_url_audit.py:79`, matched in the first 64 KiB
-  (`_CHALLENGE_MARKER_WINDOW`) by `detect_challenge`. Markers are exact structural byte strings,
-  never prose.
-- Evidence (captured 2026-12-01 from the dev host with curl_cffi 0.17.0; structural tokens only, no
-  page text kept):
-  - **AWS WAF challenge, served 202 with no `x-amzn-waf-action` header**: an element
-    `id="challenge-container"` and a script under a path beginning `/__challenge_` (then a
-    random-looking segment and `/challenge.js`). Use the path prefix `b"/__challenge_"` as the
-    marker. Decide whether `id="challenge-container"` alone is distinctive enough; if not, leave it
-    out and say why.
-  - **Akamai, newer variant** (title "Challenge Validation", about 1.9 KB): ids
-    `sec-if-container`, `sec-cpt-if`, `sec-text-container`, `sec-text-if`. Add
-    `b'id="sec-if-container"'` and `b'id="sec-cpt-if"'`. Keep the existing
-    `id="sec-if-cpt-container"`.
-- Fixtures are **synthetic** minimal HTML containing only the marker. Commit no captured vendor
-  markup (standing rule). Never paste the random path segment: token-shaped literals are banned in
-  specs and fixtures.
-- Marker matches feed only `challenge_signals` and the cache skip, never sanitization, so
-  `sanitizer_revision` does not move (`stage5_url_audit.py` is not hashed). Confirm by measurement.
-- Negative tests: a page whose prose says "verify you're not a robot" or mentions "Akamai" without
-  the structural tokens yields no marker.
+- `_CHALLENGE_MARKERS` (`pipeline/stage5_url_audit.py:79`) is matched in the first 64 KiB by
+  `detect_challenge(*, cf_challenge, waf_challenge, body)` with `window.find(marker)`. Markers are
+  structural byte strings, never prose. Status is not an input: caching of a 2xx without signals
+  is decided in the orchestrator.
+- Evidence (captured 2026-12-01 from the dev host with curl_cffi 0.17.0; structural tokens only,
+  no page text kept):
+  - **AWS WAF challenge, 202, no `x-amzn-waf-action`:** a `<script src="https://<site>/__challenge_<random
+    segment>/<…>/challenge.js">`. The src is absolute, so a `src="/__challenge_` anchor would miss
+    it. Add an **all-of group**: `_CHALLENGE_MARKERS` gains support for a tuple meaning every part
+    must appear in the window. The AWS entry is `(b"/__challenge_", b"/challenge.js")`. Existing
+    single markers keep working unchanged.
+  - **Akamai, newer variant** (about 1.9 KB): ids `sec-if-container` and `sec-cpt-if`. Add
+    `b'id="sec-if-container"'` and `b'id="sec-cpt-if"'`, and keep `id="sec-if-cpt-container"`.
+- **Decided: leave out `id="challenge-container"`.** It is a generic id that captcha widgets and
+  ordinary templates use, and the AWS all-of group already identifies the page.
+- Accepted residual (record it in Implementation Notes): any page can plant a marker in its first
+  64 KiB to be flagged and skip the cache. That is true of every existing marker. The cost is a
+  flag and a refetch bounded by admission, and sanitization is not affected.
+- Fixtures are synthetic minimal HTML. Commit no captured markup, and never paste the random path
+  segment: token-shaped literals are banned.
+- `stage5_url_audit.py` is not hashed: confirm `sanitizer_revision` is unchanged.
 
 **Acceptance Criteria:**
-- [ ] `_CHALLENGE_MARKERS` gains `b"/__challenge_"`, `b'id="sec-if-container"'` and
-      `b'id="sec-cpt-if"'` (plus `id="challenge-container"` only if justified in Implementation
-      Notes), each with a one-line comment naming the vendor
-- [ ] Synthetic fixtures for each new marker yield `challenge_marker`; a 202 AWS WAF fixture with
-      no header yields `challenge_marker` only
-- [ ] Prose-only negatives yield no signal
-- [ ] A marker beyond the 64 KiB window is not matched (existing behaviour, re-pinned for the new
-      markers)
+- [ ] `_CHALLENGE_MARKERS` supports all-of tuples; the AWS group `(b"/__challenge_",
+      b"/challenge.js")` and the two Akamai ids are added, each with a one-line vendor comment;
+      `id="challenge-container"` is not added
+- [ ] `detect_challenge(cf_challenge=False, waf_challenge=False, body=<fixture>)` returns
+      `("challenge_marker",)` for the AWS fixture and for each Akamai fixture
+- [ ] Negatives return `()`: a page with only `/__challenge_` in prose, a page with only
+      `/challenge.js`, a page whose prose says "verify you're not a robot", a page mentioning
+      "Akamai"
+- [ ] A marker beyond the 64 KiB window is not matched, for the new markers
+- [ ] Through `/retrieve`, a 202 response carrying the AWS group is served with
+      `challenge_signals` and not cached (modelled on the test at `tests/test_orchestrator.py`
+      ~7818)
 - [ ] `sanitizer_revision` is unchanged (measured)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
@@ -93,175 +103,309 @@ benign page that mentions the vendor or a captcha in prose does not.
 **Priority:** P1
 
 **Description:** As the maintainer, I want the built image to prove libcurl's real behaviour, so
-that a curl_cffi upgrade cannot silently re-enable internal decoding or break the bounds.
+that a curl_cffi upgrade cannot silently re-enable decoding, unpin a connection, honour a proxy or
+drain a body.
 
-**Independent Test:** The smoke script, run inside the candidate image against a loopback server it
-starts itself, passes on the current lock and fails if content decoding is turned back on.
+**Independent Test:** The smoke passes on the current lock. Its hermetic helper tests show each
+check reporting `fail:` against a deliberately wrong server or transport.
 
 **Implementation Hints:**
-- New `transport_smoke.py` at the repo root beside `contract_smoke.py` (the flat layout is an
-  invariant). It runs **inside** the candidate container (`docker exec`) in the CI `smoke` job
-  (`.github/workflows/ci.yml`, job `smoke`, which already runs `contract_smoke.py` at about line
-  748). Add a step with a comment in the file's house style.
-- The script starts a loopback HTTP server in-process and drives `ImpersonateTransport` **at the
-  transport seam**, passing `127.0.0.1` as the pinned IP. It never calls `fetch_url`:
-  `validate_url` correctly refuses loopback. It checks:
-  - a gzip, a Brotli and a zstd body each reach the raw iterator still compressed, and
-    `read_bounded_stream` decodes them correctly;
-  - a bomb in each of `gzip`, `br` and `zstd` is refused with `BodyTooLarge`;
-  - the request carried a Chrome `User-Agent` and an `Accept-Encoding` naming `br` and `zstd`
-    (proves the profile is applied);
-  - an HTTP/1.1-only server works.
-- Output is closed tokens only (`ok:<check>` / `fail:<check>`), exit non-zero on any failure.
-- It is not part of `uv run pytest` (the socket guard stays). Give its pure helpers a small
-  hermetic unit test if they have logic worth pinning.
-- Verifying the TLS fingerprint itself (JA4) needs a TLS server and is optional here. If added,
-  compare JA4, not a fixed JA3 hash: Chrome permutes its extension order per connection.
+- **Delivery, with no Dockerfile change**: copy the existing "CPU parity" step (`ci.yml` ~794). The
+  image keeps smoke drivers out; its `COPY` list is enumerated. The step runs:
+
+  ```
+  docker run --rm --network none --memory 1g -e PYTHONPATH=/app
+    -v "${PWD}/transport_smoke.py:/smoke/transport_smoke.py:ro"
+    --entrypoint /app/.venv/bin/python "${IMAGE_REF}" /smoke/transport_smoke.py
+  ```
+
+  `--network none` enforces loopback-only; loopback still works. Add a `tests/test_dockerfile.py`
+  assertion that `transport_smoke.py` is not copied into the image.
+- `transport_smoke.py` at the repo root (flat layout), beside `contract_smoke.py`. It drives
+  `ImpersonateTransport` **at the seam** with `PinnedRequest`s whose `ip` is `127.0.0.1` and whose
+  hostname is `pinned.invalid`, which only `RESOLVE` can resolve under `--network none`. It never
+  calls `fetch_url`, because `validate_url` correctly refuses loopback. Servers bind `127.0.0.1`
+  on ephemeral ports. Each check has a 20 s timeout, and a timeout maps to `fail:<check>`.
+- Checks, one closed token each, printed in order; exit non-zero on any failure:
+  - `ok:version:<curl_cffi version>` (first line, for diagnosis).
+  - `ok:undecoded-gzip`, `ok:undecoded-br`, `ok:undecoded-zstd`: the raw iterator yields bytes
+    equal to the exact compressed bytes served, and `read_bounded_stream` with
+    `IMPERSONATE_ENCODINGS` decodes them to the fixture.
+  - `ok:bomb-refused-gzip`, `-br`, `-zstd`: about 4 MiB or less compressed, decoding just above
+    `max_bytes`; the zstd bomb uses a window ≤ 2 MiB. Each raises `BodyTooLarge`.
+  - `ok:pin-applied`: a request to `pinned.invalid` succeeds (it resolves only via `RESOLVE`) and
+    `primary_ip == "127.0.0.1"`.
+  - `ok:proxy-env-ignored`: with `ALL_PROXY`, `all_proxy`, `HTTP_PROXY`, `http_proxy`,
+    `HTTPS_PROXY` and `https_proxy` pointing at a listener that counts connections, the request
+    succeeds and the listener sees zero connections.
+  - `ok:protocols-restricted`: an `ftp://` request is refused without a connection to an ftp
+    listener.
+  - `ok:redirect-abort`: a 302 carrying a 512 MiB body; the hop exits within 2 s and process RSS
+    (`/proc/self/status` VmRSS) grows by less than 64 MiB.
+  - `ok:profile-headers`: the server saw a Chrome User-Agent and an `Accept-Encoding` containing
+    `br` and `zstd`.
+  - `ok:plaintext-http11`: a plain-HTTP/1.1 server returns the fixture. Record the observed
+    `Upgrade: h2c` / `HTTP2-Settings` headers as pinned behaviour (validation saw the chrome
+    profile send them on `http://`). **TLS ALPN fallback is not tested in CI**; the docstring says
+    so.
+- Hermetic helper tests (`tests/test_transport_smoke.py`, mirroring `tests/test_contract_smoke.py`):
+  the token vocabulary and exit-code logic, plus negatives where a server that returns a decoded
+  body yields `fail:undecoded-*` and a never-refusing decoder yields `fail:bomb-refused-*`. Real
+  sockets stay out of pytest.
+- `tests/test_ci_workflow.py` (`TestSmokeJob`): pin the step's command, `--network none`, the
+  read-only mount, no `continue-on-error`, and a step `timeout-minutes`.
+- JA4 verification is optional. If added, compare JA4, not a fixed JA3 hash: Chrome permutes its
+  extension order.
 
 **Acceptance Criteria:**
-- [ ] `transport_smoke.py` exists and the CI `smoke` job runs it inside the candidate container
-- [ ] It checks undecoded delivery for gzip, `br` and `zstd`, a bomb refusal per encoding, the
-      profile's User-Agent and `Accept-Encoding`, and an HTTP/1.1-only server
-- [ ] Output uses closed tokens only, and any failure exits non-zero
-- [ ] A local run with decoding forced back on (a one-line patch in a scratch copy, described in
-      Implementation Notes) fails the undecoded-delivery check
+- [ ] The CI `smoke` job runs `transport_smoke.py` through `docker run --rm --network none
+      --memory 1g` with a read-only mount and the image's interpreter; `transport_smoke.py` is
+      not in the image (a `tests/test_dockerfile.py` assertion)
+- [ ] It prints `ok:version:<v>` first and one token for each listed check
+- [ ] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
+      correctly
+- [ ] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
+- [ ] `ok:pin-applied`, `ok:proxy-env-ignored`, `ok:protocols-restricted` as specified
+- [ ] `ok:redirect-abort`: exit within 2 s, RSS growth < 64 MiB
+- [ ] `ok:profile-headers` and `ok:plaintext-http11` as specified; the docstring states TLS ALPN
+      fallback is untested
+- [ ] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
+- [ ] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
+      `tests/test_ci_workflow.py` pins the step
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-003: Memory soak script for pinned impersonated fetches
+### US-003: Memory soak script for per-hop impersonated sessions
 
 **Priority:** P2
 
-**Description:** As the operator, I want a soak tool for many pinned fetches, so that the reported
-curl_cffi long-session leak (issue #677) can be checked on a real host before and after upgrades.
+**Description:** As the operator, I want a soak tool for many per-hop sessions, so that native
+leaks can be checked on a real Linux host before and after an upgrade.
 
-**Independent Test:** The script runs N fetches through the impersonating transport against a
-loopback server and reports RSS at intervals and the growth slope; its argument parsing and slope
-maths are unit-tested hermetically.
+**Independent Test:** Its argument validation, RSS parsing and slope maths are unit-tested
+hermetically; on Linux it prints samples and a slope.
 
 **Implementation Hints:**
-- `scripts/transport_soak.py`, run with `uv run python -m scripts.transport_soak`. It reuses
-  US-002's loopback server approach and drives the transport seam, not `fetch_url`.
-- Report RSS (from `/proc/self/status` on Linux; `resource.getrusage` elsewhere) every K fetches,
-  plus a least-squares slope in KiB per 1,000 fetches. Closed output, no page text.
-- Defaults sized for a few minutes; flags for N, K and concurrency 1.
-- Document it in the runbook (US-004) as a pre- and post-upgrade check. It is never a CI gate.
+- `scripts/transport_soak.py`, run as `uv run python -m scripts.transport_soak` or, like the
+  smoke, inside the image. It imports the loopback server and body helpers from the root
+  `transport_smoke` module (the same way `tests/test_contract_smoke.py` imports
+  `contract_smoke`).
+- **Linux-only.** Read current RSS from `/proc/self/status` (`VmRSS`). Elsewhere, print
+  `fail:unsupported-platform` and exit 2. `ru_maxrss` is a peak value, in different units per OS,
+  and is not a leak signal.
+- The server runs in a separate process (`multiprocessing`), so its memory does not confound the
+  measurement. Fetches go through `ImpersonateTransport.open()`/`hop()` exactly as `fetch_url`
+  makes them: a session per hop, closed on exit.
+- Defaults `N=20000` fetches, sampled every `K=1000`. Output lines `rss:<fetches>:<kib>` and a
+  final `slope_kib_per_1000:<float>` (least squares). Report only: exit 0 whatever the slope.
+- The docstring states what it covers (per-hop session create and close over plaintext loopback)
+  and what it does not (TLS, HTTP/2, BoringSSL contexts).
+- Never a CI gate.
 
 **Acceptance Criteria:**
-- [ ] `scripts/transport_soak.py` runs N pinned fetches and prints RSS samples and a slope
-- [ ] Its pure functions (argument validation, slope) have hermetic tests
+- [ ] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
+      server in a separate process and prints `rss:` lines and `slope_kib_per_1000:`
+- [ ] On non-Linux it prints `fail:unsupported-platform` and exits 2
+- [ ] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
 - [ ] It is not invoked by `uv run pytest` or CI
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-004: Docs, runbook, DECISIONS and handoff
+### US-004: The impersonation update runbook
 
 **Priority:** P1
 
-**Description:** As the operator, I want the transport, its default and its upkeep written down,
-so that the next person can turn it off, update it or judge it without rediscovery.
+**Description:** As the operator, I want a written procedure to update, verify, roll back or turn
+off the impersonating transport, so that its bundled native stack is maintained deliberately.
 
-**Independent Test:** The listed documents exist and cover each named item; doc tests pass.
+**Independent Test:** `docs/impersonation.md` exists, is linked from README, and contains each
+named section with runnable commands.
 
 **Implementation Hints:**
-- `docs/configuration.md`: `retrieve.fetch_transport`, `FORAGE_FETCH_TRANSPORT`, the
-  `user_agents`-ignored note, and the two `/health` fields (cross-check what specs 2 and 3
-  already added; complete rather than duplicate).
-- New `docs/impersonation.md` (or a section in `docs/releases.md`; pick one and link it from
-  README):
-  - what it does and doesn't do (passive fingerprint only; no JS, no IP change);
-  - the default and how to opt out;
-  - **the update runbook**: bump curl_cffi in the lock, rerun `transport_smoke.py` and the soak,
-    rerun the scorecard A/B on thelab, record the result in `docs/scorecard.md`, and watch
-    curl_cffi and curl-impersonate security advisories, because the bundled BoringSSL, Brotli, zstd
-    and zlib are not Debian's;
-  - the cancellation and leak issues to recheck on upgrade (#908, #677).
-- `kit_tools/DECISIONS.md` (house format):
-  - the on-by-default stance and why: an agent fetching on a user's behalf, as a browser would;
-    owner decision 2026-12-01;
-  - decoding in Forage, not libcurl;
-  - wreq-python/rnet as the deferred alternative, and why;
-  - transport not a cache-key input.
+- New `docs/impersonation.md`, linked from `README.md`, with these sections:
+  - **What it does and does not do:** the passive TLS/HTTP2 fingerprint only; no JS, no IP change,
+    no cookies across fetches.
+  - **Default and opt-out:** `FORAGE_FETCH_TRANSPORT=httpx` (the emergency switch; no rebuild).
+  - **Bundled stack:** curl_cffi bundles libcurl, BoringSSL, zlib, Brotli, zstd and nghttp2
+    (`curl_cffi.__curl_version__`); Debian updates and image scanners reading the Debian package
+    database do not see them.
+  - **Advisory watch:** GitHub security advisories and releases for `lexiforest/curl_cffi` and
+    `lexiforest/curl-impersonate`, checked by the repo owner at each Forage release and within
+    7 days of a published advisory.
+  - **Tier 1, security bump** (stack advisory, no profile change):
+    1. bump the floor and lock (`uv lock --upgrade-package curl_cffi`), checking the new wheel
+       hashes in `uv.lock`;
+    2. `uv run pytest` (the floor guard and the conftest guard);
+    3. build a local candidate and run the transport smoke with the exact `docker run` command
+       from US-002;
+    4. run the soak (US-003) on a Linux host and compare slopes;
+    5. merge.
+  - **Tier 2, profile change or rising refusals:** Tier 1, plus the thelab scorecard A/B
+    (`docs/scorecard.md` procedure), recorded there.
+  - **Rollback:** revert the lock change, or set `FORAGE_FETCH_TRANSPORT=httpx`.
+  - **Upstream issues to recheck on upgrade:** curl_cffi #908 (lost cancellation on close) and
+    #677 (session memory with `RESOLVE`).
+
+**Acceptance Criteria:**
+- [ ] `docs/impersonation.md` exists, is linked from `README.md`, and has each section listed
+      above, with the Tier 1 commands written out
+- [ ] Full test suite passes (`uv run pytest`)
+
+### US-005: Flip the shipped default to impersonate
+
+**Priority:** P1
+
+**Description:** As the owner, I want impersonation on by default now that the image-level proof
+and runbook exist, so that every deployment gets the gain and `httpx` remains the opt-out.
+
+**Independent Test:** With no key and no env var, boot resolves `impersonate` (source `default`).
+Shipped `config.yaml` says `impersonate`, the CI smoke expects `impersonate`, and
+`sanitizer_revision` is unchanged.
+
+**Implementation Hints:**
+- Depends on US-002 (smoke green in CI) and US-004 (runbook written), which precede it by ID.
+- `DEFAULT_FETCH_TRANSPORT = IMPERSONATE` in `pipeline/retrieve_limits.py`. Shipped `config.yaml`:
+  `fetch_transport: impersonate`, with the comment rewritten (the opt-out is
+  `FORAGE_FETCH_TRANSPORT=httpx`). `bench/config.yaml` stays `httpx` (spec 2's decision).
+- CI `smoke`: `--expect-transport impersonate` (`tests/test_ci_workflow.py` pin updated).
+- Tests that exercise the real `fetch_url` through the app must still pin `httpx` or inject a
+  fake. The conftest guard (spec 2 US-002) fails any that do not.
+- `fetch_transport` is not a revision input: confirm `sanitizer_revision` is unchanged under
+  default, `config.yaml` and `bench/config.yaml` by measurement.
+- Update `docs/configuration.md`'s default column and the boot-probe note.
+
+**Acceptance Criteria:**
+- [ ] `DEFAULT_FETCH_TRANSPORT` is `impersonate`; with no key and no env var, boot resolves
+      `impersonate` with source `default` (test)
+- [ ] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
+      `httpx`
+- [ ] The CI smoke passes `--expect-transport impersonate`, pinned in `tests/test_ci_workflow.py`
+- [ ] `sanitizer_revision` is unchanged under all three configs (measured)
+- [ ] `docs/configuration.md` shows the new default
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-006: Docs, DECISIONS, GOTCHAS and handoff
+
+**Priority:** P2
+
+**Description:** As the next maintainer, I want the transport, its default and its trade-offs
+written where the repo keeps them, so that nobody has to rediscover them.
+
+**Independent Test:** Each listed file contains the named entry, and the doc guard tests pass.
+
+**Implementation Hints:**
+- `docs/configuration.md` checklist: `retrieve.fetch_transport`, `FORAGE_FETCH_TRANSPORT`, the
+  precedence, the boot probe and its refusal, the `user_agents`-ignored note, and the `/health`
+  fields `fetch_transport` and `fetch_impersonation_version`. Complete what specs 2–3 added;
+  do not duplicate.
+- `kit_tools/arch/SECURITY.md` (unconditional): replace the "User-Agent rotation … from
+  `user_agents`" statement in the `fetch_url` section with the transport seam. SSRF rules are
+  transport-independent; the impersonating transport builds its URL from validated parts and
+  checks `primary_ip`.
+- `kit_tools/docs/ENV_REFERENCE.md`: `FORAGE_FETCH_TRANSPORT`. `kit_tools/docs/CI_CD.md`: the
+  transport smoke step.
+- `kit_tools/arch/DECISIONS.md` (`### YYYY-MM-DD: <title>` entries; update "Last updated"):
+  1. Impersonation on by default: an agent fetching on a user's behalf, as a browser would; owner
+     decision 2026-12-01; `httpx` the opt-out.
+  2. Decoding in Forage, not libcurl; per-caller accepted encodings.
+  3. wreq-python/rnet deferred: no documented Python DNS override or decoding switch.
+  4. The transport is not a cache-key input.
+  5. One curl session per hop with the cookie jar carried within a fetch; hop exit closes the
+     session.
 - `kit_tools/docs/GOTCHAS.md`:
   - never set a custom UA with impersonation;
-  - `HTTP_CONTENT_DECODING=0` is load-bearing;
-  - the curl_cffi cancellation issue.
-- `kit_tools/arch/SECURITY.md`, if it lists fetch defences: the transport seam, and that SSRF
-  rules are transport-independent.
+  - `HTTP_CONTENT_DECODING=0` and `trust_env=False` are load-bearing;
+  - never `aclose()` or drain a hop;
+  - curl_cffi #908.
 - Poppy note in `docs/bootstrap-notes.md`: the default changes Poppy's fetch fingerprint; Poppy
   needs no config change; the opt-out is `FORAGE_FETCH_TRANSPORT=httpx`.
 - `docs/scorecard.md`: replace "TLS impersonation" under "Inputs for the deferred decisions" with
   a pointer to this epic.
-- Refresh test counts in CLAUDE.md and `kit_tools/testing/TESTING_GUIDE.md` (`uv run pytest
-  --collect-only -q | tail -1`).
+- **Last step:** refresh the test count in CLAUDE.md (~line 131) and prepend a
+  `(transport-rollout: A -> B; …)` delta to the `kit_tools/testing/TESTING_GUIDE.md` history line
+  in its existing format, from `uv run pytest --collect-only -q | tail -1`. A later test change
+  reopens it.
 
 **Acceptance Criteria:**
-- [ ] `docs/configuration.md` covers the key, the env var, the UA note and both `/health` fields
-- [ ] The impersonation doc covers scope, default, opt-out, the update runbook (lock bump,
-      transport smoke, soak, thelab A/B, advisory watch) and the two upstream issues
-- [ ] DECISIONS has the four entries listed above
-- [ ] GOTCHAS has the three entries listed above
+- [ ] `docs/configuration.md` covers each checklist item
+- [ ] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
+      `ENV_REFERENCE.md` and `CI_CD.md` are updated
+- [ ] `kit_tools/arch/DECISIONS.md` has the five entries, and its "Last updated" is current
+- [ ] `kit_tools/docs/GOTCHAS.md` has the four entries
 - [ ] The Poppy note and the scorecard pointer are written
-- [ ] CLAUDE.md and TESTING_GUIDE test counts match `--collect-only`
+- [ ] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
+- [ ] `tests/test_governance_docs.py` and `tests/test_corpus_docs.py` pass
 - [ ] Full test suite passes (`uv run pytest`)
 
-### US-005: [HUMAN] Thelab A/B on the shipped version
+### US-007: [HUMAN] Thelab A/B on the shipped build
 
 **Priority:** P3
 
-**Description:** As the owner, I want the A/B rerun on the version this epic ships, so that the
-recorded gain reflects curl_cffi ≥ 0.17.0 rather than the 0.11.4 prototype.
+**Description:** As the owner, I want the A/B rerun on the build this epic ships, so that the
+recorded gain reflects curl_cffi ≥ 0.17.0 and per-hop cookies, not the 0.11.4 prototype.
 
 **Independent Test:** `docs/scorecard.md` gains a dated section with both arms' tables, the hand
-check, and the image digests.
+check, the image digest and the egress class.
 
 **Implementation Hints:**
-- On thelab, from an image built from this epic's branch: run it twice, back to back, with
-  `FORAGE_FETCH_TRANSPORT=httpx` and with the default, and the scorecard against each (procedure
-  in `docs/scorecard.md`). Hand-check every `silent_miss` in the impersonated arm and fix stale
-  phrases per the site-list rules. Record counts only. **No threshold** (owner decision
-  2026-12-01).
-- Optionally run `scripts/transport_soak.py` on thelab and record the slope.
-- Clean up per the thelab rule: scratch dirs, images and volumes; never production. BuildKit cache
-  is the owner's call.
+- Precondition: the epic branch is rebased onto `main` after web fidelity merges. Execution stops
+  here for the owner.
+- On thelab: build **one** image from this epic's branch. Run it twice back to back, with
+  `FORAGE_FETCH_TRANSPORT=httpx` and with the default, and run the scorecard against each arm
+  (procedure in `docs/scorecard.md`). Hand-check every `silent_miss` in the impersonated arm and fix
+  stale phrases per the site-list rules. Note any site where cookies on a redirect plausibly
+  mattered. Record counts only; **no threshold** (owner decision 2026-12-01).
+- Record the egress class beside the 2026-12-01 numbers, with a comparability caveat if it
+  differs.
+- Optionally run the soak on thelab and record the slope.
+- Clean up per the thelab rule (scratch dirs, images, volumes; never production; BuildKit cache is
+  the owner's call).
 
 **Acceptance Criteria:**
-- [ ] `docs/scorecard.md` records date, host class, both image digests and both arms' outcome
-      tables with the per-URL transition summary (counts only)
+- [ ] `docs/scorecard.md` records date, host and egress class, the image digest, the env value per
+      arm, and both arms' outcome tables with the per-URL transition summary (counts only)
 - [ ] Every impersonated-arm `silent_miss` was hand-checked
 - [ ] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
 
-- A challenge page carrying both a header and a new marker yields both signals in fixed order
-  (US-001, existing ordering).
+- A challenge page carrying a header and a new marker yields both signals in fixed order (US-001).
 - The CI runner has no IPv6: the smoke uses IPv4 loopback only (US-002).
-- `transport_smoke.py` must not need network beyond loopback, or the weights-free CI smoke breaks
+- `--network none` means no DNS. `pinned.invalid` resolving at all proves `RESOLVE` applied
   (US-002).
+- A bomb larger than the container memory would be an OOM kill, not a token: bombs are bounded and
+  the container is capped at 1 GiB (US-002).
+- Pages cached under httpx before the flip serve until their TTL (US-005; DECISIONS entry 4).
 
 ## Out of Scope
 
-- Any change to sanitization driven by challenge signals.
-- JA4 verification as a required gate.
+- Sanitization changes driven by challenge signals.
+- JA4 verification as a required gate; TLS ALPN fallback testing in CI.
 - Proton VPN egress (separate epic).
 
 ## Assumptions
 
-- The captured structural tokens are stable enough to be worth matching; they are cheap to replace
-  when vendors change them.
+- The captured structural tokens stay stable long enough to be worth matching; they are cheap to
+  replace.
 
 ## Technical Considerations
 
-- No hashed source moves in this spec; no contract change.
+- No hashed source moves in this spec (confirmed per story); no contract change.
+- US-005 runs after US-002 and US-004, and the IDs follow execution order.
 
 ## Related Documentation
 
-- `pipeline/stage5_url_audit.py`, `contract_smoke.py`, `.github/workflows/ci.yml`
-- `docs/scorecard.md`, `docs/configuration.md`, `kit_tools/DECISIONS.md`, `kit_tools/docs/GOTCHAS.md`
+- `pipeline/stage5_url_audit.py`, `contract_smoke.py`, `.github/workflows/ci.yml` (CPU-parity
+  step)
+- `docs/scorecard.md`, `docs/configuration.md`, `kit_tools/arch/DECISIONS.md`,
+  `kit_tools/arch/SECURITY.md`, `kit_tools/docs/GOTCHAS.md`
 
 ## Implementation Notes
 
@@ -271,25 +415,31 @@ _Filled in during execution._
 
 ### Research Findings
 
-**Decision:** Marker tokens from a 2026-12-01 structural capture (title, element ids, script hosts
-only), not from memory or other projects. sharp-search carries only the two markers Forage already
-has.
+**Decision:** Marker tokens come from a 2026-12-01 structural capture (title, ids, script hosts
+only). sharp-search carries only the two markers Forage already has. The AWS script src is
+absolute, hence the all-of group.
 
-**Decision:** Real-curl checks live in the image smoke, not pytest.
-**Rationale:** The hermetic socket guard is an invariant; the smoke job already runs the candidate
-image.
+**Decision:** Real-curl checks live in an image smoke run with `docker run --network none` and a
+read-only mount (the CPU-parity pattern), not in pytest and not in the image.
+**Rationale:** The hermetic guard is an invariant; the image keeps smoke drivers out; validation
+round 1 found the original `docker exec` plan had nothing to exec.
+
+**Decision:** The default flips here, after the smoke and the runbook.
 
 ### Scope Adjustments
 
-- Markers were folded into rollout rather than a separate spec: one small story, independent of
-  the transport.
+- Round 1 added US-005 (the flip, moved from spec 2) and split the runbook (US-004) from the docs
+  (US-006).
 
 ### Decisions Made
 
 - The A/B is recorded only.
+- `id="challenge-container"` excluded.
 
 ## Clarifications
 
 ### Session 2026-12-01
 
 - Q: Acceptance gate? → A: Record only, no threshold (owner).
+- Validation round 1 (2026-12-01): smoke delivery, honest HTTP/1.1 naming, Linux-only soak,
+  DECISIONS path, flip ordering.

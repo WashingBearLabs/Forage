@@ -36,10 +36,10 @@ live in `MILESTONES.md` instead.
 
 ## Forage TLS Impersonation (Planned 2026-12-01)
 - [Epic Overview](../specs/epic-forage-tls-impersonation.md) — `/retrieve` fetches with Chrome's TLS/HTTP2 fingerprint (curl_cffi ≥ 0.17.0, on by default, `httpx` opt-out) behind a transport seam that keeps every SSRF/redirect/bounds rule; Forage decodes Brotli and zstd itself (libcurl decoding off); `/health` reports the transport (contract 1.8.0); two challenge-marker gaps; real-curl CI smoke; runbook; `[HUMAN]` thelab A/B. Depends on web fidelity merging first
-  - [feature-fetch-decoding.md](../specs/feature-fetch-decoding.md) — 2 stories (2 × P1)
-  - [feature-impersonated-transport.md](../specs/feature-impersonated-transport.md) — 4 stories (4 × P1; depends on: fetch-decoding)
+  - [feature-fetch-decoding.md](../specs/feature-fetch-decoding.md) — 4 stories (4 × P1)
+  - [feature-impersonated-transport.md](../specs/feature-impersonated-transport.md) — 6 stories (6 × P1; depends on: fetch-decoding)
   - [feature-fetch-transport-surface.md](../specs/feature-fetch-transport-surface.md) — 1 story (P1; depends on: impersonated-transport)
-  - [feature-transport-rollout.md](../specs/feature-transport-rollout.md) — 5 stories (3 × P1, 1 × P2, 1 × [HUMAN] P3; depends on: fetch-transport-surface)
+  - [feature-transport-rollout.md](../specs/feature-transport-rollout.md) — 7 stories (4 × P1, 2 × P2, 1 × [HUMAN] P3; depends on: fetch-transport-surface)
 
 ## Forage Web Fidelity (Completed 2026-12-01, PR #55; unreleased)
 - [Epic Overview](../specs/epic-forage-web-fidelity.md) — fixes found by comparing with Belluxx/sharp-search: SearXNG query syntax as text plus no paid fallback on a SearXNG redirect, charset-aware decoding, upstream status and challenge signals on `/retrieve` (contract 1.7.0, never cached), exact redirect bound, operator retrieval scorecard
