@@ -112,10 +112,14 @@ refresh.
 
 ## Brave SearXNG engine decision
 
-**Pending the owner.** The rule is to remove `brave` from the SearXNG engine list if its unusable
-share exceeds a threshold the owner sets. This run produced **no Brave sample** (0 results in 20
-queries, rate-limited upstream on every one), so the share cannot be measured from this host
-today, and no threshold was applied. This is the SearXNG engine, not Forage's paid Brave provider.
+**Decision (owner, 2026-12-01): deferred; `brave` stays in the SearXNG engine list.** The rule is
+to remove `brave` if its unusable share exceeds an owner-set threshold. No run on this host
+produced a Brave sample: 0 results in 20 queries, rate-limited upstream on every one, in both
+passes and the rerun. So no share was measured and no threshold was set. Revisit when SearXNG
+reaches its engines from this host (for example through the planned VPN egress epic). Production
+search now goes to Forage's paid Brave provider first (Poppy's chain is `brave,searxng`), so this
+engine choice does not affect what Poppy serves today. This is the SearXNG engine, not Forage's
+paid Brave provider.
 
 ## Inputs for the deferred decisions
 

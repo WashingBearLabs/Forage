@@ -351,7 +351,7 @@ snapshot and counts, and the Brave decision is recorded.
       version, and the per-vendor, control and per-engine tables with sample sizes, with no page
       text and no per-URL dump
 - [x] Every `silent_miss` URL was hand-checked before recording
-- [ ] The Brave SearXNG engine decision is recorded with the threshold used and the measured share
+- [x] The Brave SearXNG engine decision is recorded with the threshold used and the measured share
 - [x] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
