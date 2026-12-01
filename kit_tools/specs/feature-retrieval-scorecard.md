@@ -136,26 +136,26 @@ US-002; tests use an inline list).
   entry at about :335 as the model. The collected-count literal is reconciled at epic close.
 
 **Acceptance Criteria:**
-- [ ] The classifier implements the six-step first-match order; one test per token, plus overlap
+- [x] The classifier implements the six-step first-match order; one test per token, plus overlap
       tests: signals with the phrase (gives `flagged`), quarantined with signals (gives
       `quarantined`), and `upstream_status` None (gives `refused`)
-- [ ] The error token follows the closed rule for a coded 422, a bare-`detail` 503, a redacted
+- [x] The error token follows the closed rule for a coded 422, a bare-`detail` 503, a redacted
       validation 422, a non-JSON 500, a non-`str` `error`, a transport failure and a timeout
-- [ ] The preflight records the health snapshot and exits 2 for: unreachable `/health`, non-JSON
+- [x] The preflight records the health snapshot and exits 2 for: unreachable `/health`, non-JSON
       or missing version, unparseable version, major ≠ 1, below 1.7.0 (with `1.10.0` accepted),
       and `promptguard_loaded` false without `--allow-degraded`. Other degraded states warn
-- [ ] The local `ChallengeSignal` copy equals the contract's set (test)
-- [ ] Every request sends `cache_ttl_hours: 0` and `extract_mode: "full"` with the configured
+- [x] The local `ChallengeSignal` copy equals the contract's set (test)
+- [x] Every request sends `cache_ttl_hours: 0` and `extract_mode: "full"` with the configured
       timeout. `--workers` (default 1) bounds concurrency, pinned with a fake recording peak
       in-flight calls, and `--interval` spaces requests to the same host
-- [ ] The table shows per-vendor and total counts and percentages, with the control group
+- [x] The table shows per-vendor and total counts and percentages, with the control group
       separate. `--json` writes the run header and per-URL records with only the listed keys
-- [ ] The sentinel string from success bodies, titles, error details and exception messages
+- [x] The sentinel string from success bodies, titles, error details and exception messages
       appears in no output
-- [ ] TESTING_GUIDE `test_mapping` is updated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] TESTING_GUIDE `test_mapping` is updated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Curated site list and its validating loader
 
