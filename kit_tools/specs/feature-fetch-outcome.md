@@ -184,19 +184,19 @@ rules and their false-positive check with no wiring.
   - a 403 page with no markers.
 
 **Acceptance Criteria:**
-- [ ] `FetchResult.cf_challenge` and `waf_challenge` are set by exact, case-insensitive value
+- [x] `FetchResult.cf_challenge` and `waf_challenge` are set by exact, case-insensitive value
       matches on the final hop only (repeated headers included), and raw header values are
       neither stored nor logged
-- [ ] `detect_challenge` returns only members of `ChallengeSignal`, in fixed order and
+- [x] `detect_challenge` returns only members of `ChallengeSignal`, in fixed order and
       deduplicated, and never raises on an empty, binary or 20 MiB body (a direct unit call; the
       fetch cap is lower)
-- [ ] Each fixture in the expected-tuple table yields exactly its tuple
-- [ ] All ≥ 20 benign fixtures yield `()`
-- [ ] Marker search reads only `body[:65536]`: a marker ending at byte 65 536 counts, and one
+- [x] Each fixture in the expected-tuple table yields exactly its tuple
+- [x] All ≥ 20 benign fixtures yield `()`
+- [x] Marker search reads only `body[:65536]`: a marker ending at byte 65 536 counts, and one
       starting at 65 530 and straddling the boundary does not
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: `upstream_status` and `challenge_signals` on the wire (contract 1.7.0)
 
