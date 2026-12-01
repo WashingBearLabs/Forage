@@ -256,23 +256,23 @@ without a network.
 - Use 20 fixed neutral queries, listed in the script.
 
 **Acceptance Criteria:**
-- [ ] Requests send `format=json`, `pageno=1` and `engines=` equal to `SEARXNG_ENGINES` (an
+- [x] Requests send `format=json`, `pageno=1` and `engines=` equal to `SEARXNG_ENGINES` (an
       equality test against the constant)
-- [ ] For canned SearXNG JSON, per-engine totals and unusable counts are exact, including merged
+- [x] For canned SearXNG JSON, per-engine totals and unusable counts are exact, including merged
       results credited to every listed engine, relative `/go/v1/…`, `http:///go/v1/…`,
       scheme-less and `javascript:` URLs, and an `insufficient sample` marker below 30
-- [ ] The script's rule and `_url_rule_parse` (via `_UrlState(raw=u, value=u)`) agree on every
+- [x] The script's rule and `_url_rule_parse` (via `_UrlState(raw=u, value=u)`) agree on every
       fixture, including unparseable, invalid-port and userinfo URLs, and no fixture crashes the
       probe
-- [ ] `scripts/searxng_url_probe.py` → `tests/test_searxng_url_probe.py` is added to
+- [x] `scripts/searxng_url_probe.py` → `tests/test_searxng_url_probe.py` is added to
       TESTING_GUIDE `test_mapping`
-- [ ] Output contains only allowlisted engine names and closed shapes, and each listed shape
+- [x] Output contains only allowlisted engine names and closed shapes, and each listed shape
       example is reproduced by a test. The sentinel `SENTINEL.must-not-print-0001` (contains a
       dot and is over 16 characters, so it fails the segment rule) placed in a title, a snippet,
       an engine name and a URL path segment appears in no output
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Record deferred and declined ideas in DECISIONS
 
