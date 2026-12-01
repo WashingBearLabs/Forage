@@ -2976,3 +2976,14 @@ exactly. This is **not** folded into US-003's record (separate commit). The coun
 never for a cache hit, and not for a fetch that ends in a coded 422. `contract/openapi.yaml` and
 its anchor are regenerated (`0bd93860…`) and the four quoted copies updated. Consumer note:
 `/metrics.retrieve` gains two integer fields. Not replayed to Poppy.
+
+### Poppy consumer note: contract 1.7.0 (`fetch-outcome` US-005)
+
+The fields are additive and the `contract_version` major is unchanged (`1.7.0`, MINOR). Poppy may
+start reading `upstream_status` and `challenge_signals` on `/retrieve`; a Poppy that ignores them
+keeps working. Caveats to carry across: the signals can be forged (a hostile page can print the
+marker strings and get itself flagged), and an empty `challenge_signals` is **not** assurance, since
+an unrecognised challenge yields `[]`. Treat a non-2xx `upstream_status`, a non-empty list, or an
+unknown list member as "do not use as content". Non-2xx and flagged responses are no longer cached.
+`/metrics.retrieve` gains `upstream_non_2xx` and `challenge_flagged`. `/extract` is unchanged. No
+rotation: documentation only. Not replayed to Poppy.

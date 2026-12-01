@@ -9,7 +9,7 @@
 
 > **TEMPLATE_INTENT:** Document debugging procedures and common fixes. How to diagnose problems.
 
-> Last updated: 2026-10-06
+> Last updated: 2026-11-30
 > Updated by: Claude (86M default ruling)
 
 ---
@@ -795,6 +795,21 @@ text. Quarantined results are never cached.
 `structural_flags` names the rule category; the threshold is `promptguard_threshold`
 (`config.yaml`, shipped 0.85, part of `sanitizer_revision`). Tally by
 `retrieve.blocked_by_reason.*` in `/metrics`.
+
+---
+
+### `/retrieve` returns a short page with `challenge_signals`
+
+**Symptom:** HTTP 200, a short or content-free `body`, and `challenge_signals` non-empty
+(`challenge_header`, `challenge_marker`), usually with a non-2xx `upstream_status` such as 403.
+
+**Cause:** the site is bot-protected and served a challenge page instead of content. This is
+not an error in Forage. `retrieve.challenge_flagged` and `retrieve.upstream_non_2xx` in
+`/metrics` measure how often it happens. The response is never cached.
+
+**Fix:** treat the response as "do not use as content". An empty `challenge_signals` does not
+prove a page is real, and a hostile page can forge the markers. Forage has no way past a
+challenge; use another source.
 
 ---
 

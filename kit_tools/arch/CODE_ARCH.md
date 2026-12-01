@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # CODE_ARCH.md
 
-> Last updated: 2026-10-07
+> Last updated: 2026-11-30
 > Updated by: Claude (structural-closeout US-002)
 
 ---
@@ -105,7 +105,7 @@ file in the repo. |
 | `models.py` | 470 | Pydantic models for every request and response shape. |
 | `pipeline/stage4_structuring.py` | 309 | Assembles the response object and the composite trust score. `finalize_quarantine` builds every quarantined result with `title=None` beside the fixed body (`structural-wire-closure` US-001, GOVERNANCE ruling (m)); summary mode reads `main_content_is_fallback` instead of inferring it from `main_content == raw_text`. |
 | `pipeline/stage1_extraction.py` | 663 | HTML extraction → `raw_text` (for scanning) + `main_content` (for the agent). One parse also feeds two `structural-hardening` additions: `_extract_inline_text`, the scan-only inline-joined text (`extract_html(with_inline=True)` → `scan_text_inline`), built by one iterative walk with a block-element allowlist and no tree mutation; and `_prune_hidden`, the body-only visibility pass over inline signals that runs on a `copy.copy` of the soup (the original is untouched when no body descendant carries `hidden`, `aria-hidden` or `style`) and feeds only `main_content`. When trafilatura fails on a pruned page, the fallback is the pruned flattened text and `main_content_is_fallback=True`; it is `None` when nothing was pruned. |
-| `pipeline/stage5_url_audit.py` | 237 | Outbound fetch with manual redirect following and redirect-chain auditing. |
+| `pipeline/stage5_url_audit.py` | 237 | Outbound fetch with manual redirect following and redirect-chain auditing. `FetchResult` carries `cf_challenge` and `waf_challenge`, header booleans set from the final hop only; the pure `detect_challenge` turns them plus the first 64 KiB of body into `ChallengeSignal` members that the orchestrator captures, with `status_code`, before `del fetch_result`. `ERROR_HANDLING.md` is unchanged: no new error code. |
 | `pipeline/pdf_subprocess.py` | 297 | PDF parsing isolated in a subprocess (pypdf is not trusted with hostile input in-process), for both routes; also `spool_dir()`, the process-private `0700` spool directory, and `extract_pdf_bytes_in_subprocess`, `/retrieve`'s bytes entry point. |
 | `pipeline/stage2_structural.py` | 608 | Deterministic regex injection scan: 24 case-insensitive, linear patterns in `_PATTERNS`, plus the scan-form builder (`structural_scan_forms` → lazy `ScanForms`; `decode_scan_text`; `fold_scan_forms`), `scan_structural_forms` (worst verdict across forms, stop at first `blocked`, refusal flag), `combine_scan_results` (worst verdict wins, flags and penalty from the first result at it) and `scan_raw_markup` over the `_MARKUP_PATTERNS` subset. |
 | `pipeline/confusables.py` | 2443 | **Generated — never hand-edit.** `FOLD_TABLE`, `PRE_NFKC_TABLE`, `AMBIGUOUS_IL` and the provenance constants (`UNICODE_VERSION`, `CONFUSABLES_SHA256`, `NFKC_UNICODE_VERSION`). A `_REVISION_SOURCES` member since `structural-scan-forms` US-005. |

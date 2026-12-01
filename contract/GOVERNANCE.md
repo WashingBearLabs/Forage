@@ -81,6 +81,13 @@ image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v
 serving contract `1.7.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
 
+**1.7.0 classification (`fetch-outcome`): MINOR, no new ruling.** `RetrievedContent` gains two
+response fields, `upstream_status` and `challenge_signals`, which is additive. The same entry
+tightens cache admission: a non-2xx or challenge-flagged response is no longer written to the
+content cache. That refuses nothing a consumer previously received, so it carries no bump of its
+own. A later `challenge_signals` member arrives under this same MINOR row; consumers treat an
+unknown member as evidence of a challenge, so no ruling is needed for it either.
+
 A human line in a release note claiming "this image serves contract 1.1.0" would be the
 last unmechanized integrity claim in the release path, so it is not a human line. The
 `publish` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) does three
