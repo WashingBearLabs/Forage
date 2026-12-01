@@ -347,12 +347,12 @@ snapshot and counts, and the Brave decision is recorded.
   sparse-heuristic decisions.
 
 **Acceptance Criteria:**
-- [ ] `docs/scorecard.md` records date, host class, image digest, health snapshot, contract
+- [x] `docs/scorecard.md` records date, host class, image digest, health snapshot, contract
       version, and the per-vendor, control and per-engine tables with sample sizes, with no page
       text and no per-URL dump
-- [ ] Every `silent_miss` URL was hand-checked before recording
+- [x] Every `silent_miss` URL was hand-checked before recording
 - [ ] The Brave SearXNG engine decision is recorded with the threshold used and the measured share
-- [ ] Thelab scratch artefacts are cleaned up
+- [x] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
 

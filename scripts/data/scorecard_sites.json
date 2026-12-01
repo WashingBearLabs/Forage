@@ -4,7 +4,7 @@
     "Cloudflare": [
       {
         "url": "https://www.discord.com/",
-        "phrase": "Sign"
+        "phrase": "friends"
       },
       {
         "url": "https://www.medium.com/",
@@ -12,7 +12,7 @@
       },
       {
         "url": "https://www.shopify.com/",
-        "phrase": "Sign"
+        "phrase": "commerce"
       },
       {
         "url": "https://www.zendesk.com/",
@@ -24,11 +24,11 @@
       },
       {
         "url": "https://www.coindesk.com/",
-        "phrase": "Sign"
+        "phrase": "Bitcoin"
       },
       {
         "url": "https://www.nordvpn.com/",
-        "phrase": "Sign"
+        "phrase": "VPN"
       },
       {
         "url": "https://www.indeed.com/",
@@ -38,11 +38,11 @@
     "Akamai": [
       {
         "url": "https://www.airbnb.com/",
-        "phrase": "Shop"
+        "phrase": "Homes"
       },
       {
         "url": "https://www.nike.com/",
-        "phrase": "Shop"
+        "phrase": "Trending"
       },
       {
         "url": "https://www.adidas.com/",
@@ -80,7 +80,7 @@
       },
       {
         "url": "https://www.footlocker.com/",
-        "phrase": "Search"
+        "phrase": "Homepage"
       },
       {
         "url": "https://www.leboncoin.fr/",
@@ -88,11 +88,11 @@
       },
       {
         "url": "https://www.vinted.com/",
-        "phrase": "Search"
+        "phrase": "clothes"
       },
       {
         "url": "https://www.deezer.com/",
-        "phrase": "Search"
+        "phrase": "music"
       },
       {
         "url": "https://www.seloger.com/",
@@ -126,7 +126,7 @@
       },
       {
         "url": "https://www.hibbett.com/",
-        "phrase": "Home"
+        "phrase": "Sneakers"
       }
     ],
     "Kasada": [
@@ -140,7 +140,7 @@
       },
       {
         "url": "https://www.canadagoose.com/",
-        "phrase": "Sign"
+        "phrase": "collection"
       },
       {
         "url": "https://www.realtor.com/",
@@ -152,7 +152,7 @@
       },
       {
         "url": "https://www.pokemoncenter.com/",
-        "phrase": "Sign"
+        "phrase": "Plush"
       }
     ],
     "AWS WAF": [
@@ -166,11 +166,11 @@
       },
       {
         "url": "https://www.audible.com/",
-        "phrase": "Search"
+        "phrase": "audiobooks"
       },
       {
         "url": "https://www.goodreads.com/",
-        "phrase": "Search"
+        "phrase": "book"
       },
       {
         "url": "https://www.twitch.com/",
@@ -178,29 +178,29 @@
       },
       {
         "url": "https://www.zappos.com/",
-        "phrase": "Search"
+        "phrase": "Shop"
       }
     ],
     "Imperva": [
       {
         "url": "https://www.usps.com/",
-        "phrase": "Contact"
+        "phrase": "delivery"
       },
       {
         "url": "https://www.ticketmaster.com/",
-        "phrase": "Contact"
+        "phrase": "tickets"
       },
       {
         "url": "https://www.dell.com/",
-        "phrase": "Contact"
+        "phrase": "Laptop"
       },
       {
         "url": "https://www.lenovo.com/",
-        "phrase": "Contact"
+        "phrase": "Technology"
       },
       {
         "url": "https://www.hp.com/",
-        "phrase": "Contact"
+        "phrase": "printer"
       },
       {
         "url": "https://www.bhphotovideo.com/",
@@ -211,7 +211,7 @@
   "control": [
     {
       "url": "https://example.com/",
-      "phrase": "Example Domain"
+      "phrase": "domain"
     },
     {
       "url": "https://www.wikipedia.org/",
