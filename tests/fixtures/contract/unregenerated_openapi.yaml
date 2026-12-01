@@ -786,6 +786,12 @@ components:
           description: Requests that had to fetch.
           title: Cache Misses
           type: integer
+        challenge_flagged:
+          description: Served `/retrieve` responses built from a fetch that carried at least
+            one `challenge_signals` entry. Never counted for a cache hit; a fetch that ends
+            in a coded 422 is not counted.
+          title: Challenge Flagged
+          type: integer
         classification_wait_timeouts:
           description: '`/retrieve` requests that waited `promptguard_wait_seconds` for the
             classification permit and gave up, taking the classifier-unavailable outcome under
@@ -851,6 +857,12 @@ components:
             always >= busy_rejections.'
           title: Semaphore Saturation
           type: integer
+        upstream_non_2xx:
+          description: Served `/retrieve` responses built from a fetch whose final upstream
+            status was not 2xx. Never counted for a cache hit; a fetch that ends in a coded
+            422 is not counted.
+          title: Upstream Non 2Xx
+          type: integer
       required:
       - requests
       - errors
@@ -867,6 +879,8 @@ components:
       - html_worker_spawns
       - html_worker_refusals
       - promptguard_budget_refusals
+      - upstream_non_2xx
+      - challenge_flagged
       title: RetrieveMetricsResponse
       type: object
     RetrieveRequest:
@@ -996,6 +1010,17 @@ components:
           - type: 'null'
           description: When the result was cached (if cache_hit)
           title: Cached At
+        challenge_signals:
+          description: Precise evidence that the fetched page is a bot challenge rather than
+            content (challenge_header, challenge_marker). Empty when none was found, and always
+            empty for a PDF.
+          items:
+            enum:
+            - challenge_header
+            - challenge_marker
+            type: string
+          title: Challenge Signals
+          type: array
         content_type:
           description: 'Source format: ''html'' or ''pdf'''
           title: Content Type
@@ -1113,6 +1138,14 @@ components:
         trust_tier:
           $ref: '#/components/schemas/TrustTier'
           description: Resolved trust tier
+        upstream_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: 'HTTP status of the final upstream response. Null only for a response
+            built without a fetch; never null on a fresh /retrieve. A non-2xx status does
+            not make the request fail: the body is still sanitised and served.'
+          title: Upstream Status
         word_count:
           description: Word count of body
           minimum: 0.0
@@ -1678,7 +1711,7 @@ info:
     Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
     returned is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.6.0
+  version: 1.7.0
 openapi: 3.1.0
 paths:
   /extract:

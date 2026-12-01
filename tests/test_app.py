@@ -805,6 +805,8 @@ async def test_metrics_covers_search_retrieve_and_cache_sections(
         "html_worker_spawns": 0,
         "html_worker_refusals": 0,
         "promptguard_budget_refusals": 0,
+        "upstream_non_2xx": 0,
+        "challenge_flagged": 0,
     }
     assert set(body["cache"]) == {
         "reconnect_attempts",

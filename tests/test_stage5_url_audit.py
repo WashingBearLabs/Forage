@@ -22,15 +22,17 @@ from pipeline.stage5_url_audit import (
     ContentTooLargeError,
     FetchResult,
     TooManyRedirectsError,
+    detect_challenge,
     fetch_url,
 )
 from tests.fakes import (
+    ChunkStream,
     assert_frozen,
     make_response,
     make_stream_cm,
     record_decompressors,
 )
-from url_validator import BlockedDomainError, PrivateIPError
+from url_validator import BlockedDomainError, PrivateIPError, validate_url
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -302,6 +304,93 @@ class TestRedirectTracking:
                 "https://example.com/start",
                 max_redirects=3,
             )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("max_redirects", "redirects", "ok"),
+        [
+            (5, 5, True),
+            (5, 6, False),
+            (1, 1, True),
+            (1, 2, False),
+            (0, 0, True),
+            (0, 1, False),
+        ],
+    )
+    async def test_redirect_bound_is_exact(
+        self, max_redirects: int, redirects: int, ok: bool
+    ) -> None:
+        responses = [
+            _make_redirect(f"https://example.com/hop{i + 1}") for i in range(redirects)
+        ]
+        responses.append(_make_response(content=b"Final"))
+        validated: list[str] = []
+        real_validate = validate_url
+
+        async def _spy(url: str, blocked: Any = None) -> tuple[str, str]:
+            validated.append(url)
+            return await real_validate(url, blocked)
+
+        with (
+            patch(
+                "url_validator.socket.getaddrinfo",
+                return_value=_fake_addrinfo(),
+            ),
+            patch(
+                "httpx.AsyncClient.stream",
+                side_effect=_stream_side_effect(*responses),
+            ),
+            patch("pipeline.stage5_url_audit.validate_url", side_effect=_spy),
+        ):
+            if not ok:
+                with pytest.raises(TooManyRedirectsError):
+                    await fetch_url(
+                        "https://example.com/hop0", max_redirects=max_redirects
+                    )
+                # The over-limit Location is never validated.
+                assert validated == [
+                    f"https://example.com/hop{i}" for i in range(max_redirects + 1)
+                ]
+                return
+            result = await fetch_url(
+                "https://example.com/hop0", max_redirects=max_redirects
+            )
+        assert result.status_code == 200
+        assert result.response_body == b"Final"
+        assert result.final_url == f"https://example.com/hop{redirects}"
+        assert result.redirect_chain == [
+            f"https://example.com/hop{i}" for i in range(redirects)
+        ]
+        assert validated == [
+            f"https://example.com/hop{i}" for i in range(redirects + 1)
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("max_redirects", [0, 1, 5])
+    async def test_redirect_without_location_is_final(self, max_redirects: int) -> None:
+        """A 3xx with no Location is final at any hop; status is reported."""
+        hops = [
+            _make_redirect(f"https://example.com/h{i + 1}")
+            for i in range(max_redirects)
+        ]
+        hops.append(_make_response(status_code=302, content=b"gone", headers={}))
+        with (
+            patch(
+                "url_validator.socket.getaddrinfo",
+                return_value=_fake_addrinfo(),
+            ),
+            patch(
+                "httpx.AsyncClient.stream",
+                side_effect=_stream_side_effect(*hops),
+            ),
+        ):
+            result = await fetch_url(
+                "https://example.com/h0", max_redirects=max_redirects
+            )
+        assert result.status_code == 302
+        assert result.status_code != 0
+        assert result.final_url == f"https://example.com/h{max_redirects}"
+        assert len(result.redirect_chain) == max_redirects
 
     @pytest.mark.asyncio
     async def test_redirect_to_private_ip_rejected(self) -> None:
@@ -753,3 +842,184 @@ class TestFetchResultStructure:
         assert result.response_body == b""
         assert result.content_type == ""
         assert result.status_code == 0
+
+
+# ---------------------------------------------------------------------------
+# Challenge detection (fetch-outcome US-002)
+# ---------------------------------------------------------------------------
+
+_CF_BODY = b"<html><script>window._cf_chl_opt = {cvId: '3'};</script></html>"
+_ANUBIS_BODY = b'<html><script id="anubis_version" type="application/json">"1"</script>'
+_AKAMAI_BODY = b'<html><div id="sec-if-cpt-container"></div></html>'
+
+
+async def _fetch_with(response: httpx.Response) -> FetchResult:
+    with (
+        patch("url_validator.socket.getaddrinfo", return_value=_fake_addrinfo()),
+        patch("httpx.AsyncClient.stream", return_value=_make_stream_cm(response)),
+    ):
+        return await fetch_url("https://example.com/")
+
+
+class TestChallengeHeaderCapture:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("headers", "cf", "waf"),
+        [
+            ({"cf-mitigated": "challenge"}, True, False),
+            ({"CF-Mitigated": "  Challenge "}, True, False),
+            ({"cf-mitigated": "challenged"}, False, False),
+            ({"cf-mitigated": "xchallenge"}, False, False),
+            ({"x-amzn-waf-action": "captcha"}, False, True),
+            ({"X-Amzn-WAF-Action": " CHALLENGE"}, False, True),
+            ({"x-amzn-waf-action": "block"}, False, False),
+            ({}, False, False),
+        ],
+    )
+    async def test_flags(self, headers: dict[str, str], cf: bool, waf: bool) -> None:
+        result = await _fetch_with(_make_response(headers=headers))
+        assert (result.cf_challenge, result.waf_challenge) == (cf, waf)
+
+    @pytest.mark.asyncio
+    async def test_repeated_header_any_value_counts(self) -> None:
+        response = httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/html"),
+                ("cf-mitigated", "other"),
+                ("cf-mitigated", "challenge"),
+            ],
+            stream=ChunkStream([b"x"]),
+            request=httpx.Request("GET", "https://example.com"),
+        )
+        result = await _fetch_with(response)
+        assert result.cf_challenge is True
+
+    def test_defaults_false(self) -> None:
+        r = FetchResult(final_url="https://example.com")
+        assert (r.cf_challenge, r.waf_challenge) == (False, False)
+
+
+class TestDetectChallenge:
+    @pytest.mark.parametrize(
+        ("cf", "waf", "body", "expected"),
+        [
+            (True, False, _CF_BODY, ("challenge_header", "challenge_marker")),
+            (True, False, b"", ("challenge_header",)),
+            (False, True, b"", ("challenge_header",)),
+            (True, True, b"", ("challenge_header",)),
+            (False, False, _ANUBIS_BODY, ("challenge_marker",)),
+            (False, False, _AKAMAI_BODY, ("challenge_marker",)),
+            (False, False, b"", ()),
+        ],
+    )
+    def test_expected_tuples(
+        self, cf: bool, waf: bool, body: bytes, expected: tuple[str, ...]
+    ) -> None:
+        assert detect_challenge(cf_challenge=cf, waf_challenge=waf, body=body) == (
+            expected
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", ["challenged", "xchallenge"])
+    async def test_near_miss_cf_header_is_empty(self, value: str) -> None:
+        result = await _fetch_with(_make_response(headers={"cf-mitigated": value}))
+        assert (
+            detect_challenge(
+                cf_challenge=result.cf_challenge,
+                waf_challenge=result.waf_challenge,
+                body=result.response_body,
+            )
+            == ()
+        )
+
+    def test_marker_ending_at_byte_65536_counts(self) -> None:
+        m = b"window._cf_chl_opt"
+        body = b"a" * (65536 - len(m)) + m
+        assert len(body) == 65536
+        assert detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == (
+            "challenge_marker",
+        )
+
+    def test_marker_straddling_byte_65536_does_not_count(self) -> None:
+        m = b"window._cf_chl_opt"
+        body = b"a" * (65536 - len(m) + 1) + m
+        assert (
+            detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == ()
+        )
+
+    def test_marker_beyond_window_does_not_count(self) -> None:
+        body = b"a" * 70000 + b"_cf_chl_opt window._cf_chl_opt"
+        assert (
+            detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == ()
+        )
+
+
+def _page(body: str, head: str = "") -> bytes:
+    return (
+        f"<!doctype html><html><head><title>t</title>{head}</head>"
+        f"<body>{body}</body></html>"
+    ).encode()
+
+
+_PROSE = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. " * 12
+_BENIGN_PAGES: list[bytes] = [
+    _page(
+        f"<article><h1>Post</h1><p>{_PROSE[:600]}</p>"
+        + "".join(f'<a href="/l{i}">l{i}</a>' for i in range(5))
+        + "</article>",
+        '<script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script>'
+        '<script type="application/ld+json">{"@type":"BlogPosting"}</script>',
+    ),
+    _page(
+        "".join(
+            f'<div class="result"><a href="https://e{i}.com">R{i}</a>'
+            f"<p>snippet {i}</p></div>"
+            for i in range(10)
+        )
+    ),
+    _page(
+        '<div id="__next"></div><script id="__NEXT_DATA__" type="application/json">'
+        '{"props":{}}</script><script src="/_next/static/chunks/main.js"></script>'
+    ),
+    _page("<p>" + "x" * 150 + "</p>"),
+    _page(
+        "<p>Hello</p>",
+        '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>',
+    ),
+    _page(
+        "<script>(function(){var s=document.createElement('script');"
+        "s.src='/cdn-cgi/challenge-platform/h/b/scripts/jsd/x/main.js';})();</script>"
+    ),
+    _page(f"<p>{_PROSE}</p>").ljust(70000, b" ")
+    + b"<p>quoting _cf_chl_opt window._cf_chl_opt</p>",
+    _page("<h1>403 Forbidden</h1><p>You do not have access.</p>"),
+    _page("<h1>429 Too Many Requests</h1>"),
+    _page("<h1>503 Service Unavailable</h1><p>Try again later.</p>"),
+    _page("<h1>Just a moment...</h1><p>Please wait.</p>"),
+    _page("<p>Checking your browser before accessing the site.</p>"),
+    _page("<p>Anubis is a proof-of-work tool; the anubis_version field.</p>"),
+    _page("<p>The sec-if-cpt-container element is documented here.</p>"),
+    _page("<code>_cf_chl_opt</code>"),
+    _page("<form><input name=q></form><p>Search the docs</p>"),
+    b"",
+    b"plain text, no markup at all",
+    b'{"status":"ok","data":[1,2,3]}',
+    _page("<noscript>Enable JavaScript</noscript><div id=root></div>"),
+    _page("<table>" + "<tr><td>1</td></tr>" * 50 + "</table>"),
+    _page('<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'),
+]
+
+
+class TestBenignPages:
+    def test_at_least_twenty_fixtures(self) -> None:
+        assert len(_BENIGN_PAGES) >= 20
+
+    @pytest.mark.parametrize("index", range(len(_BENIGN_PAGES)))
+    def test_benign_yields_empty(self, index: int) -> None:
+        assert (
+            detect_challenge(
+                cf_challenge=False, waf_challenge=False, body=_BENIGN_PAGES[index]
+            )
+            == ()
+        )

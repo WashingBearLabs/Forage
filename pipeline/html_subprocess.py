@@ -64,7 +64,12 @@ from typing import cast
 
 from models import Stage2Verdict
 from pipeline.extraction_limits import ExtractionSettings
-from pipeline.stage1_extraction import ExtractionResult, extract_html
+from pipeline.stage1_extraction import (
+    HTML_CODEC_NAMES,
+    ExtractionResult,
+    decode_html_bytes,
+    extract_html,
+)
 from pipeline.stage2_structural import (
     FlaggedSpan,
     StructuralScanResult,
@@ -116,7 +121,7 @@ _FRAME_KEYS = frozenset(
 _SCAN_KEYS = frozenset({"verdict", "penalty", "flags", "fold_refused"})
 _VERDICTS = frozenset(verdict.value for verdict in Stage2Verdict)
 
-_HEADER = struct.Struct(">BI")
+_HEADER = struct.Struct(">BIB")
 _NO_BUDGET_ARG = "-"
 
 
@@ -164,22 +169,56 @@ def extract_html_and_scan(
     return extraction, scan
 
 
+def extract_html_and_scan_bytes(
+    body: bytes,
+    header_label: str | None,
+    url: str | None,
+    budget_characters: int | None,
+) -> tuple[ExtractionResult, StructuralScanResult | None]:
+    """Decode a fetched body (``decode_html_bytes``), then ``extract_html_and_scan``.
+
+    The one in-process decode site for ``/retrieve``; it runs in the caller's
+    worker thread, never on the event loop.
+    """
+    return extract_html_and_scan(
+        decode_html_bytes(body, header_label), url, budget_characters
+    )
+
+
 # ---------------------------------------------------------------------------
 # Child side
 # ---------------------------------------------------------------------------
 
 
-def encode_html_input(body: bytes, url: str | None) -> bytes:
-    """Pack the spool file: ``[has_url:1][url_length:4][url][body]``."""
+def encode_html_input(
+    body: bytes, url: str | None, header_label: str | None = None
+) -> bytes:
+    """Pack the spool file.
+
+    ``[has_url:1][url_length:4][label_length:1][label][url][body]``. The label
+    is a canonical codec name (at most 16 ASCII bytes) or empty; anything else
+    is sent as empty, so a hostile Content-Type never reaches the frame.
+    """
     url_bytes = b"" if url is None else url.encode("utf-8", errors="replace")
-    return _HEADER.pack(0 if url is None else 1, len(url_bytes)) + url_bytes + body
+    label = header_label if header_label in HTML_CODEC_NAMES else None
+    label_bytes = b"" if label is None else label.encode("ascii")
+    return (
+        _HEADER.pack(0 if url is None else 1, len(url_bytes), len(label_bytes))
+        + label_bytes
+        + url_bytes
+        + body
+    )
 
 
-def _decode_html_input(data: bytes) -> tuple[bytes, str | None]:
-    has_url, url_length = _HEADER.unpack_from(data)
+def _decode_html_input(data: bytes) -> tuple[bytes, str | None, str | None]:
+    has_url, url_length, label_length = _HEADER.unpack_from(data)
     start = _HEADER.size
+    label_text = data[start : start + label_length].decode("ascii", errors="replace")
+    # Defence in depth: the child trusts only the table's values.
+    label = label_text if label_text in HTML_CODEC_NAMES else None
+    start += label_length
     url = data[start : start + url_length].decode("utf-8") if has_url else None
-    return data[start + url_length :], url
+    return data[start + url_length :], url, label
 
 
 def build_html_frame(
@@ -210,8 +249,8 @@ def build_html_frame(
 
 def run_html_worker(path: Path, budget_characters: int | None) -> dict[str, object]:
     """Child side: read one spooled page and return its frame."""
-    body, url = _decode_html_input(path.read_bytes())
-    html = body.decode("utf-8", errors="replace")
+    body, url, header_label = _decode_html_input(path.read_bytes())
+    html = decode_html_bytes(body, header_label)
     return build_html_frame(html, url, budget_characters)
 
 
@@ -336,6 +375,7 @@ def extract_html_bytes_in_subprocess(
     url: str | None,
     budget_characters: int | None,
     settings: ExtractionSettings,
+    header_label: str | None = None,
 ) -> tuple[ExtractionResult, StructuralScanResult | None]:
     """Spool a fetched page and run stage 1 for it in the bounded worker.
 
@@ -349,7 +389,9 @@ def extract_html_bytes_in_subprocess(
     budget_argument = (
         _NO_BUDGET_ARG if budget_characters is None else str(budget_characters)
     )
-    with spooled_bytes(encode_html_input(body, url), prefix=_SPOOL_PREFIX) as path:
+    with spooled_bytes(
+        encode_html_input(body, url, header_label), prefix=_SPOOL_PREFIX
+    ) as path:
         payload = run_worker(
             "html",
             [str(path), budget_argument],

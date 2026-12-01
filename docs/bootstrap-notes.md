@@ -2765,6 +2765,70 @@ written over `contract.py`, never by reverting the working tree. `contract/opena
 anchor moved (`9e17c913…` → `8fa753be…`), and `tests/golden/contract_1_6_0.json` was added beside
 the frozen `contract_1_5_0.json`. Not replayed to Poppy.
 
+### The sixty-sixth rotation: a SearXNG redirect stops the chain (`search-query-guard` US-002)
+
+`_query_provider_chain` in `pipeline/orchestrator.py` breaks out of traversal when a failure comes
+from the provider named `SEARXNG_PROVIDER_NAME` (name token, never `isinstance`), has class
+`hard_error` and a post-guard detail matching `http_3\d\d`. The rule sits after the legacy
+single-SearXNG raise, so that chain still yields `searxng_error`; a multi-provider chain yields the
+existing `search_unavailable` (`searxng: hard_error`). `fallback_fired` and `paid_calls` stay
+unchanged. The `Location` header is never read or logged. **Not** a text-sanitization change; no
+contract change. `orchestrator.py` is the only hashed file that moves.
+
+| State | Revision (default, `config.yaml`, `bench/config.yaml`) |
+|---|---|
+| Before / `orchestrator.py` reverted read-only (= all-reverted control) | `e61c960e3adfb09fd7c4cf816f2bc257856cc8e0c0dfd3db156a0aea8fb86fb2` |
+| After | `752ec92bf16c9dcc2e53747f49bc9ac09bcf512eeca5722cb6947b4665f46d52` |
+
+Not replayed to Poppy.
+
+**Release notes (next version).** Upgrade note: an operator whose `SEARXNG_URL` redirects (http → https, a trailing-slash 301) used to get silent paid fallback on every query, and now gets a loud search-unavailable error (invariant 5). Remedy: check `SEARXNG_URL` for a redirecting base
+(`kit_tools/docs/TROUBLESHOOTING.md`).
+
+### The sixty-seventh rotation: fetched HTML decoded from a closed label table (`extraction-fidelity` US-001)
+
+**A sanitization-behaviour-changing rotation for non-UTF-8 pages.**
+`pipeline/stage1_extraction.py` gains `resolve_charset_label` (the header's `charset=`, first 1024
+characters, resolved through the closed `_HTML_CHARSET_LABELS` table to a canonical Python codec or
+`None`) and `decode_html_bytes` (BOM, header label, `<meta>` prescan over the first 1024 bytes with
+comments skipped, strict UTF-8, then cp1252; never latin-1; never statistical detection, never
+raises). `orchestrator.py` no longer decodes: both `/retrieve` HTML paths pass the body and the
+resolved label into `extract_html_and_scan_bytes` (in-thread) or
+`extract_html_bytes_in_subprocess` (worker; the frame carries the label, the child re-validates it
+against the table's values). No response shape change, no contract bump (GOVERNANCE ruling (m)).
+
+| State | Revision (default, `config.yaml`, `bench/config.yaml`) |
+|---|---|
+| Before / both files reverted read-only (= all-reverted control) | `752ec92bf16c9dcc2e53747f49bc9ac09bcf512eeca5722cb6947b4665f46d52` |
+| `stage1_extraction.py` reverted alone | `01a0f3f73137abe8c03192be049fba008fee7fbfbfa9eb07c349abfad0a62925` |
+| `orchestrator.py` reverted alone | `6acd24e85118d537c07ac207dda26b0cba6f792e07642823df6ca6d81bfe72a3` |
+| After | `d0e548b78340d2a5a3a6e9d439bf25d1717f5c5d5739c0376c80993b95f4e5b9` |
+
+Controls were computed on a temporary copy of the tree with `git show HEAD:<file>` written over the
+copy, never by reverting the working tree. `html_subprocess.py` is not hashed.
+
+**Preflight (measured).** All 28 files under `tests/corpus/attacks/` and `tests/corpus/benign/` are
+valid UTF-8, and `scripts/corpus/drivers.py` sends `text/html; charset=utf-8`, so the header step
+decides every corpus record; the `<meta>`, strict-UTF-8 and default steps have unit-fixture
+coverage only (`tests/test_html_decoding.py`).
+
+**Decisions and limitations.**
+- ISO-2022-JP is deliberately excluded though WHATWG supports it: a stateful 7-bit escape encoding
+  (the UTF-7 risk class) on rare pages. `utf-7`, `hz`, `utf-8-sig`, `unicode_escape`, `idna` and the
+  rest resolve to `None` and fall through.
+- Python codecs differ from the WHATWG decoders only on bytes WHATWG leaves undefined (cp1252
+  0x81/0x8D/0x8F/0x90/0x9D and the same gaps in cp1250 and cp1253-1258 become U+FFFD where WHATWG
+  emits C1 controls; cp932 maps 0xA0 and 0xFD-0xFF to private-use characters). U+FFFD is the safer
+  result. Exact equivalence is not claimed.
+- A `<!--` inside a quoted attribute value is treated as a comment opener by the prescan (the full
+  WHATWG prescan would not); this can only change which label is chosen.
+- A UTF-16 page above the worker threshold: the byte threshold is unchanged and the decoded text may
+  be half the byte length.
+- Known change: an unlabelled mostly-UTF-8 page with one invalid byte now decodes as cp1252 (it was
+  UTF-8 with one U+FFFD). Pinned by a fixture; accepted residual in `kit_tools/arch/SECURITY.md`.
+
+Not replayed to Poppy.
+
 ### GPU validation on thelab: US-001 smoke and latency (`gpu-validation` US-001, 2026-10-09)
 
 No rotation. This is an owner-gate measurement of the `main` image at `2c9b28f`
@@ -2871,3 +2935,55 @@ rotation.
    security bounds included. Review release notes for default changes instead of re-syncing a file.
 5. Lists in the overlay replace the shipped list (`news_domains`, `user_agents`); carry them whole.
    Check the boot log for `config_invalid_value` after adding a threshold or domain-list value.
+
+### The sixty-eighth rotation: `ChallengeSignal` joins `contract.py` (`fetch-outcome` US-002)
+
+`d0e548b7…` → `3dfcae79…` (`3dfcae79b8d7d53b1da293c5b6b0bff3cabe24f109e116ea0bebf3816f9ea610`). **Not a sanitization-behaviour change**: only `pipeline/contract.py`
+moves among the hashed sources, gaining the closed `ChallengeSignal` Literal and `CHALLENGE_SIGNALS`.
+A read-only whole-file reversal of `contract.py` reproduces `d0e548b7…` under default, `config.yaml`
+and `bench/config.yaml`. `detect_challenge` and the `FetchResult.cf_challenge` / `waf_challenge`
+booleans live in `stage5_url_audit.py`, which is not hashed. No wire change yet (US-003). Old cache
+keys invalidate. Not replayed to Poppy.
+
+### The sixty-ninth rotation: `upstream_status` and `challenge_signals` on the wire (`fetch-outcome` US-003)
+
+`3dfcae79…` → `691e18dd…` (`691e18ddc97ca1119a91247b32d620dec048635bde7e8b1ac83d8461302cfc29`). **Not a sanitization-behaviour change**: served text is
+unchanged; only two fields move. Contract `1.7.0` (MINOR, additive): `RetrievedContent` gains
+`upstream_status` and `challenge_signals`. Three hashed sources move: `contract.py`
+(`CONTRACT_VERSION` and the held 1.7.0 entry), `stage4_structuring.py` (the two required
+keyword-only parameters on `build_retrieved_content`) and `orchestrator.py` (both captured before
+`del fetch_result`, inside the admission slot; PDFs carry no signals). Read-only whole-file
+reversals against `HEAD`, identical under default, `config.yaml` and `bench/config.yaml`:
+`c35556fb…` with only the orchestrator reverted, `bbae3aef…` with only stage 4 reverted,
+`517229b4…` with only the contract reverted, and an all-reverted control reproducing
+`3dfcae79…` exactly. `models.py` and `stage5_url_audit.py` are not hashed. Stage 3's input is
+unchanged and both cassettes are byte-unchanged; no corpus wire snapshot carries full responses.
+`/extract`'s `ExtractedContent` is unchanged. Old cache keys invalidate; US-004 adds the no-cache
+rule. Consumer note: add `upstream_status` and `challenge_signals` to the `/retrieve` model.
+Not replayed to Poppy.
+
+### The seventieth rotation: no cache for non-2xx or flagged responses (`fetch-outcome` US-004)
+
+`691e18dd…` → `d9e4be3f…` (`d9e4be3fb19aa2153f0fedc817ae4d1c934860d1e559faf0e4fdb5b635420ebe`). **Not a sanitization-behaviour change**: served text is
+unchanged. Two hashed sources move: `orchestrator.py` (step 8 requires a 2xx `upstream_status` and
+no `challenge_signals`; `None` is refused) and `contract.py` (the 1.7.0 entry now names
+`retrieve.upstream_non_2xx`, `retrieve.challenge_flagged` and the cache rule; the entry is no
+longer "held"). Read-only whole-file reversals against `HEAD`, identical under default,
+`config.yaml` and `bench/config.yaml`: `cb00002e…` with only the orchestrator reverted,
+`9af86c3f…` with only the contract reverted, and an all-reverted control reproducing `691e18dd…`
+exactly. This is **not** folded into US-003's record (separate commit). The counters live in
+`retrieval_app.py` (not hashed): counted per served `/retrieve` response built from a fetch,
+never for a cache hit, and not for a fetch that ends in a coded 422. `contract/openapi.yaml` and
+its anchor are regenerated (`0bd93860…`) and the four quoted copies updated. Consumer note:
+`/metrics.retrieve` gains two integer fields. Not replayed to Poppy.
+
+### Poppy consumer note: contract 1.7.0 (`fetch-outcome` US-005)
+
+The fields are additive and the `contract_version` major is unchanged (`1.7.0`, MINOR). Poppy may
+start reading `upstream_status` and `challenge_signals` on `/retrieve`; a Poppy that ignores them
+keeps working. Caveats to carry across: the signals can be forged (a hostile page can print the
+marker strings and get itself flagged), and an empty `challenge_signals` is **not** assurance, since
+an unrecognised challenge yields `[]`. Treat a non-2xx `upstream_status`, a non-empty list, or an
+unknown list member as "do not use as content". Non-2xx and flagged responses are no longer cached.
+`/metrics.retrieve` gains `upstream_non_2xx` and `challenge_flagged`. `/extract` is unchanged. No
+rotation: documentation only. Not replayed to Poppy.

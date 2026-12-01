@@ -197,6 +197,9 @@ _ONE_FOUR_ZERO_ADDITIONS = frozenset(
 )
 
 
+# Added to the retrieve section by 1.7.0 (`fetch-outcome`).
+_ONE_SEVEN_ZERO_ADDITIONS = frozenset({"upstream_non_2xx", "challenge_flagged"})
+
 # The model section's fields before 1.5.0: the acquisition counters alone.
 _ONE_FOUR_ZERO_MODEL_FIELDS = frozenset(
     {
@@ -232,10 +235,35 @@ def test_every_1_5_0_metric_addition_is_named_in_the_contract_entry() -> None:
 def test_every_1_4_0_metric_addition_is_named_in_the_contract_entry() -> None:
     entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.4.0")
     added = set(RetrieveMetricsResponse.model_fields) - _ONE_THREE_ZERO_RETRIEVE_FIELDS
-    assert added == _ONE_FOUR_ZERO_ADDITIONS
+    assert added - _ONE_SEVEN_ZERO_ADDITIONS == _ONE_FOUR_ZERO_ADDITIONS
     assert set(RetrieveMetricsResponse.model_fields) >= _ONE_THREE_ZERO_RETRIEVE_FIELDS
-    assert all(f"``retrieve.{name}``" in entry for name in added)
+    assert all(
+        f"``retrieve.{name}``" in entry for name in added - _ONE_SEVEN_ZERO_ADDITIONS
+    )
     assert "``html_extraction_error``" in entry
+
+
+def test_every_1_7_0_metric_addition_is_named_in_the_contract_entry() -> None:
+    entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.7.0")
+    assert all(f"``retrieve.{name}``" in entry for name in _ONE_SEVEN_ZERO_ADDITIONS)
+    assert set(RetrieveMetricsResponse.model_fields) >= _ONE_SEVEN_ZERO_ADDITIONS
+
+
+async def test_fetch_outcome_counters_are_typed_and_emitted(
+    client: httpx.AsyncClient,
+) -> None:
+    for name in _ONE_SEVEN_ZERO_ADDITIONS:
+        field = RetrieveMetricsResponse.model_fields[name]
+        assert field.is_required()
+        assert field.annotation is int
+    before = (await client.get("/metrics")).json()["retrieve"]
+    assert before["upstream_non_2xx"] == 0
+    assert before["challenge_flagged"] == 0
+    app.state.retrieve_metrics.upstream_non_2xx = 3
+    app.state.retrieve_metrics.challenge_flagged = 1
+    after = (await client.get("/metrics")).json()["retrieve"]
+    assert after["upstream_non_2xx"] == 3
+    assert after["challenge_flagged"] == 1
 
 
 async def test_html_worker_counters_are_typed_and_emitted(
@@ -263,7 +291,7 @@ def test_every_1_3_0_metric_addition_is_named_in_the_contract_entry() -> None:
         # Fields 1.4.0 added are named in its entry, not this one.
         later = frozenset[str]()
         if section == "retrieve":
-            later = _ONE_FOUR_ZERO_ADDITIONS
+            later = _ONE_FOUR_ZERO_ADDITIONS | _ONE_SEVEN_ZERO_ADDITIONS
         elif section == "model":
             later = _DEVICE_FIELDS
         assert previous <= set(model.model_fields), section

@@ -67,7 +67,7 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.6.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.7.0** on `main`;
 the published v1.4.0 image serves 1.5.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 

@@ -48,7 +48,7 @@ from pipeline.extraction_limits import (
 )
 from pipeline.html_subprocess import (
     HTMLExtractionError,
-    extract_html_and_scan,
+    extract_html_and_scan_bytes,
     extract_html_bytes_in_subprocess,
 )
 from pipeline.pdf_subprocess import (
@@ -70,7 +70,11 @@ from pipeline.search_providers.searxng import (
     SEARXNG_PROVIDER_NAME,
     SearxngProvider,
 )
-from pipeline.stage1_extraction import ExtractionResult, extract_html
+from pipeline.stage1_extraction import (
+    ExtractionResult,
+    extract_html,
+    resolve_charset_label,
+)
 from pipeline.stage1_pdf import (
     PDFEncryptedError,
     PDFExtractionError,
@@ -110,7 +114,12 @@ from pipeline.stage4_structuring import (
     build_retrieved_content,
     structure_sanitization_result,
 )
-from pipeline.stage5_url_audit import DEFAULT_TIMEOUT, ContentTooLargeError, fetch_url
+from pipeline.stage5_url_audit import (
+    DEFAULT_TIMEOUT,
+    ContentTooLargeError,
+    detect_challenge,
+    fetch_url,
+)
 from promptguard.classifier import PromptGuardBudgetExceededError, device_snapshot
 from url_validator import (
     BlockedDomainError,
@@ -626,6 +635,7 @@ async def run_retrieve_pipeline(
                         request.url,
                         settings.max_extracted_characters,
                         extraction_settings,
+                        resolve_charset_label(fetch_result.content_type),
                     )
                 ) as html_worker:
                     try:
@@ -647,17 +657,16 @@ async def run_retrieve_pipeline(
                             request_id=request_id,
                         ) from exc
             else:
-                html_text = fetch_result.response_body.decode("utf-8", errors="replace")
                 async with completed_thread(
                     asyncio.to_thread(
-                        extract_html_and_scan,
-                        html_text,
+                        extract_html_and_scan_bytes,
+                        fetch_result.response_body,
+                        resolve_charset_label(fetch_result.content_type),
                         request.url,
                         settings.max_extracted_characters,
                     )
                 ) as html_thread:
                     extraction, page_scan = html_thread.result()
-                del html_text
             extra_scans = (page_scan,) if page_scan is not None else ()
         # The three post-stage-1 scalars leave the fetch result here, so the
         # body and its decoded copy go with the slot: a request parked on the
@@ -665,6 +674,18 @@ async def run_retrieve_pipeline(
         final_url = fetch_result.final_url
         redirect_chain = fetch_result.redirect_chain
         domain_changed_on_redirect = fetch_result.domain_changed_on_redirect
+        # Captured before the body goes. PDFs carry no signals: the markers
+        # are HTML strings.
+        upstream_status = fetch_result.status_code
+        challenge_signals = (
+            ()
+            if content_type == "pdf"
+            else detect_challenge(
+                cf_challenge=fetch_result.cf_challenge,
+                waf_challenge=fetch_result.waf_challenge,
+                body=fetch_result.response_body,
+            )
+        )
         del fetch_result
     finally:
         await admission.release()
@@ -761,6 +782,8 @@ async def run_retrieve_pipeline(
         sanitization=sanitization,
         redirect_chain=redirect_chain,
         domain_changed_on_redirect=domain_changed_on_redirect,
+        upstream_status=upstream_status,
+        challenge_signals=challenge_signals,
     )
 
     # -- Step 8: Cache safe result --
@@ -791,6 +814,11 @@ async def run_retrieve_pipeline(
         cache is not None
         and request.cache_ttl_hours > 0
         and not content.injection_detected
+        # An error or challenge page is never replayed for `cache_ttl_hours`.
+        # `None` (no fetch) is not a 2xx either, so it is refused too.
+        and content.upstream_status is not None
+        and 200 <= content.upstream_status < 300
+        and not content.challenge_signals
         and not wait_timed_out
         and not (
             content.promptguard_state == "unavailable_allowed" and classifier_loaded
@@ -1653,6 +1681,9 @@ def _provider_token(value: str, *, fallback: str) -> str:
     return value if _PROVIDER_TOKEN_RE.fullmatch(value) else fallback
 
 
+_SEARXNG_REDIRECT_DETAIL_RE = re.compile(r"http_3\d\d")
+
+
 def _log_provider_failure(provider: str, failure_class: str, detail: str) -> None:
     logger.warning(
         "search_provider_failed provider=%s failure_class=%s detail=%s",
@@ -1749,6 +1780,14 @@ async def _query_provider_chain(
             _log_provider_failure(name, failure.failure_class, failure.detail)
             if legacy_codes and index == len(chain) - 1:
                 raise _searxng_pipeline_error(provider, failure, request_id=request_id)
+            if (
+                provider.name == SEARXNG_PROVIDER_NAME
+                and failure.failure_class == "hard_error"
+                and _SEARXNG_REDIRECT_DETAIL_RE.fullmatch(failure.detail)
+            ):
+                # A SearXNG redirect is a terminal anomaly (misconfigured or
+                # abused companion): stop all traversal, never reach paid.
+                break
             continue
 
         return _ServedChain(

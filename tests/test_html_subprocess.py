@@ -35,10 +35,10 @@ from pipeline.html_subprocess import (
     HTMLExtractionError,
     build_html_frame,
     decode_html_frame,
-    extract_html_and_scan,
+    extract_html_and_scan_bytes,
     extract_html_bytes_in_subprocess,
 )
-from pipeline.stage1_extraction import ExtractionResult
+from pipeline.stage1_extraction import ExtractionResult, decode_html_bytes
 from pipeline.stage2_structural import StructuralScanResult
 from pipeline.stage5_url_audit import DEFAULT_MAX_CONTENT_BYTES
 from scripts.corpus.records import load_corpus, page_document
@@ -101,7 +101,7 @@ def _wire(frame: Mapping[str, object]) -> dict[str, object]:
 def _round_trip(
     body: bytes, url: str | None, budget: int | None
 ) -> tuple[ExtractionResult, StructuralScanResult | None]:
-    html = body.decode("utf-8", errors="replace")
+    html = decode_html_bytes(body, None)
     # The child disables logging before it parses; do the same for the child half
     # so only the parent's re-emission can reach a handler.
     logging.disable(logging.CRITICAL)
@@ -115,8 +115,7 @@ def _round_trip(
 def _in_thread(
     body: bytes, url: str | None, budget: int | None
 ) -> tuple[ExtractionResult, StructuralScanResult | None]:
-    html = body.decode("utf-8", errors="replace")
-    return extract_html_and_scan(html, url, budget)
+    return extract_html_and_scan_bytes(body, None, url, budget)
 
 
 def _assert_equivalent(
@@ -131,7 +130,7 @@ class TestSharedFunction:
     def test_the_orchestrator_calls_this_function_and_keeps_no_second_copy(
         self,
     ) -> None:
-        assert orchestrator.extract_html_and_scan is extract_html_and_scan
+        assert orchestrator.extract_html_and_scan_bytes is extract_html_and_scan_bytes
         assert not hasattr(orchestrator, "_extract_html_and_scan_inline")
 
     def test_the_category_vocabulary_equals_stage_twos(self) -> None:
@@ -160,7 +159,8 @@ class TestInProcessRoundTrip:
     def test_a_non_utf8_body_round_trips_unchanged(self) -> None:
         got = _round_trip(_NON_UTF8, _URL, None)
         _assert_equivalent(got, _in_thread(_NON_UTF8, _URL, None))
-        assert "�" in got[0].raw_text
+        # Unlabelled invalid UTF-8 is cp1252 now (extraction-fidelity US-001).
+        assert "café ÿ" in got[0].raw_text
 
     def test_an_over_budget_body_round_trips_with_no_scan(self) -> None:
         got = _round_trip(_OVER_BUDGET, _URL, _OVER_BUDGET_CHARS)

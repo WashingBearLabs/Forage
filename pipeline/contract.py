@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.6.0"
+CONTRACT_VERSION = "1.7.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -229,6 +229,20 @@ MINOR when fields are only added.
   boot). Every change is additive; a consumer comparing MAJOR keeps working
   untouched, and one that pins the ``/extract`` code set must add
   ``route_disabled``.
+* ``1.7.0`` — ``fetch-outcome``.
+  ``POST /retrieve``'s ``RetrievedContent`` gains ``upstream_status`` (the final
+  hop's HTTP status as an integer; ``null`` only for a response built without a
+  fetch, never on a fresh ``/retrieve``) and ``challenge_signals`` (a list drawn
+  from the closed ``ChallengeSignal`` set, empty by default), on every fetched
+  response including quarantined ones, so a failed fetch cannot pass for
+  content. A non-2xx or challenge-flagged response is never written to the
+  content cache (a ``null`` status is not 2xx either), so a failed fetch is never
+  replayed for ``cache_ttl_hours``. ``GET /metrics`` gains
+  ``retrieve.upstream_non_2xx`` and ``retrieve.challenge_flagged``, each counted
+  per served ``/retrieve`` response built from a fetch, never for a cache hit; a
+  fetch whose non-2xx outcome ends in a coded 422 (``extraction_failed``,
+  ``busy``, a PDF refusal) is not counted. All additions are additive;
+  ``/extract`` is unchanged.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
@@ -329,6 +343,25 @@ CONTENT_KIND_SNIPPET: ContentKind = "snippet"
 CONTENT_KIND_CHUNK: ContentKind = "chunk"
 
 CONTENT_KINDS = frozenset(get_args(ContentKind))
+
+# ---------------------------------------------------------------------------
+# Fetch challenge evidence
+# ---------------------------------------------------------------------------
+
+ChallengeSignal = Literal[
+    "challenge_header",
+    "challenge_marker",
+]
+"""Precise evidence that a fetched page is a bot challenge, not content.
+
+``challenge_header``: the final response's headers say so (``cf-mitigated:
+challenge``, or ``x-amzn-waf-action`` of ``challenge`` / ``captcha``).
+``challenge_marker``: the first 64 KiB of the body carries a challenge-only
+marker. There is deliberately no status-only signal: ``upstream_status``
+already reports the status. The set is closed.
+"""
+
+CHALLENGE_SIGNALS = frozenset(get_args(ChallengeSignal))
 
 # ---------------------------------------------------------------------------
 # Quarantine diagnostics

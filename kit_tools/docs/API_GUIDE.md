@@ -9,7 +9,7 @@
 
 > **TEMPLATE_INTENT:** Document API endpoints, CLI commands, or library interface. The external contract.
 
-> Last updated: 2026-10-06
+> Last updated: 2026-11-30
 > Updated by: Claude (86M default ruling)
 
 ---
@@ -199,6 +199,8 @@ Response fields a consumer must read (`RetrievedContent`; full shape in the cont
 | `stage2_verdict`, `stage3_verdict` | `clean`, `suspicious`, `blocked`; `safe`, `injection_detected` | The two scan verdicts separately |
 | `structural_flags` | list of str | Category names from the regex scan (for example `instruction_override`); never the matched text |
 | `source_url`, `final_url`, `redirect_chain`, `domain_changed_on_redirect`, `domain` | str, str, list of str, bool, str | Where the content actually came from. A domain change on redirect costs 0.1 of trust |
+| `upstream_status` | int or null | HTTP status of the final upstream response (contract 1.7.0). Anything outside 2xx is evidence of a failed fetch. `null` only for a response built without a fetch; never on a fresh `/retrieve` |
+| `challenge_signals` | list of `challenge_header`, `challenge_marker` | Precise evidence the page is a bot challenge, not content (contract 1.7.0). See "Reading `upstream_status` and `challenge_signals`" below |
 | `cache_hit`, `cached_at`, `retrieved_at` | bool, datetime or null, datetime | Whether you got a cached copy and how old it is |
 | `content_type` | `"html"` or `"pdf"` | Source format |
 | `title`, `word_count`, `truncation_notice` | str or null, int, str or null | `truncation_notice` is set only in summary mode |
@@ -432,6 +434,20 @@ is not an error. Before using `body` from `/retrieve` or `/extract`:
 5. **Check freshness.** `cache_hit` and `cached_at` on `/retrieve`; lower
    `cache_ttl_hours` (or send `0`) when staleness matters.
 
+#### Reading `upstream_status` and `challenge_signals`
+
+Both fields are on every `/retrieve` response, quarantined ones included (contract 1.7.0).
+
+- A non-2xx `upstream_status`, or a non-empty `challenge_signals`, is evidence of a failed or
+  challenged fetch. Treat either as "do not use as content".
+- **The signals can be forged.** A hostile page can print the marker strings and get itself
+  flagged. The flag is evidence about the page, never a verdict from a trusted party.
+- **An empty list is not assurance.** An unrecognised challenge yields `[]`. Never treat `[]` as
+  "verified page"; it only means no known signal was seen.
+- **Treat an unknown `challenge_signals` member as evidence too.** New members can arrive in a
+  later MINOR, so do not reject a response because a value is unrecognised, and do not ignore it.
+- Such responses are never cached, so a retry fetches fresh.
+
 The reasoning behind each stage and the tests that pin it are in
 `kit_tools/arch/SECURITY.md` "Prompt-Injection Signalling".
 
@@ -526,7 +542,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`8fa753beb3decaef8454bab0c430f590083bcce0d855bc77cd3c01aca8637d90`).
+`0bd938605afe873d2d05e7c134da8636d847fcfb9d4a94c88ef2e562b0babbe0`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

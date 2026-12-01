@@ -610,6 +610,14 @@ class TestRunSearchPipelineIntegration:
 # ---------------------------------------------------------------------------
 
 
+class TestBraveOutboundQueryUnchanged:
+    async def test_modifier_tokens_are_sent_verbatim(self) -> None:
+        provider = BraveApiProvider("sentinel-key")
+        with client_patch(_BRAVE_CLIENT, response=make_response()) as (_, client):
+            await provider.search("a !b <c :d", 3)
+        assert client.stream.call_args.kwargs["params"]["q"] == "a !b <c :d"
+
+
 class TestBraveSettingsFromConfig:
     def test_response_byte_cap_is_a_test_only_default(self) -> None:
         assert BraveSettings().max_response_bytes == _BRAVE_MAX_RESPONSE_BYTES

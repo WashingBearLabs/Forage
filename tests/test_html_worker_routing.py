@@ -35,6 +35,7 @@ from pipeline.extraction_limits import ExtractionSettings
 from pipeline.html_subprocess import (
     MAX_HTML_FRAME_BYTES,
     HTMLExtractionError,
+    _decode_html_input,
     build_html_frame,
     decode_html_frame,
     encode_html_input,
@@ -45,7 +46,7 @@ from pipeline.retrieve_limits import (
     RetrieveSettings,
     retrieve_settings_from_config,
 )
-from pipeline.stage1_extraction import ExtractionResult
+from pipeline.stage1_extraction import ExtractionResult, decode_html_bytes
 from pipeline.stage2_structural import StructuralScanResult
 from pipeline.stage5_url_audit import FetchResult
 from retrieval_app import ExtractionAdmissionController, RetrieveMetrics
@@ -104,6 +105,7 @@ class _Harness:
         body: bytes,
         threshold: int = _THRESHOLD,
         max_promptguard_chunks: int = 0,
+        content_type: str = "text/html",
     ) -> None:
         self.settings = RetrieveSettings(
             html_worker_threshold_bytes=threshold,
@@ -118,10 +120,11 @@ class _Harness:
         self.fetch = AsyncMock(
             return_value=FetchResult(
                 response_body=body,
-                content_type="text/html",
+                content_type=content_type,
                 final_url=_URL,
                 redirect_chain=[],
                 domain_changed_on_redirect=False,
+                status_code=200,
             )
         )
         monkeypatch.setattr(orchestrator, "validate_url", AsyncMock())
@@ -155,7 +158,9 @@ class _Seams:
         self.in_thread = 0
         self.worker = 0
         self.worker_args: tuple[Any, ...] = ()
-        monkeypatch.setattr(orchestrator, "extract_html_and_scan", self._in_thread)
+        monkeypatch.setattr(
+            orchestrator, "extract_html_and_scan_bytes", self._in_thread
+        )
         monkeypatch.setattr(
             orchestrator, "extract_html_bytes_in_subprocess", self._worker
         )
@@ -198,10 +203,11 @@ class TestThresholdBoundary:
         await harness.run()
 
         assert (seams.in_thread, seams.worker) == (0, 1)
-        body, url, budget, settings = seams.worker_args
+        body, url, budget, settings, label = seams.worker_args
         assert len(body) == _THRESHOLD + 1
         assert (url, budget) == (_URL, None)
         assert isinstance(settings, ExtractionSettings)
+        assert label is None  # the harness serves ``text/html`` with no charset
         assert harness.metrics.html_worker_spawns == 1
         assert harness.metrics.html_worker_refusals == 0
         harness.assert_idle()
@@ -445,11 +451,18 @@ class TestThresholdKnob:
 
 
 def _round_trip_worker(
-    body: bytes, url: str | None, budget: int | None, settings: ExtractionSettings
+    body: bytes,
+    url: str | None,
+    budget: int | None,
+    settings: ExtractionSettings,
+    header_label: str | None = None,
 ) -> tuple[ExtractionResult, StructuralScanResult | None]:
     """The worker seam, run in-process: encode, child half, wire, decode."""
     del settings
-    html = body.decode("utf-8", errors="replace")
+    child_body, _, child_label = _decode_html_input(
+        encode_html_input(body, url, header_label)
+    )
+    html = decode_html_bytes(child_body, child_label)
     # The child disables logging before it parses.
     logging.disable(logging.CRITICAL)
     try:
@@ -528,3 +541,44 @@ async def test_real_spawns_serve_the_same_response_on_a_corpus_sample(
 def test_the_spool_header_carries_the_url_not_argv() -> None:
     # The worker seam is handed the URL for the header, never as an argument.
     assert _URL.encode() in encode_html_input(b"<p>x</p>", _URL)
+
+
+_SJIS_PAGE = "<html><body><p>丸①数字</p></body></html>".encode("cp932")
+
+
+@pytest.mark.parametrize("threshold", [0, 10**6])
+async def test_a_4_kib_content_type_is_served_the_same_on_both_paths(
+    monkeypatch: pytest.MonkeyPatch, threshold: int
+) -> None:
+    monkeypatch.setattr(
+        orchestrator, "extract_html_bytes_in_subprocess", _round_trip_worker
+    )
+    junk = "text/html; " + "x=" + "y" * 4096 + "; charset=shift_jis"
+    harness = _Harness(
+        monkeypatch, body=_SJIS_PAGE, threshold=threshold, content_type=junk
+    )
+    served = await harness.run()
+    # The charset sits past the 1024-character window on both paths, so neither
+    # honours it and neither refuses: the same cp1252 text, no 422.
+    assert served.body
+    baseline = _Harness(
+        monkeypatch, body=_SJIS_PAGE, threshold=10**6, content_type=junk
+    )
+    assert (await baseline.run()).body == served.body
+
+
+@pytest.mark.parametrize("threshold", [0, 10**6])
+async def test_a_labelled_shift_jis_page_is_decoded_on_both_paths(
+    monkeypatch: pytest.MonkeyPatch, threshold: int
+) -> None:
+    monkeypatch.setattr(
+        orchestrator, "extract_html_bytes_in_subprocess", _round_trip_worker
+    )
+    harness = _Harness(
+        monkeypatch,
+        body=_SJIS_PAGE,
+        threshold=threshold,
+        content_type="text/html; charset=Shift_JIS",
+    )
+    served = await harness.run()
+    assert "①" in served.body

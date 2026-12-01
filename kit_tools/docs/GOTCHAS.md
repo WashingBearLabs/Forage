@@ -771,7 +771,7 @@ the pass-list advice; the baked image still ships `limiter: false`.
 forty-seventh rotation) plus repo-root `url_validator.py` — plus the model identity, the
 `idna` version (`idna@<version>`: UTS-46 tables decide which hosts are dropped), the
 `unicodedata` version (`unicodedata@<version>`: NFKC's tables decide what the fold forms
-see) and the active threshold. Forage's revision has moved sixty-five times. The twenty-sixth was
+see) and the active threshold. Forage's revision has moved seventy times. The twenty-sixth was
 reconciled from the preceding validation commit during US-001's pre-flight; the rest
 were recorded at their implementation boundaries:
 
@@ -843,11 +843,16 @@ were recorded at their implementation boundaries:
 | `inference-surface` US-003 | `02f7abcf…` | Sixty-third, **not a sanitization-behaviour change at shipped defaults**: only `orchestrator.py` moves (active device in `cache_policy_fingerprint`, step 8 skips the write if it changed). A read-only reversal against `3acbb81` reproduces `2384820b…` under default, `config.yaml` and `bench/config.yaml`. The `device@cuda` revision input is a no-rotation for cpu (`sanitizer_revision.py` is unhashed); cuda is `280511c1…`. |
 | `gpu-validation` US-005 | `a9beacbc…` | Sixty-fourth, **not a sanitization-behaviour change**: only `contract.py` moves (the 1.5.0 entry is finalised with its consumer note: 1.4.0 and 1.5.0 are taken together). A read-only whole-file reversal against `c8f198a` reproduces `02f7abcf…` under default, `config.yaml` and `bench/config.yaml`; cuda `280511c1…` → `cff06f97…`. |
 | `extract-route-env` | `e61c960e…` | Sixty-fifth, **not a sanitization-behaviour change**: only `contract.py` moves (contract `1.6.0`: `/extract`'s 404 gains `error: route_disabled`, `/health` capabilities gains `extract_route`). A read-only whole-file reversal against `HEAD` reproduces `a9beacbc…` under default, `config.yaml` and `bench/config.yaml`; cuda `cff06f97…` → `a9ed1b4a…`. `extraction_limits.py` (the `FORAGE_EXTRACT_ROUTE_ENABLED` override) and `retrieval_app.py` are not hashed. |
+| `search-query-guard` US-002 | `752ec92b…` | Sixty-sixth, **not a text-sanitization change**: only `orchestrator.py` moves (a SearXNG `hard_error` `http_3xx` stops chain traversal). A read-only whole-file reversal reproduces `e61c960e…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
+| `extraction-fidelity` US-001 | `d0e548b7…` | Sixty-seventh, **sanitization-behaviour-changing for non-UTF-8 pages**: `stage1_extraction.py` (closed charset label table, `resolve_charset_label`, `decode_html_bytes`) and `orchestrator.py` (decode moves off the loop into `extract_html_and_scan_bytes` / the worker, which re-validates the label) move; reverting either alone gives `01a0f3f7…` / `6acd24e8…`, both reproduce `752ec92b…` under default, `config.yaml` and `bench/config.yaml`. An unlabelled page with one invalid byte is now cp1252. Not replayed to Poppy. |
+| `fetch-outcome` US-002 | `3dfcae79…` | Sixty-eighth, **not a sanitization-behaviour change**: `contract.py` gains the closed `ChallengeSignal` Literal; reverting it alone reproduces `d0e548b7…` under default, `config.yaml` and `bench/config.yaml`. The detector and header booleans are in unhashed `stage5_url_audit.py`. Not replayed to Poppy. |
+| `fetch-outcome` US-003 | `691e18dd…` | Sixty-ninth, **not a sanitization-behaviour change**: contract `1.7.0`, `RetrievedContent` gains `upstream_status` and `challenge_signals` (captured before `del fetch_result`). `contract.py`, `stage4_structuring.py` and `orchestrator.py` move; each reverted alone gives `517229b4…` / `bbae3aef…` / `c35556fb…`, all-reverted reproduces `3dfcae79…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
+| `fetch-outcome` US-004 | `d9e4be3f…` | Seventieth, **not a sanitization-behaviour change**: `orchestrator.py` (step 8 caches only a 2xx `upstream_status` with no `challenge_signals`) and `contract.py` (1.7.0 entry names the two counters and the cache rule) move; each reverted alone gives `cb00002e…` / `9af86c3f…`, all-reverted reproduces `691e18dd…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.
 
-**Forty-three of the sixty-five rotations changed no sanitization policy or algorithm at shipped defaults; the
+**Forty-seven of the seventy rotations changed no sanitization policy or algorithm at shipped defaults; the
 fifteenth, sixteenth, eighteenth and nineteenth (`hardening-search-sanitization`
 US-001, US-002, US-003 and its validation fix) and the twenty-seventh
 through thirtieth (`hardening-hostname-and-config` US-001, US-007, US-002 and US-005),
@@ -857,8 +862,8 @@ forty-fifth (newline-crossing, linear Stage 2), forty-sixth (the decoded scan fo
 forty-seventh (the confusable fold forms), forty-eighth (the inline-joined form), forty-ninth
 (the widened `system_tag` and raw-markup primitive), fiftieth (the raw-markup scan wired),
 fifty-first (quarantined titles), fifty-second (the served-body visibility pass) and
-fifty-seventh (a refused look-alike fold blocks) — are the
-twenty that did, and the seventeenth
+fifty-seventh (a refused look-alike fold blocks) — plus the sixty-seventh (charset-aware decoding
+for non-UTF-8 pages) are the twenty-one that did, and the seventeenth
 (US-004, contract `1.3.0`) does not join them** — hostname policy can now skip
 classification on an opted-in trusted suffix; search-sanitization US-001's
 is that `/search` scans `title` and `snippet` newline-preserved now, so line-anchored Stage 2

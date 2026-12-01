@@ -951,6 +951,20 @@ class RetrieveMetricsResponse(BaseModel):
             "is 0 (no limit)."
         )
     )
+    upstream_non_2xx: int = Field(
+        description=(
+            "Served `/retrieve` responses built from a fetch whose final "
+            "upstream status was not 2xx. Never counted for a cache hit; a "
+            "fetch that ends in a coded 422 is not counted."
+        )
+    )
+    challenge_flagged: int = Field(
+        description=(
+            "Served `/retrieve` responses built from a fetch that carried at "
+            "least one `challenge_signals` entry. Never counted for a cache "
+            "hit; a fetch that ends in a coded 422 is not counted."
+        )
+    )
 
 
 class CacheMetricsResponse(BaseModel):
@@ -1411,6 +1425,9 @@ class RetrieveMetrics:
         # `/retrieve` 422s refused on the classification budget, counted at the
         # handler from `PipelineError.reason`.
         self.promptguard_budget_refusals = 0
+        # Served fetched responses that were non-2xx / challenge-flagged.
+        self.upstream_non_2xx = 0
+        self.challenge_flagged = 0
 
     def record_error(self, error: str) -> None:
         """Record one content-free retrieve error, keyed by ``PipelineError.error``."""
@@ -1422,6 +1439,11 @@ class RetrieveMetrics:
             self.cache_hits += 1
         else:
             self.cache_misses += 1
+            status = content.upstream_status
+            if status is not None and not 200 <= status < 300:
+                self.upstream_non_2xx += 1
+            if content.challenge_signals:
+                self.challenge_flagged += 1
         if content.injection_detected and content.injection_spans:
             diagnostic = content.injection_spans[0]
             key = (
@@ -2409,6 +2431,8 @@ async def metrics(request: Request) -> dict[str, Any]:
             "promptguard_budget_refusals": (
                 retrieve_metrics.promptguard_budget_refusals
             ),
+            "upstream_non_2xx": retrieve_metrics.upstream_non_2xx,
+            "challenge_flagged": retrieve_metrics.challenge_flagged,
         },
         # A different layer from `retrieve.cache_hits`/`cache_misses` above,
         # not a duplicate of it — :class:`CacheMetricsResponse` says why, and

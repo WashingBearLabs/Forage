@@ -15,7 +15,9 @@ throttled DuckDuckGo can never turn a publish red:
    signing sessions with a public constant is the failure this asserts against.
 2. ``envelope`` — the shipped default answers ``format=json`` with HTTP 200 and
    a parseable JSON object carrying ``results``, not a bot-detection block
-   page. This is the exact call ``pipeline/orchestrator.py`` makes.
+   page. This is the exact call ``pipeline/orchestrator.py`` makes. The same
+   phase reads ``/config`` and asserts the running image loads exactly the
+   ``keep_only`` engines named in ``settings.yml`` and no others.
 3. ``budget`` — more than ``API_MAX`` consecutive JSON requests all succeed.
    The shipped default has no limiter, and this is the guard that notices if
    someone turns one on: with a limiter installed, request 5 in an hour is a
@@ -282,6 +284,73 @@ def evaluate_json_envelope(probe: Probe) -> list[str]:
             "— pipeline/orchestrator.py reads `data.get('results', [])` and "
             "would silently see an empty search instead of an error"
         )
+    return failures
+
+
+def load_keep_only_engines(path: Path = SETTINGS_PATH) -> frozenset[str]:
+    """Read ``use_default_settings.engines.keep_only`` from the baked config."""
+    parsed: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{path} is not a YAML mapping")
+    defaults = cast(dict[str, Any], parsed).get("use_default_settings")
+    if not isinstance(defaults, dict):
+        raise ValueError(f"{path} has no use_default_settings mapping")
+    engines = cast(dict[str, Any], defaults).get("engines")
+    keep_only = (
+        cast(dict[str, Any], engines).get("keep_only")
+        if isinstance(engines, dict)
+        else None
+    )
+    if not isinstance(keep_only, list) or not keep_only:
+        raise ValueError(f"{path} has no use_default_settings.engines.keep_only")
+    return frozenset(str(name) for name in cast(list[object], keep_only))
+
+
+def evaluate_config_engines(probe: Probe, expected: frozenset[str]) -> list[str]:
+    """The running image must load exactly the keep-only engines, no others.
+
+    ``/config`` lists disabled engines too, so *any* engine outside
+    ``expected`` is a failure whether or not it is enabled, and every expected
+    engine must be enabled.
+    """
+    if probe.status != 200:
+        return [
+            f"/config answered HTTP {probe.status}, expected 200. "
+            f"Body: {_excerpt(probe.body)!r}"
+        ]
+    try:
+        parsed: object = json.loads(probe.body)
+    except json.JSONDecodeError as exc:
+        return [f"/config answered 200 with a body that is not JSON ({exc})"]
+    if not isinstance(parsed, dict):
+        return [f"/config returned a {type(parsed).__name__}, not an object"]
+    engines = cast(dict[str, object], parsed).get("engines")
+    if not isinstance(engines, list):
+        return ["/config has no 'engines' list"]
+
+    listed: set[str] = set()
+    enabled: set[str] = set()
+    for entry in cast(list[object], engines):
+        if not isinstance(entry, dict):
+            continue
+        item = cast(dict[str, object], entry)
+        name = item.get("name")
+        if not isinstance(name, str):
+            continue
+        listed.add(name)
+        if item.get("enabled") is True:
+            enabled.add(name)
+
+    failures: list[str] = []
+    extra = sorted(listed - expected)
+    if extra:
+        failures.append(
+            f"/config lists engines outside keep_only: {extra} — the image is "
+            "loading engines Forage does not query"
+        )
+    missing = sorted(expected - enabled)
+    if missing:
+        failures.append(f"/config does not enable the keep_only engines {missing}")
     return failures
 
 
@@ -626,6 +695,10 @@ def phase_envelope_and_budget(harness: SearxngHarness) -> list[str]:
     harness.log(f"      format=json -> HTTP {probe.status}")
     harness.log(f"      {_excerpt(probe.body)}")
     failures = evaluate_json_envelope(probe)
+
+    config_probe = harness.probe("/config")
+    harness.log(f"      /config -> HTTP {config_probe.status}")
+    failures.extend(evaluate_config_engines(config_probe, load_keep_only_engines()))
 
     statuses = [
         harness.probe(harness.search_path()).status for _ in range(JSON_BUDGET_PROBES)

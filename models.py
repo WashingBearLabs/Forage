@@ -9,7 +9,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from pipeline.contract import CONTENT_KIND_SNIPPET, ContentKind, PromptGuardState
+from pipeline.contract import (
+    CONTENT_KIND_SNIPPET,
+    ChallengeSignal,
+    ContentKind,
+    PromptGuardState,
+)
 
 MAX_CACHE_TTL_HOURS = 8_760
 
@@ -148,6 +153,25 @@ class RetrievedContent(BaseModel):
     domain_changed_on_redirect: bool = Field(
         default=False,
         description="Whether the domain changed between source_url and final_url",
+    )
+
+    # -- Fetch outcome --
+    upstream_status: int | None = Field(
+        default=None,
+        description=(
+            "HTTP status of the final upstream response. Null only for a "
+            "response built without a fetch; never null on a fresh /retrieve. "
+            "A non-2xx status does not make the request fail: the body is "
+            "still sanitised and served."
+        ),
+    )
+    challenge_signals: list[ChallengeSignal] = Field(
+        default_factory=list[ChallengeSignal],
+        description=(
+            "Precise evidence that the fetched page is a bot challenge rather "
+            "than content (challenge_header, challenge_marker). Empty when "
+            "none was found, and always empty for a PDF."
+        ),
     )
 
     # -- Extraction --

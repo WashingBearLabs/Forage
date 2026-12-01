@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # Milestones
 
-> Last updated: 2026-11-12
-> Updated by: Claude (close-session: PR #52 and PR #53 merged, unreleased)
+> Last updated: 2026-11-30
+> Updated by: Claude (plan-epic: forage-web-fidelity)
 
 **Previous release:** Forage `v1.2.1` — the hardened image (`epic-forage-hardening`, T2.2):
 `/retrieve` parity, search-text and URL audit in attacker-controlled forms, signed cache
@@ -103,6 +103,12 @@ Poppy.
 - [x] **`/extract` gate from the environment / contract 1.6.0**: merged 2026-11-12, PR #52, unreleased, no spec.
       `FORAGE_EXTRACT_ROUTE_ENABLED` (env beats `config.yaml`; invalid values refuse boot), the 404 `route_disabled`,
       `/health` `capabilities.extract_route`, and a memory rule that counts both workers while uploads are open.
+- [ ] **Web fidelity / contract 1.7.0** (`epic-forage-web-fidelity`, planned 2026-11-30, four specs / fourteen stories; P1,
+      follows the config overlay): SearXNG query syntax neutralised and a SearXNG redirect never reaches paid fallback;
+      WHATWG-style charset decoding at both HTML decode sites (React streamed placement split out, on hold);
+      `/retrieve` gains `upstream_status` and `challenge_signals` (non-2xx and challenge pages never cached); exact
+      redirect bound; operator retrieval scorecard with a `[HUMAN]` baseline. TLS impersonation deferred to the baseline.
+      Wrapper `../specs/epic-forage-web-fidelity.md`.
 
 ## Exit Criteria for `v1.0.0`
 

@@ -189,42 +189,36 @@ secret currently in Poppy's compose is rotated there.
 
 ## Engines
 
-The baked config names the engines Forage cares about. Be precise about what
-that buys: with `use_default_settings: true` the `engines:` list **merges into**
-upstream's — it overrides the named entries and inherits everything else, so
-the running image enables the full upstream default set (~84 engines at this
-pin, visible at `/config`), not just the four below. Naming an engine is what
-lets this config *hold its state* against upstream changes; it does not shrink
-the set. The reason that's acceptable is the client: Forage names its engines
-on every query (`engines=` parameter), so the ~80 inherited engines are
-reachable only by a caller who asks for them.
+The baked config loads **only** the four engines Forage queries. It uses
+`use_default_settings.engines.keep_only`, so upstream's default engine set
+(~84 engines at this pin) is dropped at load time and `/config` lists exactly
+these four. No request can reach any other engine: a `!bang` in the query
+selects nothing, and neither does a direct call to the container with its own
+`engines=` parameter. Upstream adding engines in a later release changes
+nothing either.
 
 | Engine | State |
 |---|---|
-| `duckduckgo`, `brave`, `startpage`, `mojeek` | enabled, 5 s timeout each |
-| `bing` | listed and **disabled** — blocks homelab and cloud IP ranges aggressively |
-| `ahmia` | listed and **disabled** — a Tor hidden-service index, not general web search |
+| `duckduckgo`, `brave`, `startpage`, `mojeek` | kept and enabled, 5 s timeout each |
+| every other upstream engine (including `bing` and `ahmia`) | not loaded |
 
-With `use_default_settings: true`, an entry is what stops an upstream release
-re-enabling something. Upstream keeps adding engines this repository has never
-vetted (observed live 2026-08-19: `aol`, `karmasearch videos`), and
-`SearxngProvider` (`pipeline/search_providers/searxng.py`) names its engines on every
-query precisely so a new default cannot change what a Forage search fans out to.
+The named `engines:` entries still merge over the kept defaults; they only set
+the per-engine timeouts. `bing` (blocks homelab and cloud IP ranges) and `ahmia`
+(a Tor hidden-service index) used to be listed as disabled; keep-only makes
+those entries unnecessary, so they are gone.
 
-The *named-enabled* set in `searxng/config/settings.yml` and `SEARXNG_ENGINES` in
+The `keep_only` list in `searxng/config/settings.yml` and `SEARXNG_ENGINES` in
 `pipeline/search_providers/searxng.py` are kept in step by
-`tests/test_searxng_docker.py::test_enabled_engines_match_the_orchestrator`
+`tests/test_searxng_docker.py::TestEngineParity::test_enabled_engines_match_the_orchestrator`
 (which reads the constant through `pipeline/orchestrator.py`'s `_SEARXNG_ENGINES`
-assigned alias). This parity test is the sync mechanism; Forage does not read
-the SearXNG config at runtime. The parity is over the entries the file declares,
-not over everything the merged config enables. An engine Forage asks for that is
-disabled here is a request answered with nothing, and it surfaces as thin
-results rather than as an error.
+alias). Forage does not read the SearXNG config at runtime. The CI smoke's
+`envelope` phase reads `/config` from the running image and fails unless it
+loads exactly the `keep_only` set, so the file is proven to be honoured, not
+just written.
 
-Two names were **removed** rather than left disabled: `torch` and
+Two names were once **removed** rather than left disabled: `torch` and
 `karmasearch` no longer exist upstream, and naming a missing engine is not a
-no-op — SearXNG logs `Cannot load engine` with a traceback at startup for each
-one, disabled or not.
+no-op — SearXNG logs `Cannot load engine` with a traceback at startup.
 
 ## Bumping the pin
 

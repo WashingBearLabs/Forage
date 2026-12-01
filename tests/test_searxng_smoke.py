@@ -259,12 +259,64 @@ class TestLimiterInert:
         assert any("not isolated" in failure for failure in failures)
 
 
+_KEPT = frozenset({"duckduckgo", "brave", "startpage", "mojeek"})
+
+
+def _config_body(*engines: tuple[str, bool]) -> str:
+    return json.dumps(
+        {"engines": [{"name": name, "enabled": on} for name, on in engines]}
+    )
+
+
+_CONFIG_OK = _config_body(*((name, True) for name in sorted(_KEPT)))
+
+
+class TestConfigEngines:
+    def test_exact_set_passes(self) -> None:
+        assert smoke.evaluate_config_engines(smoke.Probe(200, _CONFIG_OK), _KEPT) == []
+
+    def test_non_200_fails(self) -> None:
+        assert smoke.evaluate_config_engines(smoke.Probe(503, ""), _KEPT)
+
+    def test_non_json_fails(self) -> None:
+        assert smoke.evaluate_config_engines(smoke.Probe(200, "<html>"), _KEPT)
+
+    def test_an_extra_enabled_engine_fails(self) -> None:
+        body = _config_body(*((n, True) for n in sorted(_KEPT)), ("bing", True))
+        failures = smoke.evaluate_config_engines(smoke.Probe(200, body), _KEPT)
+        assert any("bing" in failure for failure in failures)
+
+    def test_an_extra_listed_but_disabled_engine_fails(self) -> None:
+        body = _config_body(*((n, True) for n in sorted(_KEPT)), ("bing", False))
+        failures = smoke.evaluate_config_engines(smoke.Probe(200, body), _KEPT)
+        assert any("bing" in failure for failure in failures)
+
+    def test_a_missing_engine_fails(self) -> None:
+        body = _config_body(("duckduckgo", True), ("brave", True), ("startpage", True))
+        failures = smoke.evaluate_config_engines(smoke.Probe(200, body), _KEPT)
+        assert any("mojeek" in failure for failure in failures)
+
+    def test_a_kept_but_disabled_engine_fails(self) -> None:
+        body = _config_body(
+            ("duckduckgo", True),
+            ("brave", True),
+            ("startpage", True),
+            ("mojeek", False),
+        )
+        assert smoke.evaluate_config_engines(smoke.Probe(200, body), _KEPT)
+
+    def test_the_real_settings_keep_only_matches_the_orchestrator(self) -> None:
+        assert smoke.load_keep_only_engines() == {
+            name.strip() for name in _SEARXNG_ENGINES.split(",")
+        }
+
+
 class TestEnabledEngines:
     def test_disabled_entries_are_excluded(self) -> None:
         settings = {
             "engines": [
                 {"name": "duckduckgo", "disabled": False},
-                {"name": "bing", "disabled": True},
+                {"name": "out-of-set-engine", "disabled": True},
                 {"name": "mojeek"},
                 "not-a-mapping",
                 {"engine": "nameless"},
@@ -540,6 +592,7 @@ class TestPhaseWiring:
         docker.script("run", smoke.CommandResult(0, "cid\n", ""))  # start
         docker.script("run", _curl(200, ""))  # /healthz
         docker.script("run", _curl(200, _ENVELOPE))  # envelope
+        docker.script("run", _curl(200, _CONFIG_OK))  # /config
         for _ in range(smoke.JSON_BUDGET_PROBES):
             docker.script("run", _curl(200, _ENVELOPE))
         assert smoke.phase_envelope_and_budget(_harness(docker)) == []

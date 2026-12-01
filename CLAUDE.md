@@ -79,7 +79,7 @@ is now load-bearing for the two consumers above.
 ### 4. A change to a response shape is a contract change.
 
 The response contract is versioned (`pipeline/contract.py`, `contract_version` currently
-**1.6.0**), and consumers are expected to refuse activation on a major mismatch rather
+**1.7.0**), and consumers are expected to refuse activation on a major mismatch rather
 than guess. Changing any response shape means: bump the version, add a golden fixture
 under `tests/golden/` (older ones are retained, never edited), and note the change for the
 consuming repo.
@@ -786,6 +786,44 @@ whole-file reversal of `contract.py` against `HEAD` reproduces `a9beacbc…` und
 env override (`FORAGE_EXTRACT_ROUTE_ENABLED`, `pipeline/extraction_limits.py`), the 404 body,
 the `extract_route` capability and the two-worker memory rule (`retrieval_app.py`) are not
 hashed. Old cache keys invalidate. Not replayed to Poppy. Full values: `docs/bootstrap-notes.md`.
+
+The sixty-sixth rotation is `e61c960e…` → `752ec92b…` for `search-query-guard` US-002 —
+**not a text-sanitization change**: a SearXNG `hard_error` `http_3xx` stops chain traversal
+(name-keyed, after the legacy raise). Only `pipeline/orchestrator.py` moves; a read-only whole-file
+reversal reproduces `e61c960e…` under default, `config.yaml` and `bench/config.yaml`. Not replayed
+to Poppy. Full values: `docs/bootstrap-notes.md`.
+
+The sixty-seventh rotation is `752ec92b…` → `d0e548b7…` for `extraction-fidelity` US-001 —
+**a sanitization-behaviour-changing rotation for non-UTF-8 pages**: fetched HTML is decoded from a
+closed WHATWG-subset label table (BOM, header `charset=`, `<meta>` prescan, strict UTF-8, cp1252)
+at one shared site, `decode_html_bytes`, inside the worker thread or child on both paths. Two
+hashed files move (`stage1_extraction.py`, `orchestrator.py`), each reverted alone
+(`01a0f3f7…`, `6acd24e8…`) with an all-reverted control reproducing `752ec92b…` under
+default, `config.yaml` and `bench/config.yaml`. An unlabelled page with one invalid byte now decodes
+as cp1252 (accepted residual, `kit_tools/arch/SECURITY.md`). Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
+
+The sixty-eighth rotation is `d0e548b7…` → `3dfcae79…` for `fetch-outcome` US-002 — **not a
+sanitization-behaviour change**: only `pipeline/contract.py` moves, gaining the closed
+`ChallengeSignal` Literal and `CHALLENGE_SIGNALS`. A read-only whole-file reversal reproduces
+`d0e548b7…` under default, `config.yaml` and `bench/config.yaml`. `detect_challenge` and the header
+booleans live in unhashed `stage5_url_audit.py`. Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
+
+The sixty-ninth rotation is `3dfcae79…` → `691e18dd…` for `fetch-outcome` US-003 (contract
+`1.7.0`) — **not a sanitization-behaviour change**: `/retrieve` responses carry `upstream_status`
+and `challenge_signals`, quarantined ones included. `contract.py`, `stage4_structuring.py` and
+`orchestrator.py` move, each reverted alone read-only against `HEAD` (`517229b4…`, `bbae3aef…`,
+`c35556fb…`) with an all-reverted control reproducing `3dfcae79…` under default, `config.yaml` and
+`bench/config.yaml`. Not replayed to Poppy. Full values: `docs/bootstrap-notes.md`.
+
+The seventieth rotation is `691e18dd…` → `d9e4be3f…` for `fetch-outcome` US-004 — **not a
+sanitization-behaviour change**: served text is unchanged. `orchestrator.py` (step 8 caches only a
+2xx `upstream_status` with no `challenge_signals`) and `contract.py` (the 1.7.0 entry names
+`retrieve.upstream_non_2xx`, `retrieve.challenge_flagged` and the cache rule) move, each reverted
+alone read-only (`cb00002e…`, `9af86c3f…`) with an all-reverted control reproducing `691e18dd…`
+under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. Full values:
+`docs/bootstrap-notes.md`.
 
 ## Session Scratchpad
 

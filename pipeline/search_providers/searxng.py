@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, replace
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -57,12 +58,11 @@ SEARXNG_PROVIDER_NAME = "searxng"
 # no opinion about the compose project it is dropped into.
 DEFAULT_SEARXNG_URL = "http://searxng:8080"
 
-# Engines pinned on every SearXNG query. Without an explicit list SearXNG
-# fans out to every engine its image defaults enable — and with
-# `use_default_settings: true` on a :latest image, upstream releases keep
-# adding engines our config never vetted (observed live 2026-08-19: aol,
-# "karmasearch videos"). Must stay in sync with the enabled set in
-# searxng/config/settings.yml.
+# Engines pinned on every SearXNG query. The companion image loads only these
+# four (`use_default_settings.engines.keep_only` in searxng/config/settings.yml),
+# so naming them on every query is belt-and-braces: even a bang or a direct
+# call to the container cannot reach another engine. Must stay in sync with
+# that keep_only list.
 SEARXNG_ENGINES = "duckduckgo,brave,startpage,mojeek"
 
 DEFAULT_SEARXNG_TIMEOUT_SECONDS = 10.0
@@ -169,6 +169,27 @@ def _compute_origin(base_url: str) -> str:
     return f"{parsed.scheme}://{host}:{port}"
 
 
+_WHITESPACE_SPLIT = re.compile(r"(\s+)")
+_MODIFIER_INITIALS = frozenset("!<:")
+
+
+def neutralize_searxng_query(query: str) -> str:
+    """Make SearXNG's query control syntax inert, keeping every character.
+
+    SearXNG splits ``q`` on whitespace runs (keeping them) and treats a token
+    whose first character is ``!``, ``<`` or ``:`` as a bang, engine, language
+    or timeout modifier. Wrapping such a token in double quotes keeps its text
+    and removes the control meaning (a token starting with ``"`` matches no
+    upstream predicate). Whitespace parts are kept byte for byte.
+    """
+    return "".join(
+        f'"{part}"'
+        if part and not part.isspace() and part[0] in _MODIFIER_INITIALS
+        else part
+        for part in _WHITESPACE_SPLIT.split(query)
+    )
+
+
 class SearxngProvider:
     """Query a SearXNG instance and return its raw results, or a typed failure.
 
@@ -204,7 +225,9 @@ class SearxngProvider:
         self, query: str, max_results: int
     ) -> ProviderSearchResult | ProviderFailure:
         """Search with a capped outbound copy, leaving the caller's query intact."""
-        outbound_query = query[: self.settings.query_max_chars]
+        outbound_query = neutralize_searxng_query(query)[
+            : self.settings.query_max_chars
+        ]
         compressed = False
         try:
             async with httpx.AsyncClient(

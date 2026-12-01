@@ -532,6 +532,7 @@ async def test_retrieve_full_pipeline_happy_path(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     mock_build.return_value = expected_content
 
@@ -720,6 +721,7 @@ async def test_retrieve_ttl_zero_deletes_without_cache_read_or_write(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     cache_mock = MagicMock()
     cache_mock.get = AsyncMock()
@@ -2427,6 +2429,7 @@ async def test_post_retrieve_endpoint(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
 
     resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
@@ -2503,6 +2506,7 @@ async def test_post_retrieve_repeat_is_served_from_the_in_memory_cache(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
 
     first = await memory_cache_client.post(
@@ -2580,6 +2584,7 @@ async def test_a_rotated_sanitizer_revision_invalidates_the_cached_entry(
         stage2_verdict=Stage2Verdict.CLEAN,
         stage3_verdict=Stage3Verdict.SAFE,
         domain="example.com",
+        upstream_status=200,
     )
     monkeypatch.setattr(app.state, "sanitizer_revision", "0" * 64, raising=False)
 
@@ -3553,6 +3558,102 @@ class TestChainTraversal:
             and "detail=unexpected" in m
             for m in messages
         )
+
+    @staticmethod
+    def _redirect(name: str, paid: bool = False) -> FakeSearchProvider:
+        return FakeSearchProvider(
+            name=name,
+            paid=paid,
+            outcome=ProviderFailure(
+                provider_name=name, failure_class="hard_error", detail="http_302"
+            ),
+        )
+
+    async def test_searxng_redirect_stops_chain_before_paid(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        searxng = self._redirect("searxng")
+        brave = FakeSearchProvider(
+            name="brave",
+            paid=True,
+            outcome=ProviderSearchResult(
+                provider_name="brave", results=[], unresponsive_engines=[]
+            ),
+        )
+        metrics = RecordingSearchMetrics()
+        with (
+            caplog.at_level(logging.WARNING, logger="pipeline.orchestrator"),
+            pytest.raises(PipelineError) as exc_info,
+        ):
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[searxng, brave],
+                search_metrics=metrics,
+                config=_SAMPLE_CONFIG,
+            )
+        assert exc_info.value.error == "search_unavailable"
+        assert exc_info.value.reason == "searxng: hard_error"
+        assert brave.calls == []
+        assert metrics.paid_calls == 0
+        assert metrics.fallback_fired == 0
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("provider=searxng" in m and "detail=http_302" in m for m in messages)
+        assert not any("location" in m.lower() for m in messages)
+
+    async def test_non_searxng_redirect_still_advances(self) -> None:
+        first = self._redirect("custom")
+        second = FakeSearchProvider(
+            name="brave",
+            paid=True,
+            outcome=ProviderSearchResult(
+                provider_name="brave", results=[], unresponsive_engines=[]
+            ),
+        )
+        await run_search_pipeline(
+            _make_search_request(),
+            providers=[first, second],
+            config=_SAMPLE_CONFIG,
+        )
+        assert len(second.calls) == 1
+
+    async def test_searxng_non_redirect_failures_still_advance(self) -> None:
+        cases: list[tuple[FailureClass, str]] = [
+            ("timeout", "timeout"),
+            ("rate_limited", "http_429"),
+            ("hard_error", "http_500"),
+        ]
+        for failure_class, detail in cases:
+            first = FakeSearchProvider(
+                name="searxng",
+                paid=False,
+                outcome=ProviderFailure(
+                    provider_name="searxng",
+                    failure_class=failure_class,
+                    detail=detail,
+                ),
+            )
+            second = FakeSearchProvider(
+                name="brave",
+                paid=True,
+                outcome=ProviderSearchResult(
+                    provider_name="brave", results=[], unresponsive_engines=[]
+                ),
+            )
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[first, second],
+                config=_SAMPLE_CONFIG,
+            )
+            assert len(second.calls) == 1, detail
+
+    async def test_legacy_single_searxng_redirect_keeps_searxng_error(self) -> None:
+        with pytest.raises(PipelineError) as exc_info:
+            await run_search_pipeline(
+                _make_search_request(),
+                providers=[self._redirect("searxng")],
+                config=_SAMPLE_CONFIG,
+            )
+        assert exc_info.value.error == "searxng_error"
 
     async def test_search_unavailable_reason_is_chain_order_provider_errors(
         self,
@@ -7681,6 +7782,96 @@ async def test_post_retrieve_clean_page_still_serves_its_title(
     assert resp.status_code == 200
     assert resp.json()["title"] == "A Fine Title"
     assert len(cache.puts) == 1
+
+
+@pytest.mark.parametrize("status", [403, 404, 503, 301])
+async def test_post_retrieve_non_2xx_is_never_cached_and_is_counted(
+    client: httpx.AsyncClient, status: int
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    before = _app.state.retrieve_metrics.upstream_non_2xx
+    validate_patch, _ = _retrieve_patches()
+    with (
+        validate_patch,
+        patch(
+            "pipeline.orchestrator.fetch_url",
+            new_callable=AsyncMock,
+            return_value=_make_fetch_result(status_code=status),
+        ),
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+
+    assert resp.status_code == 200
+    assert resp.json()["upstream_status"] == status
+    assert cache.puts == []
+    assert _app.state.retrieve_metrics.upstream_non_2xx == before + 1
+
+
+async def test_post_retrieve_challenge_flagged_is_never_cached_and_is_counted(
+    client: httpx.AsyncClient,
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    before = _app.state.retrieve_metrics.challenge_flagged
+    validate_patch, _ = _retrieve_patches()
+    with (
+        validate_patch,
+        patch(
+            "pipeline.orchestrator.fetch_url",
+            new_callable=AsyncMock,
+            return_value=_make_fetch_result(status_code=200),
+        ),
+        patch(
+            "pipeline.orchestrator.detect_challenge",
+            return_value=("challenge_header",),
+        ),
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+
+    assert resp.status_code == 200
+    assert resp.json()["challenge_signals"] == ["challenge_header"]
+    assert cache.puts == []
+    assert _app.state.retrieve_metrics.challenge_flagged == before + 1
+
+
+async def test_post_retrieve_clean_200_round_trips_through_the_cache(
+    client: httpx.AsyncClient,
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    validate_patch, fetch_patch = _retrieve_patches()
+    with (
+        validate_patch,
+        fetch_patch,
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+    assert resp.status_code == 200
+    assert len(cache.puts) == 1
+    restored = RetrievedContent.model_validate_json(cache.puts[0].model_dump_json())
+    assert restored.upstream_status == 200
+    assert restored.challenge_signals == []
 
 
 async def test_post_extract_structural_block_serves_a_null_title(

@@ -11,9 +11,11 @@ collapsing, UTF-8 normalization, and whitespace collapsing.
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -679,3 +681,204 @@ def extract_html(
         scan_text_inline=_extract_inline_text(soup) if with_inline else None,
         main_content_is_fallback=is_fallback,
     )
+
+
+# ---------------------------------------------------------------------------
+# Fetched-HTML decoding: a closed label table, one shared site
+# ---------------------------------------------------------------------------
+
+# A subset of the WHATWG Encoding Standard's labels, each mapped to the Python
+# codec that matches the WHATWG decoder (not always the same-named codec:
+# shift_jis -> cp932, gbk -> gb18030, euc-kr -> cp949, big5 -> big5hkscs).
+# Python and WHATWG differ only on bytes WHATWG leaves undefined (cp1252
+# 0x81/0x8D/0x8F/0x90/0x9D and the same gaps in cp1250/cp1253-1258 become
+# U+FFFD where WHATWG emits C1 controls; cp932 maps 0xA0 and 0xFD-0xFF to
+# private-use characters). U+FFFD is the safer result. Exact equivalence is not
+# claimed. ISO-2022-JP, UTF-7, hz, utf-8-sig and every codec that is not a
+# browser text encoding are deliberately absent: stateful 7-bit escape
+# encodings are the UTF-7 risk class, and an absent label falls through.
+_HTML_CHARSET_LABELS: Mapping[str, str] = {
+    **dict.fromkeys(("utf-8", "utf8", "unicode-1-1-utf-8"), "utf-8"),
+    **dict.fromkeys(
+        (
+            "windows-1252",
+            "cp1252",
+            "x-cp1252",
+            "iso-8859-1",
+            "iso8859-1",
+            "iso_8859-1",
+            "latin1",
+            "latin-1",
+            "l1",
+            "us-ascii",
+            "ascii",
+        ),
+        "cp1252",
+    ),
+    **{
+        label: f"cp{n}"
+        for n in (1250, 1251, 1253, 1254, 1255, 1256, 1257, 1258)
+        for label in (f"windows-{n}", f"cp{n}", f"x-cp{n}")
+    },
+    **{
+        label: f"iso8859_{n}"
+        for n in (2, 5, 7, 15)
+        for label in (f"iso-8859-{n}", f"iso8859-{n}")
+    },
+    "latin2": "iso8859_2",
+    "l2": "iso8859_2",
+    "latin9": "iso8859_15",
+    "l9": "iso8859_15",
+    "koi8-r": "koi8_r",
+    "koi8-u": "koi8_u",
+    **dict.fromkeys(
+        (
+            "shift_jis",
+            "shift-jis",
+            "sjis",
+            "x-sjis",
+            "ms_kanji",
+            "windows-31j",
+            "csshiftjis",
+        ),
+        "cp932",
+    ),
+    **dict.fromkeys(("euc-jp", "x-euc-jp"), "euc_jp"),
+    **dict.fromkeys(
+        ("gbk", "gb2312", "gb18030", "x-gbk", "chinese", "csgb2312"), "gb18030"
+    ),
+    **dict.fromkeys(("big5", "big5-hkscs", "cn-big5", "x-x-big5"), "big5hkscs"),
+    **dict.fromkeys(("euc-kr", "ks_c_5601-1987", "windows-949", "korean"), "cp949"),
+    "utf-16le": "utf-16-le",
+    "utf-16": "utf-16-le",
+    "utf-16be": "utf-16-be",
+}
+
+# The canonical codec names, i.e. the table's values. The only strings
+# ``decode_html_bytes`` will accept as a header label, and the worker child's
+# re-validation set.
+HTML_CODEC_NAMES: frozenset[str] = frozenset(_HTML_CHARSET_LABELS.values())
+
+_UTF16_CODECS = frozenset({"utf-16-le", "utf-16-be"})
+_CONTENT_TYPE_WINDOW = 1024
+_META_PRESCAN_BYTES = 1024
+_HEADER_CHARSET = re.compile(
+    r"(?<![\w-])charset\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;]*)", re.IGNORECASE
+)
+_META_TAG = re.compile(
+    rb"<meta(?=[\s/])((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.IGNORECASE
+)
+_META_ATTRIBUTE = re.compile(
+    rb"([^\s=/>\"']+)(?:\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>\"']*))?"
+)
+_META_CONTENT_CHARSET = re.compile(
+    rb"charset\s*=\s*[\"']?\s*([^\s\"';]+)", re.IGNORECASE
+)
+_BOMS: tuple[tuple[bytes, str], ...] = (
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+)
+
+
+def _lookup_label(raw: str) -> str | None:
+    label = raw.strip().strip("\"'").strip().lower()
+    return _HTML_CHARSET_LABELS.get(label)
+
+
+def resolve_charset_label(content_type: str) -> str | None:
+    """Canonical codec name for the header's ``charset=`` parameter, or ``None``.
+
+    Reads at most the first 1024 characters; the first parameter wins. Any
+    label outside the closed table (``utf-7``, ``unicode_escape``, ``idna``,
+    ``iso-2022-jp`` ...) is ``None`` and the caller falls through. The result
+    is one of ``HTML_CODEC_NAMES``, at most 16 ASCII characters.
+    """
+    match = _HEADER_CHARSET.search(content_type[:_CONTENT_TYPE_WINDOW])
+    if match is None:
+        return None
+    return _lookup_label(match.group(1))
+
+
+def _strip_prescan_comments(head: bytes) -> bytes:
+    """Remove ``<!-- -->`` spans the way the WHATWG prescan skips them."""
+    pieces: list[bytes] = []
+    position = 0
+    while True:
+        start = head.find(b"<!--", position)
+        if start < 0:
+            pieces.append(head[position:])
+            break
+        pieces.append(head[position:start])
+        end = head.find(b"-->", start + 2)
+        if end < 0:  # an unclosed comment runs to the end of the window
+            break
+        position = end + 3
+    return b" ".join(pieces)
+
+
+def _meta_label(body: bytes) -> str | None:
+    """Codec named by a ``<meta>`` in the first 1024 bytes, comments skipped.
+
+    A ``<!--`` inside a quoted attribute value is treated as a comment opener
+    (the full prescan would not); that can only change which label is chosen.
+    A ``<meta>`` that names UTF-16 means UTF-8 (WHATWG).
+    """
+    head = _strip_prescan_comments(body[:_META_PRESCAN_BYTES])
+    for tag in _META_TAG.finditer(head):
+        attributes: dict[bytes, bytes] = {}
+        for name, value in _META_ATTRIBUTE.findall(tag.group(1)):
+            attributes.setdefault(name.lower(), value.strip(b"\"'"))
+        raw: bytes | None = None
+        if b"charset" in attributes:
+            raw = attributes[b"charset"]
+        elif (
+            attributes.get(b"http-equiv", b"").strip().lower() == b"content-type"
+            and b"content" in attributes
+        ):
+            found = _META_CONTENT_CHARSET.search(attributes[b"content"])
+            raw = found.group(1) if found is not None else None
+        if raw is None:
+            continue
+        codec = _lookup_label(raw.decode("ascii", errors="replace"))
+        if codec is None:
+            continue
+        return "utf-8" if codec in _UTF16_CODECS else codec
+    return None
+
+
+def _try_decode(body: bytes, codec: str | None) -> str | None:
+    if codec is None or codec not in HTML_CODEC_NAMES:
+        return None
+    try:
+        return body.decode(codec, errors="replace")
+    except (UnicodeError, LookupError):
+        return None
+
+
+def decode_html_bytes(body: bytes, header_label: str | None) -> str:
+    """Decode a fetched HTML body the way a browser would choose to; never raises.
+
+    Precedence: (1) a byte-order mark, stripped; (2) ``header_label``, a
+    canonical codec from ``resolve_charset_label`` (anything else is ignored);
+    (3) a ``<meta>`` in the first 1024 bytes; (4) strict UTF-8, tolerating a
+    character split at the end; (5) cp1252, the WHATWG default for unlabelled
+    pages (never latin-1, which leaves 0x80-0x9F as C1 controls). No
+    statistical detection is used.
+    """
+    for mark, codec in _BOMS:
+        if body.startswith(mark):
+            decoded = _try_decode(body[len(mark) :], codec)
+            if decoded is not None:
+                return decoded
+            break
+    decoded = _try_decode(body, header_label)
+    if decoded is not None:
+        return decoded
+    decoded = _try_decode(body, _meta_label(body))
+    if decoded is not None:
+        return decoded
+    try:
+        return codecs.getincrementaldecoder("utf-8")().decode(body, final=False)
+    except UnicodeError:
+        return body.decode("cp1252", errors="replace")

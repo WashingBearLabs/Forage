@@ -26,7 +26,7 @@ response, and does every name it already knows still mean what it meant?
 | Schema fixtures | `tests/golden/contract_X_Y_Z.json` | by hand, one per contract version |
 | What the running service serves | `/openapi.json` `info.version`, `/health`'s `contract_version` | from `CONTRACT_VERSION` at import |
 
-The current contract version is **1.6.0**. *(That sentence is checked against
+The current contract version is **1.7.0**. *(That sentence is checked against
 `pipeline/contract.py` by `tests/test_governance_docs.py`; a bump that leaves it stale is
 a red test, not a stale doc.)*
 
@@ -72,12 +72,21 @@ The last published mapping is image `v1.4.0` (2026-10-11, verified): contract `1
 carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10). Before it,
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
-**No compatibility window is open.** A process built from this tree reports `1.6.0` on
-`/health` (the unpublished `extract-route-env` MINOR: `/extract`'s 404 gains `error:
-route_disabled` and `/health` capabilities gains `extract_route`; `contract_1_5_0.json`, published
-in `v1.4.0`, is frozen beside `contract_1_6_0.json`). Image `v1.0.0`
-serving contract `1.6.0` is not a mapping that exists; the example above stays the one that shows
+**No compatibility window is open.** A process built from this tree reports `1.7.0` on
+`/health` (two unpublished MINORs: `1.6.0`, `extract-route-env`, where `/extract`'s 404 gains
+`error: route_disabled` and `/health` capabilities gains `extract_route`; and `1.7.0`,
+`fetch-outcome`, where `RetrievedContent` gains `upstream_status` and `challenge_signals`;
+`contract_1_5_0.json`, published in `v1.4.0`, is frozen beside `contract_1_6_0.json` and
+`contract_1_7_0.json`). Image `v1.0.0`
+serving contract `1.7.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
+
+**1.7.0 classification (`fetch-outcome`): MINOR, no new ruling.** `RetrievedContent` gains two
+response fields, `upstream_status` and `challenge_signals`, which is additive. The same entry
+tightens cache admission: a non-2xx or challenge-flagged response is no longer written to the
+content cache. That refuses nothing a consumer previously received, so it carries no bump of its
+own. A later `challenge_signals` member arrives under this same MINOR row; consumers treat an
+unknown member as evidence of a challenge, so no ruling is needed for it either.
 
 A human line in a release note claiming "this image serves contract 1.1.0" would be the
 last unmechanized integrity claim in the release path, so it is not a human line. The
