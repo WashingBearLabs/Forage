@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # BACKLOG.md
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-01
 > Updated by: Claude (plan-epic: forage-web-fidelity)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
@@ -20,7 +20,7 @@ live in `MILESTONES.md` instead.
 
 ---
 
-## Forage Web Fidelity (Planned 2026-11-30)
+## Forage Web Fidelity (Completed 2026-12-01, PR #55; unreleased)
 - [Epic Overview](../specs/epic-forage-web-fidelity.md) — fixes found by comparing with Belluxx/sharp-search: SearXNG query syntax as text plus no paid fallback on a SearXNG redirect, charset-aware decoding, upstream status and challenge signals on `/retrieve` (contract 1.7.0, never cached), exact redirect bound, operator retrieval scorecard
   - [feature-search-query-guard.md](../specs/feature-search-query-guard.md) — 3 stories (3 × P1)
   - [feature-extraction-fidelity.md](../specs/feature-extraction-fidelity.md) — 1 story (P1)

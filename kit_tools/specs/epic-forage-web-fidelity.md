@@ -1,7 +1,7 @@
 <!-- Template Version: 2.1.0 -->
 ---
 epic: forage-web-fidelity
-status: active
+status: completed
 vision_ref: "T2.2 — Forage hardening (fetch and search fidelity, honest outcomes)"
 created: 2026-11-30
 updated: 2026-11-30

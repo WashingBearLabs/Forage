@@ -2,7 +2,7 @@
 # SESSION_LOG.md
 
 > Running history of development sessions. Enables continuity across sessions.
-> Last updated: 2026-10-13
+> Last updated: 2026-12-01
 
 ---
 
@@ -719,3 +719,77 @@ looked like an outage), then the general overlay, then CI drift on GitHub's runn
 - `kit_tools/SESSION_SCRATCH.md` is untracked again (removed in this branch; it is gitignored).
 - Info-level findings 2026-11-11-001..009 are in the local `AUDIT_FINDINGS.md`.
 - The owner's lab security testing still shapes the next epic.
+
+---
+
+## 2026-11-30 → 2026-12-01 — `epic-forage-web-fidelity` planned, executed, baselined and merged; TLS impersonation planned and validated
+
+**Focus:** Ideas from Belluxx/sharp-search, the web-fidelity epic, a live retrieval baseline, and
+the next epic.
+
+### Accomplished
+
+- **Review and plan.**
+  - Read [Belluxx/sharp-search](https://github.com/Belluxx/sharp-search) (MIT) for ideas.
+  - Planned `epic-forage-web-fidelity`: four specs / fourteen stories, contract 1.7.0.
+  - Validated it in three rounds. React streamed placement was split out to an on-hold,
+    prototype-first spec after repeated criticals.
+- **Executed in guarded mode.** search-query-guard, extraction-fidelity, fetch-outcome and
+  retrieval-scorecard, for rotations 66–70. Two validation sessions hit the hardcoded 900 s
+  timeout; the supervisor released them on green retries.
+- **Baseline on thelab** (scorecard US-005): residential IP, 86M on CPU, contract 1.7.0.
+  - 18/48 protected homepages returned content; controls 4/4.
+  - Every silent miss was hand-checked: 21 stale nav-word phrases were fixed; the rest are real
+    misses (an undetected Akamai variant, an AWS WAF 202, SPA shells).
+  - The Brave SearXNG engine decision was deferred: no sample, because the engines refuse the IP.
+- **Search finding.** SearXNG's engines refuse thelab's IP, so Poppy's `searxng,brave` chain paid
+  Brave on every search (production counters `fallback_fired 1 / paid_calls 1`). Poppy PR #183 puts
+  Brave first and makes the env renderer re-render on a derived-chain change. The owner is merging
+  it in a Poppy session.
+- **TLS impersonation A/B** (throwaway build, curl_cffi chrome): content went from 16 to 25 of 48
+  with no URL worse, about 35% → 62% real pages by hand count. Recorded in `docs/scorecard.md`.
+- **Merged.** PR #55 (`3000c76`) went in after its validation warnings were fixed (`be489c6`):
+  - CLAUDE.md rotations 68 and 70, and the GOTCHAS 70th row and counts;
+  - scorecard loader URL parsing and the probe's `--interval` validation.
+- **Next epic.** `epic-forage-tls-impersonation` was planned after landscape research: four specs /
+  eighteen stories, contract 1.8.0. It was validated in three rounds (24, 15 and 3 reviewers;
+  criticals 16 → 3 → 0). Reviewers measured curl_cffi 0.17.0, brotli 1.2.1 and zstandard 0.25.0
+  directly. It is on `plan/tls-impersonation`, rebased onto `main`, not pushed.
+- **Thelab.** Scratch cleaned after every run. The owner approved pruning the BuildKit cache to a
+  12 GB reserve, which freed 51.6 GB.
+
+### Documentation Updated
+
+- [x] `docs/scorecard.md` (new): baseline, probe, hand check, TLS A/B, Brave decision
+- [x] CLAUDE.md rotations 66–70 and test count; GOTCHAS rotation table and a SearXNG/IP gotcha;
+      SYNOPSIS, MILESTONES, BACKLOG, AGENT_README and TESTING_GUIDE (6248 collected)
+- [x] Epic wrapper `epic-forage-web-fidelity` set to completed; scorecard spec archived by the run
+
+### Decisions
+
+- **Neutralise rather than refuse SearXNG syntax.** A SearXNG redirect is terminal, never paid
+  fallback.
+- **The TLS default flips last.** The impersonating transport ships with the default still
+  `httpx`. Spec 4 flips it after a real-curl smoke on the built image, and the owner accepted
+  flipping before the thelab A/B.
+- **Decoding stays in Forage.** libcurl decoding is off, Forage decodes Brotli and zstd itself,
+  and each caller declares the encodings it accepts.
+- **The Brave SearXNG engine stays, deferred.** There is no measurable sample from the lab IP.
+
+### Mistakes caught
+
+- My first report of the SearXNG refusals read like a production regression. It was one snapshot
+  from a fresh instance, and the wording was corrected. The later production counters showed the
+  real effect: silent paid fallback.
+- A merged rewording tripped `test_corpus_docs_payloads`. An innocuous 24-character phrase matched
+  an attack record and was reworded.
+
+### Open / Next
+
+- Owner: merge Poppy PR #183 (in a Poppy session).
+- Owner: decide on cutting a release (v1.5.0) for contracts 1.6.0–1.7.0.
+- Run `/kit-tools:execute-epic` on `epic-forage-tls-impersonation` (push the plan branch first).
+- File the kit-tools issue: validation sessions should use the size-based timeout.
+- Info findings 2026-12-01-004 and -006 to -009, -012 to -018 are in the local `AUDIT_FINDINGS.md`.
+- A Proton VPN egress epic needs secret-handling planning first.
+
