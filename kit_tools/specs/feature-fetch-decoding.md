@@ -160,8 +160,10 @@ covers, both import, pyright is clean, and the dependency-lock test passes.
   `_zstd_decompressobj()` in `bounded_body.py` (the analogue of `_decompressobj`). Add recording
   proxies for them in `tests/fakes.py`, recording each call's output length, and widen
   `record_decoded_buffers()` from `_BoundedDecoder` to a shared base `_BufferedDecoder` that owns
-  the `body` `BytesIO`, which `_BoundedDecoder` and both new decoders subclass. Keep the traced
-  local names (`body`, `output`, `result`).
+  the `body` `BytesIO`, which `_BoundedDecoder` and both new decoders subclass. The base also
+  declares `finish()` (completeness: zlib `eof` with no unconsumed tail, Brotli `is_finished()`,
+  zstd `eof` with nothing after), so the lifted core never reads `decoder.decoder.eof` directly.
+  Keep the traced local names (`body`, `output`, `result`).
 
 **Acceptance Criteria:**
 - [ ] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
@@ -231,8 +233,9 @@ accepted at exactly the stated bounds, with the largest single call's output ass
 - [ ] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
       `MalformedBody`; a stream reaching the cap with input still pending raises `BodyTooLarge`
 - [ ] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
-      decoded, compressed at least 20×, decodes completely when fed in 4 KiB, 16 KiB and 64 KiB
-      chunks (the per-chunk drain)
+      decoded, compressed at least 20× (the test asserts the ratio as a precondition, since a
+      low-ratio fixture does not reproduce the failure), decodes completely when fed in 4 KiB,
+      16 KiB and 64 KiB chunks (the per-chunk drain)
 - [ ] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
 - [ ] ` BR ` (padded, mixed case) decodes
 - [ ] Implementation Notes record the measured per-call overshoot and the native-window statement
@@ -273,8 +276,16 @@ in-test, each get the specified verdict, with the largest single call's output a
   - check the accumulated total after every call (authoritative), and keep `ZSTD_CALL_SLACK =
     128 KiB` as the tested per-call bound.
 
-  Input arrives in chunks: keep a small pending buffer of unconsumed raw bytes. Raw total stays
-  under `4 × max_bytes`.
+  Input arrives in chunks. `decompressobj` consumes all input it is given, so the only state
+  carried across chunks is the first 4 bytes, for the magic check. **Gather those 4 bytes across
+  chunks before checking**: a short first chunk must neither be refused nor let a split skippable
+  frame through. Within a chunk, walk it by
+  offset in slices. Raw total stays under `4 × max_bytes`.
+- **Bound the CPU of zero-output input.** Near the cap (under 256 KiB of budget) the slice floor is
+  4 bytes. A hostile frame can fill the cap and then send zero-output padding up to the raw cap:
+  round 3 measured 10.5 million calls and 5.5 s of event-loop CPU. Refuse with `MalformedBody`
+  after `ZSTD_MAX_IDLE_CALLS = 65536` consecutive calls that return no output. A legitimate final
+  128 KiB compressed block at 4-byte slices needs at most about 32,768 such calls.
 - **The body must start with the zstd frame magic** (`28 B5 2F FD`). A leading skippable frame,
   or a body of skippable frames only, is `MalformedBody`; `decompressobj` would otherwise accept
   one silently. A frame that decodes to zero bytes is also `MalformedBody` (an empty body).
@@ -311,6 +322,13 @@ in-test, each get the specified verdict, with the largest single call's output a
 - [ ] ` ZSTD ` (padded, mixed case) decodes
 - [ ] A leading skippable frame and a skippable-only body raise `MalformedBody`
 - [ ] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
+- [ ] A frame filling the cap and then zero-output padding up to the raw cap is refused with
+      `MalformedBody` in under 0.5 s (`ZSTD_MAX_IDLE_CALLS`)
+- [ ] The largest single call's output is `<= remaining // 2 + ZSTD_CALL_SLACK` (the tight bound,
+      so a regression to full-remaining slices fails; `<=` because the refusing call meets it with
+      equality)
+- [ ] A valid frame fed in 1-byte chunks decodes; a complete frame followed by a separate extra
+      chunk raises `MalformedBody`
 - [ ] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
@@ -383,6 +401,13 @@ hints). `stream_reader` cannot detect truncation or a second frame. `tracemalloc
 native window memory.
 
 **Decision:** 8 MiB zstd window (RFC 9659); one frame only.
+
+**Decision (round 3):** keep `zstandard` with half-budget slicing plus `ZSTD_MAX_IDLE_CALLS`.
+**Alternatives considered:** `backports.zstd` (the Python 3.14 `compression.zstd` API for 3.12)
+offers `decompress(data, max_length)`, which would let zstd reuse the zlib loop. Round 3 measured
+645 calls and 0.088 s on the padding attack, and an exact 1,000-byte call. Deferred: it is a
+dependency no round validated, and its lock and frame behaviour would need re-measuring. Worth
+revisiting if zstd decoding shows up in profiles.
 
 ### Scope Adjustments
 

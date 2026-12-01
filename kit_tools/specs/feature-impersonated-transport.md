@@ -406,9 +406,11 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
   for spec 3.
 - Register `retrieve.fetch_transport` in `KNOWN_CONFIG_KEYS` (`retrieval_app.py`), or boot warns
   about the shipped key and the config overlay rejects it. Add `FORAGE_FETCH_TRANSPORT` to
-  `_CLEARED_ENV_VARS` in `tests/conftest.py`, and to the explicit environment passthrough lists in
-  `compose/minimal.yml`, `compose/full.yml` and `compose/gpu.yml` (bare name, like
+  `_CLEARED_ENV_VARS` in `tests/conftest.py`, and to the explicit environment passthrough lists of
+  the two base fragments, `compose/minimal.yml` and `compose/full.yml` (bare name, like
   `FORAGE_EXTRACT_ROUTE_ENABLED`), so the no-rebuild opt-out reaches Compose deployments.
+  `compose/gpu.yml` is an overlay with a map-form `environment` and inherits from its base. Add the
+  name to the parametrised guard in `tests/test_compose_fragments.py` (about lines 553–569).
 - Put the env-var constant `FETCH_TRANSPORT_ENV_VAR` and the `FetchTransportSource` literal beside
   the resolver, following `extraction_limits.py`'s `EXTRACT_ROUTE_ENV_VAR` / `ExtractRouteSource`.
   The new `RetrieveSettings` fields get defaults (`DEFAULT_FETCH_TRANSPORT`, `"default"`): 39 tests
@@ -441,8 +443,8 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
 - [ ] `app.state.fetch_transport_state` holds transport, source and the probed version (`None` for
       httpx); a version failing the `fullmatch` shape refuses boot (test)
 - [ ] `retrieve.fetch_transport` is in `KNOWN_CONFIG_KEYS` (an overlay setting it is accepted);
-      `FORAGE_FETCH_TRANSPORT` is in `_CLEARED_ENV_VARS` and passed through by all three compose
-      files
+      `FORAGE_FETCH_TRANSPORT` is in `_CLEARED_ENV_VARS`, passed through by both base compose
+      fragments, and covered by `tests/test_compose_fragments.py`'s parametrised guard
 - [ ] `pipeline/fetch_transport.py` imports with curl_cffi absent (a test hides the module)
 - [ ] A test patches `fetch_url` and asserts the transport type it receives for each source
 - [ ] `config.yaml` and `bench/config.yaml` set `fetch_transport: httpx` with the comments above

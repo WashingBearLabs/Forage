@@ -164,5 +164,19 @@ Owner decisions (2026-12-01):
 - h2c is suppressed where the fingerprint allows;
 - arm64 is not executed in CI (an accepted risk).
 
-Round 3: a narrow re-check of the decoding salty and second opinion, and the transport codebase
-fit.
+### Round 3 (2026-12-01): narrow re-check, 3 reviewers
+
+- **No criticals.** The round-2 criticals were confirmed fixed by prototype: Brotli decodes
+  byte-exactly from 1 B to 1 MiB chunks with the per-chunk drain, and `open(*, timeout,
+  user_agents)` keeps the existing httpx tests green with no edits.
+- **Warnings applied:**
+  - `ZSTD_MAX_IDLE_CALLS`: both decoding reviewers measured about 5 s of event-loop CPU from
+    zero-output padding near the cap;
+  - zstd magic gathered across chunks;
+  - a `finish()` completeness method on the shared decoder base;
+  - tighter `<=` bounds and extra chunking tests;
+  - compose passthrough corrected to the two base fragments plus the parametrised guard.
+- **Deferred alternative:** `backports.zstd` (a true `max_length`), recorded in the decoding spec.
+
+Final matrix: every reviewer of every spec at 7–8, and no open criticals. Overall: **needs-work**,
+with only warnings recorded as applied.
