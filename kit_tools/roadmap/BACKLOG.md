@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # BACKLOG.md
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-23
 > Updated by: Claude (plan-epic: forage-web-fidelity)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
@@ -19,6 +19,11 @@ live in `MILESTONES.md` instead.
 | P2 | Automated container smoke (`docker build` + `docker run` + `/health`) — manual today | Tech Debt | `feature-forage-ci-and-image` | Done |
 
 ---
+
+## Forage Browser Egress Spike (Planned 2026-12-23)
+- [Epic Overview](../specs/epic-forage-browser-egress-spike.md) — Phase 6.5 throwaway prototype proving the browser has exactly one way out (internal-network topology, `url_validator`-based proxy, sandboxed Chromium, egress canary), then browser control without the Docker socket, per-session proxy identity and packaging; findings feed T4.1/T4.3/T4.4/T4.6
+  - [feature-spike-egress-containment.md](../specs/feature-spike-egress-containment.md) — 5 stories (5 × P1)
+  - [feature-spike-browser-control.md](../specs/feature-spike-browser-control.md) — 4 stories (3 × P1, 1 × P2; depends on: spike-egress-containment)
 
 ## Forage Web Fidelity (Planned 2026-11-30)
 - [Epic Overview](../specs/epic-forage-web-fidelity.md) — fixes found by comparing with Belluxx/sharp-search: SearXNG query syntax as text plus no paid fallback on a SearXNG redirect, charset-aware decoding, upstream status and challenge signals on `/retrieve` (contract 1.7.0, never cached), exact redirect bound, operator retrieval scorecard
