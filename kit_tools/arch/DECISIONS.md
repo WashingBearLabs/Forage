@@ -8,8 +8,8 @@
 
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
-> Last updated: 2026-10-11
-> Updated by: Claude (inference-backends decisions)
+> Last updated: 2026-12-23
+> Updated by: Claude (2026-12-23: LLM web proxy evolution; supersedes parts of 2026-09-07 and 2026-11-30)
 
 This file records significant architectural and technical decisions.
 
@@ -390,7 +390,8 @@ the image until named in a `COPY` line; renaming any `_REVISION_SOURCES` file ro
 
 ### 2026-09-07: No authentication, by design — network placement is the access control
 
-**Status:** Accepted
+**Status:** Accepted; superseded in part by "2026-12-23: Forage becomes an LLM web proxy" (an
+optional runtime bearer token; network placement stays the primary control)
 
 **Context:**
 All five endpoints, plus FastAPI's `/docs`, `/redoc` and `/openapi.json`, are unauthenticated.
@@ -1340,8 +1341,55 @@ with the clarification answers copied in, so they are not rediscovered and re-ar
    served text.
 8. **An MCP adapter inside Forage: declined.** An adapter is a consumer and belongs outside this repo.
 
+> Items 3 and 8 are superseded by "2026-12-23: Forage becomes an LLM web proxy" (page-script
+> execution in a sandboxed browser; Forage's own MCP surface). The other six stand.
+
 **Consequences:** Items 1 and 2 are open and are decided from the US-005 baseline data; the other six
 need a new decision here to reopen. No code, contract or `sanitizer_revision` change.
 
 **Source:** `kit_tools/specs/epic-forage-web-fidelity.md` and its wrapper's Notes;
 `kit_tools/specs/feature-retrieval-scorecard.md` US-004; sharp-search at `ba28252`.
+
+### 2026-12-23: Forage becomes an LLM web proxy with a security control layer
+
+**Status:** Accepted (owner, 2026-12-23). Supersedes in part: "2026-09-07: No authentication, by
+design" and "2026-11-30: Web fidelity: what was deferred and declined", items 3 and 8.
+
+**Context:** Forage was framed as "an extraction + telemetry service, not a trust boundary". In
+practice it was already attacked and validated as the boundary (the owner's BadMushroom lab exists
+to get past it). The owner's next features are an LLM-drivable headless browser and an MCP surface,
+with MCP and A2A traffic controls later. The owner described this as an evolution, not a reversal:
+bill Forage as what it is. Landscape research the same day (sources cited in
+`kit_tools/PRODUCT_VISION.md`) shaped the design.
+
+**Decision:**
+1. **Posture: a full enforcing gateway, with an honest split.** Network controls (SSRF and
+   DNS-rebinding defence, domain policy, the browser's single egress route) are guarantees and are
+   never optional. Content verdicts enforce by default, and an operator may drop a route to
+   signals-only. Content controls are described as detection, never as a guarantee. The act-set
+   policy for the model's browser actions is enforced in the browser-control layer and is not a
+   network guarantee (the proxy passes HTTPS uninspected; page scripts are a named residual).
+2. **Page-script execution is now in scope** (supersedes item 3's rationale). A sandboxed,
+   optional Chromium renders pages for the model, behind a no-route network namespace whose only
+   way out is a Forage egress proxy, with Chromium's own sandbox kept on. Forage still adds no
+   challenge-*solving* logic (CAPTCHA solvers and the like); the browser simply runs the page.
+3. **Forage ships its own MCP surface** (supersedes item 8). MCP is how local LLM clients call
+   tools. This is Forage's own surface, not an adapter for another product, and it is distinct from
+   the later MCP *traffic* controls (T5.1).
+4. **One optional runtime bearer token** guards both the HTTP API and the MCP HTTP transport when
+   set; unset keeps today's behaviour (supersedes the 2026-09-07 entry's rejection of option 1).
+   The private network stays the primary control. The 2026-09-07 worry still binds the docs: they
+   must never call a tokened deployment "protected" or treat the token as a substitute for network
+   placement. `/health` stays exempt for the compose healthcheck, and the token is never logged.
+5. **Release gate:** zero known bypasses of the browser's egress route. The gate is the
+   compose-based CI egress canary; BadMushroom results are published as evidence and never a
+   dependency, and any bypass the lab finds becomes a canary case.
+
+**Consequences:** The README, `SECURITY.md`, `arch/SECURITY.md` and the AGENT_README's
+"no auth exists, by design" pattern are rewritten by T4.1, not before; until then they describe the
+shipped service accurately. Poppy's §10 ADR needs a matching update in a Poppy session. Items 1–2,
+4–7 of the 2026-11-30 entry stand. No code, contract or `sanitizer_revision` change from this
+entry itself.
+
+**Source:** owner rulings in the 2026-12-23 session (create-vision); `kit_tools/PRODUCT_VISION.md`
+(revised 2026-12-23), Tiers 4–5, the posture box and Build Order.
