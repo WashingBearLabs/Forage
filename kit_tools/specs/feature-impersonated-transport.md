@@ -420,8 +420,8 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
 - `orchestrator.py` maps `settings.fetch_transport` to a transport instance at the `fetch_url`
   call (`pipeline/orchestrator.py:528`). **`orchestrator.py` is a `_REVISION_SOURCES` member, so
   `sanitizer_revision` rotates.** Measure it by a read-only revert under default, `config.yaml`
-  and `bench/config.yaml`, then record before/after in `docs/bootstrap-notes.md`, the CLAUDE.md
-  Coexistence narrative and the GOTCHAS rotation table, in the established format. It is not a
+  and `bench/config.yaml`, then record before/after in `docs/bootstrap-notes.md` and the GOTCHAS rotation table, in the
+  established format (CLAUDE.md carries no per-rotation paragraph since 2026-12-23). It is not a
   text-sanitization change. Not replayed to Poppy.
 - `config.yaml` sets `fetch_transport: httpx` under `retrieve:`, with a comment saying spec 4
   flips it. `bench/config.yaml` sets `fetch_transport: httpx` permanently, with a comment:

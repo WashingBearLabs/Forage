@@ -173,9 +173,15 @@ check reporting `fail:` against a deliberately wrong server or transport.
   sockets stay out of pytest.
 - `tests/test_ci_workflow.py` (`TestSmokeJob`): pin the step's command, `--network none`, the
   read-only mount, no `continue-on-error`, and a step `timeout-minutes`.
-- **arm64:** the smoke runs the amd64 candidate only. The published arm64 image's native stack is
-  never executed in CI. That is an accepted risk, recorded in DECISIONS (US-006), with the runbook
-  noting a manual arm64 check when one is available.
+- **arm64 (owner ruling 2026-12-23, replacing the round-2 "accepted risk"):** the same
+  `transport_smoke.py` also runs against an **arm64** candidate in CI, so the arm64 image's native
+  stack (curl_cffi's aarch64 wheel and its bundled libcurl) is executed before it ships. Suggested
+  route: a job on GitHub's native arm64 runner (`ubuntu-24.04-arm`, free for public repos) that
+  builds the arm64 candidate from the same commit and runs the identical smoke command, rather
+  than QEMU emulation, which is slow and can hide native-stack faults. The job is a **required
+  gate in `publish`'s `needs:`**, like `smoke`. If native arm64 runners are unavailable, stop and
+  ask the owner; do not fall back to an accepted risk. US-005 (the flip) must not merge until this
+  job is green on the flip commit.
 - JA4 verification is optional. If added, compare JA4, not a fixed JA3 hash: Chrome permutes its
   extension order.
 
@@ -197,6 +203,9 @@ check reporting `fail:` against a deliberately wrong server or transport.
 - [ ] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
 - [ ] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
       `tests/test_ci_workflow.py` pins the step
+- [ ] An arm64 job builds the arm64 candidate and runs the same smoke with the same flags; every
+      `ok:` token is required on arm64 too. The job is in `publish`'s `needs:`, and
+      `tests/test_ci_workflow.py` pins its runner, its command and its place in `needs:`
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -279,8 +288,8 @@ named section with runnable commands.
   - **Tier 2, profile change or rising refusals:** Tier 1, plus the thelab scorecard A/B
     (`docs/scorecard.md` procedure), recorded there.
   - **Rollback:** revert the lock change, or set `FORAGE_FETCH_TRANSPORT=httpx`.
-  - **arm64:** CI never executes the arm64 image. When an arm64 host is available, run the
-    transport smoke there after a stack bump.
+  - **arm64:** CI runs the transport smoke on an arm64 candidate (US-002), so a stack bump that
+    breaks the aarch64 wheel fails CI rather than shipping.
   - **Soak baseline:** the slope recorded by US-007, with the in-image soak command from US-003.
   - **No dependency-audit CI job exists:** advisory watching is manual, by the owner.
   - **Upstream issues to recheck on upgrade:** curl_cffi #908 (lost cancellation on close) and
@@ -372,8 +381,9 @@ written where the repo keeps them, so that nobody has to rediscover them.
   4. The transport is not a cache-key input.
   5. One curl session per hop with the cookie jar carried within a fetch; hop exit closes the
      session; `MAXFILESIZE_LARGE` bounds the stream queue.
-  6. arm64 image's native stack not executed in CI (accepted risk), and `PROTOCOLS_STR` not
-     smoke-testable because curl_cffi's scheme check fronts libcurl.
+  6. The arm64 native stack is executed in CI by the arm64 smoke job (owner ruling 2026-12-23,
+     replacing the round-2 accepted risk), and `PROTOCOLS_STR` is not smoke-testable because
+     curl_cffi's scheme check fronts libcurl.
 - `kit_tools/docs/GOTCHAS.md`:
   - never set a custom UA with impersonation;
   - `HTTP_CONTENT_DECODING=0` and `trust_env=False` are load-bearing;
@@ -500,5 +510,6 @@ round 1 found the original `docker exec` plan had nothing to exec.
   DECISIONS path, flip ordering.
 - Validation round 2 (2026-12-01): stronger pin checks, TLS verify and ALPN fallback via a throwaway
   cert, raw-cap abort, server-side byte count, no vacuous protocol check, conftest migration for the
-  flip, user_agents notice, arm64 risk recorded. Owner: flip before the A/B is accepted
-  (`httpx` is a no-rebuild opt-out).
+  flip, user_agents notice, arm64 risk recorded. Owner re-ruled the round-2 defaults on 2026-12-23:
+  flip before the A/B confirmed (`httpx` is a no-rebuild opt-out); h2c suppression confirmed;
+  arm64 smoke in CI required (US-002).

@@ -117,7 +117,6 @@ Poppy.
       contract or revision change. Owner accepted all four recommendations 2026-12-25 (topology B; context per
       session in one long-lived Chromium; per-session proxy credentials; three optional services behind a compose
       profile). Wrapper `../specs/epic-forage-browser-egress-spike.md`.
-- [ ] **TLS impersonation / contract 1.8.0** (`epic-forage-tls-impersonation`, planned 2026-12-01, four specs / twelve
 - [ ] **TLS impersonation / contract 1.8.0** (`epic-forage-tls-impersonation`, planned 2026-12-01, four specs / eighteen
       stories; P1, follows web fidelity, which must merge first): curl_cffi ≥ 0.17.0 transport with Chrome's fingerprint,
       on by default with `httpx` as the opt-out, behind a seam that keeps every SSRF/redirect/bounds rule; Brotli and zstd

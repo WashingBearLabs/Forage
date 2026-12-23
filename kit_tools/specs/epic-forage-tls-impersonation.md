@@ -75,7 +75,8 @@ own), and `/search` provider transports.
 - `sanitizer_revision` rotates: `orchestrator.py` moves in spec 2 (the transport reaches
   `fetch_url`) and `contract.py` in spec 3. `stage5_url_audit.py`, `bounded_body.py` and the new
   transport module are not `_REVISION_SOURCES` members. Each rotation is measured by revert and
-  recorded the usual way (bootstrap notes, CLAUDE.md narrative, GOTCHAS table). Not replayed to
+  recorded in `docs/bootstrap-notes.md` and the GOTCHAS table only (since 2026-12-23 CLAUDE.md
+  carries a pointer, not a per-rotation paragraph; PR #56). Not replayed to
   Poppy.
 
 ## Research that shaped this epic (2026-12-01)
@@ -159,10 +160,14 @@ were 3 new criticals (2 distinct), 60 warnings and 58 info. Resolved in the spec
 - **CI:** a second contract-smoke run boots `impersonate` before the flip.
 - **The flip:** a conftest migration, and a notice when the `user_agents` pool is ignored.
 
-Owner decisions (2026-12-01):
-- the flip before the thelab A/B is accepted (`httpx` is a no-rebuild opt-out);
-- h2c is suppressed where the fingerprint allows;
-- arm64 is not executed in CI (an accepted risk).
+Round-2 defaults (2026-12-01). These were recorded as owner decisions, but the owner had
+accepted an option worded "assuming … unless you say otherwise". An independent review on
+2026-12-23 flagged that, and the owner then ruled on each explicitly:
+- **Flip before the thelab A/B: confirmed** (owner, 2026-12-23). `httpx` stays a no-rebuild opt-out.
+- **h2c suppressed where the fingerprint allows: confirmed** (owner, 2026-12-23).
+- **arm64: changed** (owner, 2026-12-23). It is no longer an accepted risk. CI must execute the
+  transport smoke on an arm64 candidate before the flip, and impersonation is on by default on
+  both architectures only once that is green. `feature-transport-rollout` US-002 carries it.
 
 ### Round 3 (2026-12-01): narrow re-check, 3 reviewers
 
