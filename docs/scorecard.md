@@ -75,12 +75,17 @@ the total is the headline. The one error is `http_422:fetch_timeout`.
 | mojeek | 0 | n/a | upstream `access denied` on every query |
 
 The refusals came from the upstream engines, which judge the source IP. They began with the scratch
-companion's first query, so the probe's 20 queries did not trigger them. Treat this as a
-**13-minute snapshot of a cold, freshly started instance**, not a measure of search on this host:
-upstream rate limits on a residential IP are usually short-lived, and the host's long-running
-SearXNG showed no comparable degradation in day-to-day use. Nothing in this epic changes how SearXNG
-queries its engines, and the engine that answered (startpage) did so through the new `keep_only`
-config with every URL usable.
+companion's first query, so the probe's 20 queries did not trigger them. This is **not** only a
+cold-instance effect: later the same day, production counters showed the host's long-running
+SearXNG returning nothing as well, with every Poppy search falling back to Forage's paid Brave
+provider (`requests 1, fallback_fired 1, paid_calls 1`; see `kit_tools/docs/GOTCHAS.md`, "SearXNG's
+upstream engines refuse the lab host's IP"). The upstream engines refuse this host's IP. Nothing in
+this epic changes how SearXNG queries its engines, and the engine that answered (startpage) did so
+through the new `keep_only` config with every URL usable.
+
+> Corrected 2026-12-23: an earlier version of this paragraph said the long-running SearXNG
+> "showed no comparable degradation in day-to-day use". The production counters above contradict
+> that, and they were already known when the paragraph was written.
 
 **Rerun (later the same day).** A second fresh companion built from this commit was refused by all
 four engines on all 20 queries, and so was one built from `main`'s `searxng/` and probed side by
@@ -112,7 +117,9 @@ refresh.
 
 ## Brave SearXNG engine decision
 
-**Decision (owner, 2026-12-01): deferred; `brave` stays in the SearXNG engine list.** The rule is
+**Deferred (2026-12-01); `brave` stays in the SearXNG engine list.** This was the implementing
+agent's recommendation, which the owner did not rule on; an earlier version of this section
+recorded it as an owner decision (corrected 2026-12-23). The rule is
 to remove `brave` if its unusable share exceeds an owner-set threshold. No run on this host
 produced a Brave sample: 0 results in 20 queries, rate-limited upstream on every one, in both
 passes and the rerun. So no share was measured and no threshold was set. Revisit when SearXNG

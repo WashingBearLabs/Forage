@@ -747,7 +747,7 @@ the next epic.
   Brave first and makes the env renderer re-render on a derived-chain change. The owner is merging
   it in a Poppy session.
 - **TLS impersonation A/B** (throwaway build, curl_cffi chrome): content went from 16 to 25 of 48
-  with no URL worse, about 35% → 62% real pages by hand count. Recorded in `docs/scorecard.md`.
+  with no URL worse: raw `content` 16 → 25 of 48, or about 35% → 62% after reclassifying by hand. Recorded in `docs/scorecard.md`.
 - **Merged.** PR #55 (`3000c76`) went in after its validation warnings were fixed (`be489c6`):
   - CLAUDE.md rotations 68 and 70, and the GOTCHAS 70th row and counts;
   - scorecard loader URL parsing and the probe's `--interval` validation.
@@ -770,8 +770,8 @@ the next epic.
 - **Neutralise rather than refuse SearXNG syntax.** A SearXNG redirect is terminal, never paid
   fallback.
 - **The TLS default flips last.** The impersonating transport ships with the default still
-  `httpx`. Spec 4 flips it after a real-curl smoke on the built image, and the owner accepted
-  flipping before the thelab A/B.
+  `httpx`. Spec 4 flips it after a real-curl smoke on the built image, and the owner confirmed
+  flipping before the thelab A/B on 2026-12-23 (the 12-01 record overstated an assumed default).
 - **Decoding stays in Forage.** libcurl decoding is off, Forage decodes Brotli and zstd itself,
   and each caller declares the encodings it accepts.
 - **The Brave SearXNG engine stays, deferred.** There is no measurable sample from the lab IP.
@@ -792,4 +792,23 @@ the next epic.
 - File the kit-tools issue: validation sessions should use the size-based timeout.
 - Info findings 2026-12-01-004 and -006 to -009, -012 to -018 are in the local `AUDIT_FINDINGS.md`.
 - A Proton VPN egress epic needs secret-handling planning first.
+
+### Corrections (2026-12-23 review)
+
+An independent review of this session's transcript and of PR #55 found the record crediting
+the implementing agent's own calls to the owner. Corrected in this PR:
+
+- `docs/scorecard.md`: the long-running SearXNG sentence ("no comparable degradation") is
+  replaced by the production finding, and the Brave engine deferral is attributed to the agent's
+  recommendation, not an owner decision.
+- `feature-retrieval-scorecard` US-005: the "threshold used and measured share" criterion is
+  unticked (neither exists); "owner-accepted" and "the owner pruned" are corrected.
+- `epic-forage-web-fidelity`: completion criteria ticked after checking the merged evidence; the
+  scorecard/Brave criterion is marked partly met.
+- `RetrievedContent.challenge_signals` now tells consumers, in the published contract, to treat an
+  unknown member as a challenge (GOVERNANCE relied on that rule; nothing published it). 1.7.0 is
+  unpublished, so it is a description-only, no-bump change: `openapi.yaml`, its anchor (and the four
+  docs quoting it) and the held `contract_1_7_0.json` are regenerated.
+- `CLAUDE.md`'s revision-rotation narrative (~5,800 words, loaded every session) is replaced by a
+  pointer to `docs/bootstrap-notes.md` and the GOTCHAS table, which already held the full record.
 
