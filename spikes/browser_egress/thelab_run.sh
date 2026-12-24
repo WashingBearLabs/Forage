@@ -163,6 +163,6 @@ for n in $(docker network ls --format '{{.Name}}' | grep '^forage-spike' || true
 for v in $(docker volume ls -q | grep '^forage-spike' || true); do docker volume rm "$v" >/dev/null 2>&1 || true; done
 snapshot after
 compare || rc=1
-say "build cache (not pruned; recorded): $(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | grep -i 'build' | head -1)"
+say "build cache size (recorded, left in place): $(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | grep -i 'build' | head -1)"
 say "== done rc=$rc  (summaries: $OUT/$TAG-A.summary.txt, $OUT/$TAG-B.summary.txt; report: $REPORT)"
 exit $rc
