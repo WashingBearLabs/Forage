@@ -110,3 +110,48 @@ through the forwarder at `172.30.20.10:9222`), and the proxy logged
 
 Chromium rewrites its child processes' argv into one space-joined string, so
 `sandbox_check` splits a single-element `/proc/<pid>/cmdline` on whitespace.
+
+## Topology B — no network, unix-socket relays (US-004)
+
+`compose.none.yml` (project `forage-spike-none`). The browser and the CDP client
+run with `network_mode: none`; only the proxy has a network (`outside`,
+`172.30.31.0/24`). Everything else crosses unix sockets on **separate** named
+volumes, each with its own group:
+
+| volume          | mounted by                | group | socket, owner, mode                      |
+|-----------------|---------------------------|-------|------------------------------------------|
+| `proxy-sock`    | browser, proxy            | 3001  | `proxy.sock` 10001:3001 `0660` (proxy)   |
+| `cdp-sock`      | browser, `attach_smoke`   | 3002  | `cdp.sock` 1001:3002 `0660` (relay)      |
+| `registry-sock` | controller, proxy         | 3003  | none yet (spec 2's registration socket)  |
+
+Each directory is `install -d … -m 2770` (setgid) in the image that first
+mounts it, so a fresh named volume copies that owner and mode and every socket
+created inside takes the volume's group; both creators then `chmod 0660`. The
+browser is `1001:1001` with `group_add` 3001/3002, the proxy `10001:3001` with
+3003, `attach_smoke` `1002:3002`, the placeholder `controller` (profile
+`controller`, a sleep until spec 2 US-001) `10002:3003`. No service holds a
+group for a volume it does not mount (pinned in `test_topology_none.py`).
+
+`relay.py browser` (started by `browser_launch` when `FORAGE_SPIKE_TOPOLOGY=none`,
+which waits for `cdp.sock` before exec'ing Chromium): `127.0.0.1:3128` →
+`proxy.sock`, `cdp.sock` → `127.0.0.1:9222`. Chromium's `--proxy-server` is
+`http://127.0.0.1:3128`. `relay.py client --listen 127.0.0.1:9222 -- <cmd>` is
+the CDP client's entrypoint: Playwright's `connect_over_cdp` cannot dial a unix
+socket, so the client gets its own loopback listener.
+
+**Trade-off.** The relay and CDP listen on loopback beside the page: a page can
+address `127.0.0.1:3128` directly (it reaches the same proxy and policy; US-007's
+`relay-direct` case) and `127.0.0.1:9222` (DevTools; Chromium's own Host/Origin
+checks are what stands there). `--remote-debugging-pipe` would remove the CDP
+port entirely; noted for spec 2, not built.
+
+**Only `lo`.** `netns_check.py` reads `/sys/class/net` (skipping the
+`bonding_masters` control file), `/proc/net/if_inet6` and `SIOCGIFADDR`. On
+Docker Desktop the namespace also holds `erspan0 gre0 gretap0 ip6_vti0 ip6gre0
+ip6tnl0 ip_vti0 sit0 tunl0`, all `down` and address-less.
+
+**Recorded run (Docker Desktop, Engine 29.0.1, linux/arm64, 2026-12-23):**
+`netns_check` → `ok:only-lo`; `sandbox_check` → `ok:sandbox-on` before and
+after the smoke; `attach_smoke` (through both relays) → `attach status=200
+title_len=14`, proxy `allow host=example.com … port=443`, plus three
+`refuse reason=not_allowlisted` background requests at start-up.

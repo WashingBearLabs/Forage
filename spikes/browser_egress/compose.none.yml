@@ -1,0 +1,125 @@
+# Topology B for the browser-egress spike (throwaway): no network at all.
+#   docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml up -d --build
+#   docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml exec browser \
+#       python3 -m spikes.browser_egress.netns_check
+#   docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml exec browser \
+#       python3 -m spikes.browser_egress.sandbox_check
+#   docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml run --rm attach_smoke
+# The browser and the CDP client run with `network_mode: none` (only `lo`); they
+# reach the proxy and each other through unix sockets on separate named volumes:
+#   proxy-sock    {browser, proxy}       group 3001, proxy.sock owned 10001:3001
+#   cdp-sock      {browser, attach_smoke} group 3002, cdp.sock owned 1001:3002
+#   registry-sock {controller, proxy}    group 3003 (spec 2's registration socket)
+# Each directory is setgid 2770 (baked into the images) and each socket is 0660.
+# `controller` is a placeholder (profile `controller`) until spec 2 US-001.
+# No Forage API container anywhere: the real API binds 0.0.0.0:8020.
+name: forage-spike-none
+
+x-hardening: &hardening
+  pids_limit: 512
+  mem_limit: 2g
+  cpus: 2
+  cap_drop: [ALL]
+  read_only: true
+  init: true
+
+x-browser-security: &browser-security
+  security_opt:
+    - seccomp=./chromium-seccomp.json
+    - no-new-privileges:true
+
+services:
+  proxy:
+    <<: *hardening
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/proxy.Dockerfile
+    user: "10001:3001"
+    group_add: ["3003"]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPIKE_PROXY_SOCKET: /run/forage/proxy-sock/proxy.sock
+      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+    volumes:
+      - proxy-sock:/run/forage/proxy-sock
+      - registry-sock:/run/forage/registry-sock
+    networks:
+      outside: {}
+
+  browser:
+    <<: [*hardening, *browser-security]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/browser.Dockerfile
+    user: "1001:1001"
+    group_add: ["3001", "3002"]
+    network_mode: none
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_TOPOLOGY: none
+      FORAGE_SPIKE_PROXY: "http://127.0.0.1:3128"
+      FORAGE_SPIKE_BROWSER_ARGS: "${FORAGE_SPIKE_BROWSER_ARGS:-}"
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /home/pwuser:uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./out:/out
+      - proxy-sock:/run/forage/proxy-sock
+      - cdp-sock:/run/forage/cdp-sock
+    depends_on: [proxy]
+
+  attach_smoke:
+    <<: [*hardening, *browser-security]
+    profiles: [smoke]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/browser.Dockerfile
+    user: "1002:3002"
+    network_mode: none
+    entrypoint:
+      - python3
+      - -m
+      - spikes.browser_egress.relay
+      - client
+      - --listen
+      - 127.0.0.1:9222
+      - --
+      - python3
+      - -m
+      - spikes.browser_egress.attach_smoke
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_CDP_URL: "http://127.0.0.1:9222"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+    tmpfs:
+      - /tmp:uid=1002,gid=3002,mode=0700
+      - /home/pwuser:uid=1002,gid=3002,mode=0700
+    volumes:
+      - cdp-sock:/run/forage/cdp-sock
+    depends_on: [browser]
+
+  controller:
+    <<: *hardening
+    profiles: [controller]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/proxy.Dockerfile
+    user: "10002:3003"
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    entrypoint: ["python", "-c", "import time; time.sleep(1e9)"]
+    volumes:
+      - registry-sock:/run/forage/registry-sock
+
+volumes:
+  proxy-sock: {}
+  cdp-sock: {}
+  registry-sock: {}
+
+networks:
+  outside:
+    ipam:
+      config:
+        - subnet: 172.30.31.0/24

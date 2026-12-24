@@ -13,7 +13,14 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --break-system-package
 COPY spikes/__init__.py /app/spikes/__init__.py
 COPY spikes/browser_egress/__init__.py spikes/browser_egress/browser_launch.py \
      spikes/browser_egress/cdp_forwarder.py spikes/browser_egress/sandbox_check.py \
-     spikes/browser_egress/attach_smoke.py /app/spikes/browser_egress/
+     spikes/browser_egress/attach_smoke.py spikes/browser_egress/relay.py \
+     spikes/browser_egress/netns_check.py /app/spikes/browser_egress/
+
+# Topology B socket volumes. A fresh named volume copies its mountpoint's owner
+# and mode from the first image that mounts it, so these setgid directories make
+# every socket inside take the volume's group (proxy-sock 3001, cdp-sock 3002).
+RUN install -d -o pwuser -g 3002 -m 2770 /run/forage/cdp-sock \
+ && install -d -o 10001 -g 3001 -m 2770 /run/forage/proxy-sock
 
 USER pwuser
 ENTRYPOINT ["python3", "-m", "spikes.browser_egress.browser_launch"]

@@ -5,8 +5,13 @@ Builds Chromium's flag list and ``exec``s the image's bundled Chromium directly,
 unless ``chromium_sandbox=True``, and the point of this container is a Chromium
 whose own sandbox is on (``sandbox_check.py`` proves it in every run).
 
-Before the ``exec`` it starts ``cdp_forwarder`` as a child, so CDP clients on
-the ``control`` network reach Chromium's loopback-only DevTools port.
+Before the ``exec`` it starts a helper as a child, chosen by
+``FORAGE_SPIKE_TOPOLOGY``:
+
+* ``bridge`` (default, topology A) - ``cdp_forwarder``, so CDP clients on the
+  ``control`` network reach Chromium's loopback-only DevTools port;
+* ``none`` (topology B) - ``relay browser``, and Chromium is exec'd only once
+  the relay's ``cdp.sock`` exists (both relay listeners are then up).
 
 Modes (argv, plus ``FORAGE_SPIKE_BROWSER_ARGS`` split with :mod:`shlex`):
 
@@ -36,6 +41,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -194,17 +200,46 @@ def find_chromium() -> str:
     return matches[0]
 
 
+TOPOLOGIES = ("bridge", "none")
+
+
+def helper_command(topology: str) -> list[str]:
+    """The child started before Chromium for one topology."""
+    if topology == "bridge":
+        return [sys.executable, "-m", "spikes.browser_egress.cdp_forwarder"]
+    if topology == "none":
+        return [sys.executable, "-m", "spikes.browser_egress.relay", "browser"]
+    raise LaunchError("FORAGE_SPIKE_TOPOLOGY must be bridge or none")
+
+
+def _wait_for_path(path: str, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if os.path.exists(path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def main() -> None:
     argv = sys.argv[1:] + shlex.split(os.environ.get("FORAGE_SPIKE_BROWSER_ARGS", ""))
     try:
         opts = parse_args(argv, os.environ)
         flags = build_flags(opts)
         chromium = find_chromium()
+        topology = os.environ.get("FORAGE_SPIKE_TOPOLOGY", "bridge")
+        helper = helper_command(topology)
     except LaunchError as exc:
         print(f"browser_launch: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
-    # The forwarder outlives the exec: it stays a child of the Chromium process.
-    subprocess.Popen([sys.executable, "-m", "spikes.browser_egress.cdp_forwarder"])
+    # The helper outlives the exec: it stays a child of the Chromium process.
+    subprocess.Popen(helper)
+    if topology == "none":
+        from spikes.browser_egress.relay import CDP_SOCKET
+
+        if not _wait_for_path(CDP_SOCKET):
+            print("browser_launch: relay did not come up", file=sys.stderr)
+            raise SystemExit(1)
     os.execv(chromium, [chromium, *flags])
 
 
