@@ -413,19 +413,19 @@ registry and exit behaviour.
 - Hermetic tests in `tests/spike_browser_egress/test_canary_core.py`.
 
 **Acceptance Criteria:**
-- [ ] The decision rule returns each outcome above, and a unit test covers every branch, including
+- [x] The decision rule returns each outcome above, and a unit test covers every branch, including
       `observer-dead`, `control-failed`, `not-attempted`, `attempt-unobservable`, RST-only (`note`),
       SYN-ACK (`fail`), a stray datagram (`fail`) and each declared exclusion
-- [ ] A registered case with no token yields `fail:registry:missing:<case>`; any `fail:` gives a
+- [x] A registered case with no token yields `fail:registry:missing:<case>`; any `fail:` gives a
       non-zero exit; every case has a 20 s timeout
-- [ ] The NetLog parser extracts connect attempts and tunnelled `host:port` pairs from the fixture;
+- [x] The NetLog parser extracts connect attempts and tunnelled `host:port` pairs from the fixture;
       the event types used are named in the module docstring
-- [ ] The runner skeleton runs one trivial case end to end against topology A with a stub observer
+- [x] The runner skeleton runs one trivial case end to end against topology A with a stub observer
       that reports live and an empty observation (the real observer is US-006)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-006: The observer, proven live
 
