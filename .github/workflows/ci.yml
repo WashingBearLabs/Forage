@@ -268,7 +268,7 @@ jobs:
         # Same `--locked` sync as lint: pyright's answers depend on the exact
         # dependency versions it sees, so the types checked in CI have to come
         # from the committed lock, not from a fresh resolution.
-        run: uv sync --extra dev --extra cpu --locked
+        run: uv sync --extra dev --extra cpu --locked --group spike
 
       - name: pyright (strict)
         # Zero errors, zero baseline. The only rule-level relaxation in the
@@ -305,7 +305,7 @@ jobs:
         # Same `--locked` sync as the other two lanes: the suite must run
         # against the dependency versions the lock pins, or a green run says
         # nothing about what a consumer installs.
-        run: uv sync --extra dev --extra cpu --locked
+        run: uv sync --extra dev --extra cpu --locked --group spike
 
       - name: Verify sanitizer revision derivation
         # Mirrors Poppy's ci.yml step of the same name. Redundant with the full

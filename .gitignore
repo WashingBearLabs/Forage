@@ -42,3 +42,6 @@ bench/tokenizer-*/
 # Third-party corpus downloads live outside the tree ($FORAGE_CORPUS_INPUTS,
 # default ~/.cache/forage-corpus-inputs/) and are never committed (spec 2 US-004).
 /corpus-inputs/
+
+# Browser-egress spike scratch output (NetLogs, captures, keys): never committed.
+spikes/browser_egress/out/

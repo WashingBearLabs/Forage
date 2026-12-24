@@ -964,6 +964,12 @@ class TestTypecheckJob:
             "sees, so the sync must come from the committed lock"
         )
 
+    def test_typecheck_syncs_the_spike_group(self, jobs: dict[str, Any]) -> None:
+        assert "--locked --group spike" in _run_text(jobs, "typecheck"), (
+            "uv sync is exact: without the spike group pyright cannot resolve "
+            "Playwright for spikes/browser_egress/"
+        )
+
     def test_typecheck_uv_setup_enables_caching(self, jobs: dict[str, Any]) -> None:
         setup = next(
             (
@@ -1116,6 +1122,12 @@ class TestTestJob:
         assert "--extra cpu --locked" in _run_text(jobs, "test"), (
             "The suite must run against the versions the lock pins, or a green "
             "run says nothing about what a consumer installs"
+        )
+
+    def test_test_job_syncs_the_spike_group(self, jobs: dict[str, Any]) -> None:
+        assert "--locked --group spike" in _run_text(jobs, "test"), (
+            "uv sync is exact: without the spike group the spike's tests lose "
+            "Playwright"
         )
 
     def test_test_job_uv_setup_enables_caching(self, jobs: dict[str, Any]) -> None:

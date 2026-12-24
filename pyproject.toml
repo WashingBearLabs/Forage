@@ -65,6 +65,13 @@ build-backend = "hatchling.build"
 # explicit; macOS/Windows wheels are CPU-only on PyPI, hence the
 # `sys_platform == 'linux'` markers. Source:
 # https://docs.astral.sh/uv/guides/integration/pytorch/
+# PEP 735 group for the throwaway browser-egress spike (spikes/browser_egress/).
+# Deliberately NOT in `default-groups`: the Dockerfile's `uv sync --locked
+# --no-dev` excludes only `dev`, so a default group would reach the image.
+# Synced explicitly with `--group spike`; deleted with the spike (T4.4).
+[dependency-groups]
+spike = ["playwright==1.66.1"]
+
 [tool.uv]
 conflicts = [
     [

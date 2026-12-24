@@ -15,7 +15,7 @@ Full set of commands:
 
 ```bash
 # Environment (once per checkout / worktree)
-uv sync --extra dev --extra cpu
+uv sync --extra dev --extra cpu --group spike
 
 # Everything
 uv run pytest
