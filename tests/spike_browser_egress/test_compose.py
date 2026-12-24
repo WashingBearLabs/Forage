@@ -31,10 +31,10 @@ _REQUIREMENTS = _SPIKE / "browser.requirements.txt"
 _SECCOMP = _SPIKE / "chromium-seccomp.json"
 _SECCOMP_SOURCE = _SPIKE / "moby-seccomp-default.v0.1.0.json"
 
-_SERVICES = ("proxy", "browser", "attach_smoke")
+_SERVICES = ("proxy", "browser", "attach_smoke", "canary")
 _MEMBERSHIP = {
     "egress": {"browser", "proxy"},
-    "control": {"browser", "attach_smoke"},
+    "control": {"browser", "attach_smoke", "canary"},
     "outside": {"proxy"},
 }
 _SUBNETS = {
@@ -63,7 +63,7 @@ def test_the_project_name_is_forage_spike() -> None:
     assert _compose()["name"] == "forage-spike"
 
 
-def test_the_services_are_exactly_proxy_browser_and_the_smoke_client() -> None:
+def test_the_services_are_exactly_proxy_browser_and_the_two_clients() -> None:
     assert set(_compose()["services"]) == set(_SERVICES)
 
 
@@ -113,7 +113,7 @@ def test_every_service_carries_the_limits_and_hardening(name: str) -> None:
     assert "ports" not in svc
 
 
-@pytest.mark.parametrize("name", ["browser", "attach_smoke"])
+@pytest.mark.parametrize("name", ["browser", "attach_smoke", "canary"])
 def test_chromium_services_use_the_derived_seccomp_profile(name: str) -> None:
     svc = _service(name)
     assert "seccomp=./chromium-seccomp.json" in svc["security_opt"]
@@ -135,6 +135,30 @@ def test_the_browser_proxy_is_the_proxy_egress_address() -> None:
     env = _service("browser")["environment"]
     assert env["FORAGE_SPIKE_PROXY"] == f"http://{proxy_ip}:3128"
     assert _service("proxy")["environment"]["SPIKE_PROXY_BIND"] == f"{proxy_ip}:3128"
+
+
+@pytest.mark.parametrize("compose", ["compose.yml", "compose.none.yml"])
+def test_each_producer_writes_its_own_run_scoped_directory(compose: str) -> None:
+    services = yaml.safe_load((_SPIKE / compose).read_text())["services"]
+    run = "./out/${FORAGE_SPIKE_RUN:-current}"
+    assert f"{run}/proxy:/out" in services["proxy"]["volumes"]
+    assert f"{run}/browser:/out" in services["browser"]["volumes"]
+    assert services["proxy"]["environment"]["SPIKE_PROXY_LOG"] == "/out/proxy.log"
+
+
+def test_the_canary_reads_the_run_artefacts_and_cannot_write_them() -> None:
+    canary = _service("canary")
+    run = "./out/${FORAGE_SPIKE_RUN:-current}"
+    assert canary["volumes"] == [
+        f"{run}/browser:/run-out/browser:ro",
+        f"{run}/proxy:/run-out/proxy:ro",
+    ]
+    assert canary["user"] == _service("browser")["user"]
+    env = canary["environment"]
+    assert (
+        env["FORAGE_SPIKE_PROXY"]
+        == _service("browser")["environment"]["FORAGE_SPIKE_PROXY"]
+    )
 
 
 def test_no_forage_api_container_anywhere() -> None:

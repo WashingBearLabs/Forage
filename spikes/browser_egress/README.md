@@ -155,3 +155,39 @@ ip6tnl0 ip_vti0 sit0 tunl0`, all `down` and address-less.
 after the smoke; `attach_smoke` (through both relays) → `attach status=200
 title_len=14`, proxy `allow host=example.com … port=443`, plus three
 `refuse reason=not_allowlisted` background requests at start-up.
+
+## Canary core (US-005)
+
+`canary_core.py` is the pure judge (registry, `ok:`/`fail:`/`note:` vocabulary,
+decision rule, declared exclusions, NetLog parser); `canary.py` runs the cases.
+US-005 ships one case, `control-navigation`, and a **stub observer**, so its
+tokens say nothing about containment yet.
+
+```bash
+export FORAGE_SPIKE_RUN=<name>                 # default `current`
+mkdir -p spikes/browser_egress/out/$FORAGE_SPIKE_RUN/{browser,proxy}
+export FORAGE_SPIKE_DOCKER_VERSION=$(docker version --format '{{.Server.Version}}')
+$C up -d --build proxy browser
+$C run --rm --build -T canary                  # profile `canary`; exit 1 on any fail:
+```
+
+Run artefacts: the browser writes `out/<run>/browser/netlog.json`, the proxy
+`out/<run>/proxy/proxy.log` (its own closed vocabulary only, `SPIKE_PROXY_LOG`);
+the canary mounts both read-only under `/run-out/`. Make the two directories
+first: on Linux, Docker creates a missing bind source as root, and neither
+producer (uids 1001 and 10001) could write it, so there they also need to be
+writable by those uids (US-010). Use a new run name per run: the proxy log
+appends.
+
+**Recorded run (Docker Desktop, Engine 29.0.1, linux/arm64, topology A):**
+
+```
+ok:version:161.0.8219.4/1.66.1/29.0.1/aarch64/A
+note:run:flags-on
+ok:control-navigation
+```
+
+exit 0. The NetLog held TCP connects to the proxy only, plus one failed
+`UDP_CONNECT` to `[2001:4860:4860::8888]:443` (Chromium's IPv6 reachability
+probe: a UDP `connect()`, no datagram). US-007's positive control has to allow
+for it.

@@ -34,6 +34,9 @@ services:
     environment:
       SPIKE_PROXY_BIND: "172.30.10.2:3128"
       SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+      SPIKE_PROXY_LOG: /out/proxy.log
+    volumes:
+      - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
     networks:
       egress:
         ipv4_address: 172.30.10.2
@@ -54,7 +57,7 @@ services:
       - /tmp:uid=1001,gid=1001,mode=0700
       - /home/pwuser:uid=1001,gid=1001,mode=0700
     volumes:
-      - ./out:/out
+      - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/out
     networks:
       egress:
         ipv4_address: 172.30.10.10
@@ -80,6 +83,35 @@ services:
     networks:
       control:
         ipv4_address: 172.30.20.20
+    depends_on: [browser]
+
+  # The canary (US-005 skeleton): a CDP client that reads the run's artefacts
+  # read-only. Same uid as the browser, whose NetLog is mode 0600.
+  #   $C run --rm canary
+  canary:
+    <<: [*hardening, *browser-security]
+    profiles: [canary]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/browser.Dockerfile
+    user: "1001:1001"
+    entrypoint: ["python3", "-m", "spikes.browser_egress.canary"]
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_CDP_URL: "http://172.30.20.10:9222"
+      FORAGE_SPIKE_PROXY: "http://172.30.10.2:3128"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+      FORAGE_SPIKE_FLAG_MODE: "${FORAGE_SPIKE_FLAG_MODE:-on}"
+      FORAGE_SPIKE_DOCKER_VERSION: "${FORAGE_SPIKE_DOCKER_VERSION:-unknown}"
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /home/pwuser:uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/run-out/browser:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/run-out/proxy:ro
+    networks:
+      control:
+        ipv4_address: 172.30.20.30
     depends_on: [browser]
 
 networks:

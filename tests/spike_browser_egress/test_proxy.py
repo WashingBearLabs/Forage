@@ -875,3 +875,21 @@ def test_the_proxy_dockerfile_is_pinned_unprivileged_and_takes_no_arguments() ->
     ]
     user = [line.split()[1] for line in lines if line.upper().startswith("USER")]
     assert user and user[-1] not in ("root", "0")
+
+
+def test_the_log_file_holds_only_the_proxy_vocabulary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "proxy.log"
+    before = list(proxy.logger.handlers)
+    caplog.set_level(logging.INFO)
+    try:
+        proxy.add_log_file(str(path))
+        logging.getLogger("url_validator").warning("SENTINEL-OTHER-LOGGER")
+        proxy.logger.info("refuse reason=%s", "bad_port")
+    finally:
+        for handler in [h for h in proxy.logger.handlers if h not in before]:
+            proxy.logger.removeHandler(handler)
+            handler.close()
+    assert path.read_text().endswith(" refuse reason=bad_port\n")
+    assert "SENTINEL" not in path.read_text()

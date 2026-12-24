@@ -47,6 +47,7 @@ from typing import Protocol
 import url_validator
 
 logger = logging.getLogger("egress_proxy")
+_LOG_FORMAT = "%(asctime)s %(message)s"
 
 REFUSE_REASONS: frozenset[str] = frozenset(
     {
@@ -742,10 +743,24 @@ async def _serve_forever(env: Mapping[str, str]) -> None:
     await asyncio.gather(*(server.serve_forever() for server in servers))
 
 
+def add_log_file(path: str) -> None:
+    """Also write the proxy's own lines (the closed vocabulary only) to ``path``.
+
+    Attached to this module's logger, not the root, so no other library's record
+    can reach the file the canary reads.
+    """
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+    logger.addHandler(handler)
+
+
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
     # url_validator logs the URL at DEBUG; INFO keeps that line out of the output.
     logging.getLogger("url_validator").setLevel(logging.INFO)
+    log_file = _optional(os.environ, "SPIKE_PROXY_LOG")
+    if log_file is not None:
+        add_log_file(log_file)
     try:
         asyncio.run(_serve_forever(os.environ))
     except ConfigError:

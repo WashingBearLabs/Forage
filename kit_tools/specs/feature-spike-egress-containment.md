@@ -729,6 +729,22 @@ the before/after snapshots match.
 
 ## Implementation Notes
 
+### US-005 (canary core)
+
+- NetLog (Chromium 161): ids come from `constants.logEventTypes`; tunnels are
+  `HTTP_TRANSACTION_SEND_TUNNEL_HEADERS` paired by source id with
+  `HTTP_TRANSACTION_READ_TUNNEL_RESPONSE_HEADERS`. The file has no closing JSON
+  while the browser runs and is written in batches, so US-007 must not assume an
+  event is on disk the moment a page load returns.
+- Chromium makes a `UDP_CONNECT` to `[2001:4860:4860::8888]:443` that sends no
+  datagram. It is not a proxy destination, so US-007's "every NetLog socket
+  destination is the proxy" condition needs to name it, and `quic`'s attempt
+  evidence must match the forced host's address, not any `UDP_CONNECT`.
+- The canary runs as a `canary` service on `browser.Dockerfile` in `compose.yml`
+  only; US-007 moves it to `canary.Dockerfile` and adds topology B.
+- `REGISTRY` holds `control-navigation` (flags on). A run with no registered case
+  for its mode prints `fail:registry:empty`.
+
 ## Refinement Notes
 
 ### Research Findings

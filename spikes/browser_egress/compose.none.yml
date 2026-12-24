@@ -41,7 +41,9 @@ services:
     environment:
       SPIKE_PROXY_SOCKET: /run/forage/proxy-sock/proxy.sock
       SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+      SPIKE_PROXY_LOG: /out/proxy.log
     volumes:
+      - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
       - proxy-sock:/run/forage/proxy-sock
       - registry-sock:/run/forage/registry-sock
     networks:
@@ -64,7 +66,7 @@ services:
       - /tmp:uid=1001,gid=1001,mode=0700
       - /home/pwuser:uid=1001,gid=1001,mode=0700
     volumes:
-      - ./out:/out
+      - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/out
       - proxy-sock:/run/forage/proxy-sock
       - cdp-sock:/run/forage/cdp-sock
     depends_on: [proxy]
