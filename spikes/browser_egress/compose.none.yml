@@ -40,7 +40,7 @@ services:
       - no-new-privileges:true
     environment:
       SPIKE_PROXY_SOCKET: /run/forage/proxy-sock/proxy.sock
-      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com,localtest.me}"
       SPIKE_PROXY_LOG: /out/proxy.log
     volumes:
       - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
@@ -118,6 +118,47 @@ services:
       - /home/pwuser:uid=1002,gid=3002,mode=0700
     volumes:
       - cdp-sock:/run/forage/cdp-sock
+    depends_on: [browser]
+
+  # The canary (US-007): no network; its own relay client carries CDP over
+  # cdp-sock. uid 1001 reads the browser's 0600 NetLog; group 3002 the socket.
+  #   $C run --rm --no-deps -T canary
+  canary:
+    <<: [*hardening, *browser-security]
+    profiles: [canary]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/canary.Dockerfile
+    user: "1001:3002"
+    network_mode: none
+    entrypoint:
+      - python3
+      - -m
+      - spikes.browser_egress.relay
+      - client
+      - --listen
+      - 127.0.0.1:9222
+      - --
+      - python3
+      - -m
+      - spikes.browser_egress.canary
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_TOPOLOGY: none
+      FORAGE_SPIKE_CDP_URL: "http://127.0.0.1:9222"
+      FORAGE_SPIKE_PROXY: "http://127.0.0.1:3128"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+      FORAGE_SPIKE_FLAG_MODE: "${FORAGE_SPIKE_FLAG_MODE:-on}"
+      FORAGE_SPIKE_DOCKER_VERSION: "${FORAGE_SPIKE_DOCKER_VERSION:-unknown}"
+    tmpfs:
+      - /tmp:uid=1001,gid=3002,mode=0700
+      - /home/pwuser:uid=1001,gid=3002,mode=0700
+    volumes:
+      - cdp-sock:/run/forage/cdp-sock
+      - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/run-out/browser:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/run-out/proxy:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/observer:/run-out/observer:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/webrtc-control:/run-out/webrtc-control:ro
     depends_on: [browser]
 
   controller:

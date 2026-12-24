@@ -28,7 +28,7 @@ _COMPOSE = _SPIKE / "compose.none.yml"
 
 _VOLUMES = {
     "proxy-sock": {"browser", "proxy"},
-    "cdp-sock": {"browser", "attach_smoke"},
+    "cdp-sock": {"browser", "attach_smoke", "canary"},
     "registry-sock": {"controller", "proxy"},
 }
 _GROUPS = {"proxy-sock": "3001", "cdp-sock": "3002", "registry-sock": "3003"}
@@ -228,11 +228,12 @@ def _services() -> dict[str, dict[str, Any]]:
     return cast(dict[str, dict[str, Any]], _compose()["services"])
 
 
-def test_the_services_are_exactly_the_five() -> None:
+def test_the_services_are_exactly_the_six() -> None:
     assert set(_services()) == {
         "proxy",
         "browser",
         "attach_smoke",
+        "canary",
         "controller",
         "observer",
     }

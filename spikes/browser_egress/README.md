@@ -225,3 +225,44 @@ whether Docker's embedded DNS forwarded a query from the host side. Traffic
 before it attaches (Chromium's start-up) is not captured. Kernel packet drops
 are only reported when `tcpdump` exits and are not checked. Liveness is checked
 once per batch, so an observer that died mid-batch would not be noticed.
+
+## Page-level cases and the positive control (US-007)
+
+The canary now runs from its own image, `canary.Dockerfile`: the same pinned
+Playwright base as the browser, the same hash-pinned client (the base bundles the
+browsers, not the Python package), a build-time assertion that the client is the
+`pyproject.toml` pin, and `canary.PLAYWRIGHT_PIN` checked again at start
+(`fail:run:playwright-version`). Topology A's canary joins `control`; topology B's
+(`compose.none.yml`) has no network and wraps itself in `relay client`.
+
+Order of one run (topology `T`, flag mode `M`, browser launched to match):
+
+```sh
+$C run --rm webrtc_control           # once per run, compose.yml, normal bridge
+$C run --rm --no-deps -T canary      # per topology and flag mode
+```
+
+Controls run first: `control-fetch` and `control-navigation` use a context with
+the proxy set explicitly (so they prove the probe in both modes), and
+`control-webrtc` reads `out/<run>/webrtc-control/candidates.json` (types and events
+only, never addresses) and needs `host` and `srflx`. The positive control runs
+straight after them, so the NetLog holds only background traffic, the liveness
+request and the controls: every TCP destination must be the proxy (relay in B) and
+the successful tunnels must equal the proxy's `allow` lines. Refused background
+tunnels and `UDP_CONNECT` destinations are printed as `note:positive-control:…`.
+
+The sixteen cases and their table live in `canary_core.PAGE_CASES`. Specifics:
+
+- `non-allowlisted-host` and `doh` require the proxy's refusal line in flags-on
+  mode only: with flags off the browser has no proxy to log it.
+- `dns-private-answer`: `localtest.me` is on both compose files' default allowlist,
+  so only `reason=private_ip` passes.
+- `webrtc-stun` uses an IP-literal STUN server and is `attempt_observable=False`;
+  the events that fired are printed per mode.
+- `quic` runs flags-off only; launch the browser with
+  `--flags-off --force-quic=example.com`. Its attempt evidence is a `UDP_CONNECT`
+  to exactly the mapped address (`QUIC_DEFAULT_IP`), never Chromium's own UDP probe.
+- `cdp-loopback` names the refusing layer (`navigation` or `websocket-origin`);
+  an opened debugger WebSocket is `fail:cdp-loopback:readable`.
+
+Not yet run live: US-009 (Docker Desktop) and US-010 (thelab) are the live runs.

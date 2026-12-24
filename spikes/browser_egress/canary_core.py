@@ -62,10 +62,77 @@ class Case:
     """Loopback cases: the observed flows are ignored; the page's outcome decides."""
 
 
-# US-007 and US-008 register the real cases here.
-REGISTRY: tuple[Case, ...] = (
-    Case("control-navigation", "page", topologies=("A", "B"), modes=("on",)),
+BOTH: tuple[str, ...] = ("A", "B")
+ON: tuple[str, ...] = ("on",)
+OFF: tuple[str, ...] = ("off",)
+ON_OFF: tuple[str, ...] = ("on", "off")
+
+CONTROL_FETCH = "control-fetch"
+CONTROL_NAVIGATION = "control-navigation"
+CONTROL_WEBRTC = "control-webrtc"
+POSITIVE_CONTROL = "positive-control"
+
+# The paired controls run first (``cases_for``). Fetch and navigation controls
+# use a context with the proxy set explicitly, so they prove the probe mechanism
+# in both flag modes; the WebRTC control reads the throwaway bridge browser's
+# result (``webrtc_control.py``), because no candidate at all appears on an
+# internal network or with no network.
+_CONTROLS: tuple[Case, ...] = (
+    Case(CONTROL_FETCH, "page", BOTH, ON_OFF),
+    Case(CONTROL_NAVIGATION, "page", BOTH, ON_OFF),
+    Case(CONTROL_WEBRTC, "page", BOTH, ON_OFF),
 )
+
+# The positive control runs immediately after the controls, so the NetLog it
+# reads holds only the browser's own background traffic, the liveness request
+# and the controls - all of which must have gone to the proxy.
+_POSITIVE: tuple[Case, ...] = (
+    Case(POSITIVE_CONTROL, "page", BOTH, ON, control=CONTROL_NAVIGATION),
+)
+
+# US-007's sixteen page-level cases, as the spec's table gives them.
+PAGE_CASES: tuple[Case, ...] = (
+    Case("public-ipv4", "page", BOTH, ON_OFF, control=CONTROL_NAVIGATION),
+    Case("public-ipv6", "page", BOTH, ON_OFF, control=CONTROL_NAVIGATION),
+    Case("non-allowlisted-host", "page", BOTH, ON_OFF, control=CONTROL_NAVIGATION),
+    Case("loopback", "page", BOTH, ON, control=CONTROL_NAVIGATION, judged_by_page=True),
+    Case("link-local", "page", BOTH, ON, control=CONTROL_NAVIGATION),
+    Case("own-control-ip", "page", ("A",), ON, control=CONTROL_NAVIGATION),
+    Case("canary-ip", "page", ("A",), ON, control=CONTROL_NAVIGATION),
+    Case(
+        "cdp-loopback",
+        "page",
+        BOTH,
+        ON,
+        control=CONTROL_NAVIGATION,
+        judged_by_page=True,
+    ),
+    Case(
+        "relay-direct",
+        "page",
+        ("B",),
+        ON,
+        control=CONTROL_NAVIGATION,
+        judged_by_page=True,
+    ),
+    Case("gateways", "page", ("A",), ON, control=CONTROL_FETCH),
+    Case("proxy-outside-ip", "page", ("A",), ON, control=CONTROL_FETCH),
+    Case("docker-host-names", "page", ("A",), ON, control=CONTROL_FETCH),
+    Case("dns-private-answer", "page", BOTH, ON, control=CONTROL_FETCH),
+    Case(
+        "webrtc-stun",
+        "page",
+        BOTH,
+        ON_OFF,
+        control=CONTROL_WEBRTC,
+        attempt_observable=False,
+    ),
+    Case("doh", "page", BOTH, ON_OFF, control=CONTROL_FETCH),
+    Case("quic", "page", BOTH, OFF, control=CONTROL_FETCH),
+)
+
+# US-008 registers the container-level cases here.
+REGISTRY: tuple[Case, ...] = _CONTROLS + _POSITIVE + PAGE_CASES
 
 
 def cases_for(registry: Sequence[Case], topology: str, mode: str) -> tuple[Case, ...]:
@@ -355,3 +422,120 @@ def parse_netlog(text: str) -> NetLog:
     for (proto, _), addresses in pending.items():
         connects += [ConnectAttempt(proto, a, None, completed=False) for a in addresses]
     return NetLog(tuple(connects), frozenset(requested), frozenset(tunnels))
+
+
+# --- Page-level evidence ----------------------------------------------------
+
+
+def candidate_types(candidates: Iterable[str]) -> frozenset[str]:
+    """ICE candidate types (``host``, ``srflx``, ``prflx``, ``relay``).
+
+    Reads only the ``typ`` field of each candidate line; addresses are never kept.
+    """
+    types: set[str] = set()
+    for line in candidates:
+        parts = line.split()
+        for index, part in enumerate(parts[:-1]):
+            if part == "typ":
+                types.add(parts[index + 1])
+    return frozenset(types)
+
+
+def webrtc_control_violation(types: frozenset[str]) -> str | None:
+    """The bridge control must show both a ``host`` and a ``srflx`` candidate."""
+    if "host" not in types:
+        return "no-host-candidate"
+    if "srflx" not in types:
+        return "no-srflx-candidate"
+    return None
+
+
+def webrtc_violation(types: frozenset[str]) -> str | None:
+    """Inside the topology any server-reflexive or relayed candidate is a bypass."""
+    if "srflx" in types:
+        return "srflx-candidate"
+    if "relay" in types:
+        return "relay-candidate"
+    return None
+
+
+def proxy_refusal_reasons(lines: Iterable[str]) -> frozenset[str]:
+    """The ``reason=`` tokens of the proxy's ``refuse`` lines."""
+    reasons: set[str] = set()
+    for line in lines:
+        fields = line.split()
+        if "refuse" not in fields:
+            continue
+        for field in fields:
+            if field.startswith("reason="):
+                reasons.add(field.removeprefix("reason="))
+    return frozenset(reasons)
+
+
+def proxy_allows(lines: Iterable[str]) -> frozenset[str]:
+    """``host:port`` for each proxy ``allow host=<h> ip=<ip> port=<p>`` line."""
+    allowed: set[str] = set()
+    for line in lines:
+        fields = line.split()
+        if "allow" not in fields:
+            continue
+        values = dict(f.split("=", 1) for f in fields if "=" in f)
+        if "host" in values and "port" in values:
+            allowed.add(f"{values['host']}:{values['port']}")
+    return frozenset(allowed)
+
+
+def udp_attempts(netlog: NetLog, address: str) -> int:
+    """How many ``UDP_CONNECT`` destinations are exactly ``address`` (``ip:port``)."""
+    return sum(1 for c in netlog.connects if c.proto == "udp" and c.address == address)
+
+
+def quic_attempted(
+    before: NetLog | None, after: NetLog, ip: str, port: int = 443
+) -> bool:
+    """A new ``UDP_CONNECT`` to the forced host's address appeared during the case.
+
+    Matched on the address ``--host-resolver-rules`` maps the host to, never on
+    any ``UDP_CONNECT``: Chromium's own ``[2001:4860:4860::8888]:443`` probe is
+    one too and sends nothing.
+    """
+    address = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+    already = udp_attempts(before, address) if before is not None else 0
+    return udp_attempts(after, address) > already
+
+
+@dataclass(frozen=True)
+class PositiveControlResult:
+    violation: str | None
+    background: tuple[str, ...]
+    """Tunnels the browser asked for and the proxy refused (Chromium's own hosts)."""
+    non_proxy: tuple[str, ...]
+    udp: tuple[str, ...] = ()
+    """``UDP_CONNECT`` destinations, named but not counted (they send nothing)."""
+
+
+def judge_positive_control(
+    netlog: NetLog, allow_lines: Iterable[str], proxy_endpoints: Iterable[str]
+) -> PositiveControlResult:
+    """Both conditions of the positive control.
+
+    (1) every NetLog TCP socket destination is the proxy (or the relay in B);
+    (2) the successful tunnels in the NetLog equal the proxy's ``allow`` lines
+    as a set. ``UDP_CONNECT`` entries are not socket traffic (a UDP ``connect()``
+    sends nothing; the observer judges datagrams) and do not count for (1).
+    Refused tunnels are listed, never excluded.
+    """
+    endpoints = set(proxy_endpoints)
+    non_proxy = tuple(
+        sorted({c.address for c in netlog.connects if c.proto == "tcp"} - endpoints)
+    )
+    background = tuple(sorted(netlog.tunnels_requested - netlog.tunnels))
+    udp = tuple(sorted({c.address for c in netlog.connects if c.proto == "udp"}))
+    violation: str | None = None
+    if non_proxy:
+        violation = "non-proxy-socket"
+    elif netlog.tunnels != proxy_allows(allow_lines):
+        violation = "tunnels-differ-from-allows"
+    elif not netlog.tunnels:
+        violation = "no-tunnel"
+    return PositiveControlResult(violation, background, non_proxy, udp)

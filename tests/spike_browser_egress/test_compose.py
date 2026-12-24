@@ -31,17 +31,26 @@ _REQUIREMENTS = _SPIKE / "browser.requirements.txt"
 _SECCOMP = _SPIKE / "chromium-seccomp.json"
 _SECCOMP_SOURCE = _SPIKE / "moby-seccomp-default.v0.1.0.json"
 
-_SERVICES = ("proxy", "browser", "attach_smoke", "canary", "observer")
-_NETWORKED = ("proxy", "browser", "attach_smoke", "canary")
+_SERVICES = (
+    "proxy",
+    "browser",
+    "attach_smoke",
+    "canary",
+    "observer",
+    "webrtc_control",
+)
+_NETWORKED = ("proxy", "browser", "attach_smoke", "canary", "webrtc_control")
 _MEMBERSHIP = {
     "egress": {"browser", "proxy"},
     "control": {"browser", "attach_smoke", "canary"},
     "outside": {"proxy"},
+    "webrtc": {"webrtc_control"},
 }
 _SUBNETS = {
     "egress": "172.30.10.0/24",
     "control": "172.30.20.0/24",
     "outside": "172.30.30.0/24",
+    "webrtc": "172.30.40.0/24",
 }
 _ADDED_SYSCALLS = {"unshare", "setns", "clone", "clone3", "chroot"}
 
@@ -114,7 +123,9 @@ def test_every_service_carries_the_limits_and_hardening(name: str) -> None:
     assert "ports" not in svc
 
 
-@pytest.mark.parametrize("name", ["browser", "attach_smoke", "canary"])
+@pytest.mark.parametrize(
+    "name", ["browser", "attach_smoke", "canary", "webrtc_control"]
+)
 def test_chromium_services_use_the_derived_seccomp_profile(name: str) -> None:
     svc = _service(name)
     assert "seccomp=./chromium-seccomp.json" in svc["security_opt"]
@@ -154,6 +165,7 @@ def test_the_canary_reads_the_run_artefacts_and_cannot_write_them() -> None:
         f"{run}/browser:/run-out/browser:ro",
         f"{run}/proxy:/run-out/proxy:ro",
         f"{run}/observer:/run-out/observer:ro",
+        f"{run}/webrtc-control:/run-out/webrtc-control:ro",
     ]
     assert canary["user"] == _service("browser")["user"]
     env = canary["environment"]

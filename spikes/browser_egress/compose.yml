@@ -33,14 +33,15 @@ services:
       - no-new-privileges:true
     environment:
       SPIKE_PROXY_BIND: "172.30.10.2:3128"
-      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com,localtest.me}"
       SPIKE_PROXY_LOG: /out/proxy.log
     volumes:
       - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
     networks:
       egress:
         ipv4_address: 172.30.10.2
-      outside: {}
+      outside:
+        ipv4_address: 172.30.30.2  # fixed: the proxy-outside-ip case probes it
 
   browser:
     <<: [*hardening, *browser-security]
@@ -104,7 +105,7 @@ services:
         ipv4_address: 172.30.20.20
     depends_on: [browser]
 
-  # The canary (US-005 skeleton): a CDP client that reads the run's artefacts
+  # The canary (US-005, US-007): a CDP client that reads the run's artefacts
   # read-only. Same uid as the browser, whose NetLog is mode 0600.
   #   $C run --rm canary
   canary:
@@ -112,7 +113,7 @@ services:
     profiles: [canary]
     build:
       context: ../..
-      dockerfile: spikes/browser_egress/browser.Dockerfile
+      dockerfile: spikes/browser_egress/canary.Dockerfile
     user: "1001:1001"
     entrypoint: ["python3", "-m", "spikes.browser_egress.canary"]
     environment:
@@ -129,10 +130,32 @@ services:
       - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/run-out/browser:ro
       - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/run-out/proxy:ro
       - ./out/${FORAGE_SPIKE_RUN:-current}/observer:/run-out/observer:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/webrtc-control:/run-out/webrtc-control:ro
     networks:
       control:
         ipv4_address: 172.30.20.30
     depends_on: [browser]
+
+  # The WebRTC control (US-007): a throwaway Chromium on a normal bridge, run
+  # once per run before either canary (no candidate appears inside a topology).
+  #   $C run --rm webrtc_control
+  webrtc_control:
+    <<: [*hardening, *browser-security]
+    profiles: [webrtc-control]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/canary.Dockerfile
+    user: "1001:1001"
+    entrypoint: ["python3", "-m", "spikes.browser_egress.webrtc_control"]
+    environment:
+      HOME: /home/pwuser
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /home/pwuser:uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./out/${FORAGE_SPIKE_RUN:-current}/webrtc-control:/out
+    networks:
+      webrtc: {}
 
 networks:
   egress:
@@ -149,3 +172,7 @@ networks:
     ipam:
       config:
         - subnet: 172.30.30.0/24
+  webrtc:
+    ipam:
+      config:
+        - subnet: 172.30.40.0/24

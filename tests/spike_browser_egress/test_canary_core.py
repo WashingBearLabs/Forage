@@ -406,7 +406,8 @@ async def test_a_browser_that_cannot_be_reached_drops_no_case_silently(
         canary.settings_from_env(_ENV), canary.StubObserver(), emit=lines.append
     )
     assert code == 1
+    expected = cases_for(REGISTRY, "A", "on")
     assert lines == [
         "fail:run:error:ConnectionError",
-        "fail:registry:missing:control-navigation",
+        *(f"fail:registry:missing:{case.name}" for case in expected),
     ]

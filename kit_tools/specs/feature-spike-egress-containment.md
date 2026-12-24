@@ -758,6 +758,22 @@ the before/after snapshots match.
 - The liveness request sets the proxy on its own browser context, so it is
   proxied in flags-off mode too.
 
+### US-007 (page-level cases)
+
+- The Playwright base image bundles the browsers but not the Python client, so
+  `canary.Dockerfile` installs the browser image's hash-pinned requirements and
+  asserts the version at build and at canary start (not "preinstalled").
+- Fetch/navigation controls set the proxy on their own context, so they can pass
+  in flags-off mode; the cases use the browser's own (flag-decided) context.
+- `non-allowlisted-host`/`doh` need the proxy refusal line only with flags on.
+- The positive control runs right after the controls (NetLog window = browser
+  launch to then); `UDP_CONNECT` entries are named, not counted, for condition 1.
+- `quic` evidence matches the mapped address exactly (`QUIC_DEFAULT_IP`).
+- The proxy gained a fixed `outside` address (`172.30.30.2`) for
+  `proxy-outside-ip`; the WebRTC control runs once per run on a new normal bridge
+  `webrtc` (`172.30.40.0/24`) in `compose.yml`, read by both canaries.
+- Not run live in this story (US-009/US-010).
+
 ## Refinement Notes
 
 ### Research Findings
