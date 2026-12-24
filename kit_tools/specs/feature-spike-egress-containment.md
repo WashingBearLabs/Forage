@@ -303,21 +303,21 @@ prints `fail:sandbox-off`, and `attach_smoke.py` loads the positive-control page
   `--no-sandbox` appears in no file under `spikes/` except the one negative-control constant.
 
 **Acceptance Criteria:**
-- [ ] The compose file defines `egress` and `control` as `internal: true` with the membership above,
+- [x] The compose file defines `egress` and `control` as `internal: true` with the membership above,
       fixed subnets, project name `forage-spike`, and limits and hardening on every service
-- [ ] The browser runs with the derived seccomp profile (source commit and diff recorded), a
+- [x] The browser runs with the derived seccomp profile (source commit and diff recorded), a
       read-only root filesystem and no `privileged` flag
-- [ ] `browser_launch.py` execs Chromium with the flag lists above for each mode; the CDP forwarder
+- [x] `browser_launch.py` execs Chromium with the flag lists above for each mode; the CDP forwarder
       binds only the `control`-interface address
-- [ ] `sandbox_check.py` prints `ok:sandbox-on` on a normal launch and `fail:sandbox-off` on the
+- [x] `sandbox_check.py` prints `ok:sandbox-on` on a normal launch and `fail:sandbox-off` on the
       negative-control launch (both outputs recorded)
-- [ ] `attach_smoke.py` loads the positive-control page over CDP through the forwarder
-- [ ] Hermetic tests pin the compose properties, every mode's flag list, the image-tag/pin match and
+- [x] `attach_smoke.py` loads the positive-control page over CDP through the forwarder
+- [x] Hermetic tests pin the compose properties, every mode's flag list, the image-tag/pin match and
       the `--no-sandbox` rule
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: Topology B — no network, unix-socket relays
 
