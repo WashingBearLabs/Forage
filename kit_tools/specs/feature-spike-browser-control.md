@@ -70,6 +70,8 @@ US-006 (findings).
 
 **Priority:** P1
 
+**Size:** XL
+
 **Description:** As the planner of T4.4, I want a controller that drives one long-lived Chromium over
 CDP, a context per session, so that we know whether this control model works without the Docker
 socket and without giving the browser a route to its controller.
@@ -101,8 +103,8 @@ recorded for this setup.
   memory; memory with 1, 5 and 10 contexts; context-creation time; first-render latency of the
   positive-control page; compressed and uncompressed sizes of the browser, proxy and controller
   images; the controller's resident memory and the installed size of the Playwright client.
-- Live runs on Docker Desktop, both topologies. A thelab run of the measurements is optional, with
-  the owner's go-ahead and spec 1 US-010's snapshot, trap and cleanup rules.
+- Live runs on Docker Desktop, both topologies. The optional thelab run of these measurements is
+  **skipped in the 2026-12-23 execution run** (no approval given); record it as not run.
 - Hermetic tests in `tests/spike_browser_egress/test_controller.py`: argument handling, result
   shaping (text length and timings, never page text), timing aggregation, the context bound.
 
@@ -126,6 +128,8 @@ recorded for this setup.
 ### US-002: Per-session proxy credentials and the registration channel
 
 **Priority:** P1
+
+**Size:** XL
 
 **Description:** As the planner of T4.1 and T4.3, I want each browser context to identify itself to
 the proxy so that the proxy applies that session's policy to every connection, including ones a

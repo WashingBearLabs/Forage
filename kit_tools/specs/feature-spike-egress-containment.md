@@ -118,6 +118,9 @@ a trivial test under `tests/spike_browser_egress/`.
 - Every new module and test carries the repo's `test_mapping:` docstring convention.
 - `spikes/` is not a `_REVISION_SOURCES` member (`pipeline/sanitizer_revision.py`): no rotation.
 - If the TLS epic merges first and moves `uv.lock`, rebase and re-lock; record it.
+- After re-locking, run `uv sync --extra dev --extra cpu --group spike` in the execution worktree
+  yourself: the orchestrator bootstrapped it once, without the group, and later stories need
+  Playwright importable for pyright.
 
 **Acceptance Criteria:**
 - [ ] `pyproject.toml` has a non-default `spike` dependency group with an exact Playwright pin;
@@ -225,6 +228,8 @@ its closed token and nothing sensitive is logged.
 ### US-003: Browser image, launcher and sandbox check (topology A)
 
 **Priority:** P1
+
+**Size:** XL
 
 **Description:** As the planner of T4.4, I want a compose topology in which Chromium runs with its
 own sandbox verifiably on and can reach only the proxy so that the canary has a real topology to
@@ -473,6 +478,8 @@ observer pointed at the wrong interface, the liveness check fails and the canary
 
 **Priority:** P1
 
+**Size:** XL
+
 **Description:** As the owner, I want every bypass a web page can attempt run against both
 topologies, each with a control proving the probe works, so that Q1 covers what a hostile page can do.
 
@@ -592,6 +599,8 @@ after its paired control succeeded.
 
 **Priority:** P1
 
+**Size:** XL
+
 **Description:** As the owner, I want both topologies attacked on Docker Desktop first, where a
 mistake costs nothing, so that the thelab run starts from a debugged harness.
 
@@ -632,6 +641,10 @@ the before/after snapshots match.
 **Implementation Hints:**
 - **Owner approval:** each run needs the owner's go-ahead in the session before it starts (2026-12-23
   ruling). Show the owner the gateway port list (US-008) as part of asking.
+- **No thelab approval is given for the 2026-12-23 execution run.** Prepare everything that does not
+  touch thelab (the run script with its trap, the snapshot commands, the cleanup list, the exact
+  commands to be run), commit it, then report `status: "blocked"` with `operator_action` asking for
+  the go-ahead. Do not `ssh thelab-claude` until the owner approves in a session.
 - Access: `ssh thelab-claude`; work only in `~/forage-spike`; long jobs under `nohup`. The run script
   installs a `trap … EXIT INT TERM` that runs `docker compose -p forage-spike down -v` and removes the
   observer's output, and is wrapped in `timeout 30m`; document the one-line abort command
