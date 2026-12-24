@@ -910,3 +910,14 @@ target as public; spec 2's findings story records the proposal.
 ## Open Questions
 
 - [ ] Does Chromium's sandbox start on thelab's kernel and userns settings? (Measured by US-010)
+
+**US-010 (thelab run, 2026-12-24):**
+- **Owner go-ahead: NOT given.** No `ssh thelab-claude` was made and nothing touched thelab. Prepared only:
+  `spikes/browser_egress/thelab_run.sh` (preflight with subnet-collision check, host facts incl. userns
+  sysctls read-only, before/after snapshots, `trap cleanup EXIT INT TERM`, `timeout 30m` per topology,
+  scrub of raw artefacts, removal of only images that did not exist before), the README's "thelab run"
+  section (exact commands, one-line abort), `FORAGE_SPIKE_HOST_PY` in `run_full.sh` (thelab needs no `uv`),
+  and `tests/spike_browser_egress/test_thelab_run.py`.
+- The gateway port list to show the owner: fixed 22, 80, 443, 2375, 2376, 8020 plus the host's `ss -ltnH`
+  listeners, which can only be enumerated on thelab (printed by the script before it starts).
+- Not pruned: BuildKit build cache (recorded only; the owner decides).

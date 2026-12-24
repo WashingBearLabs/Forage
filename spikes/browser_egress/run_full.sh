@@ -22,6 +22,8 @@ mkdir -p "$SPIKE/out"
 : > "$SUMMARY"
 say() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 
+# The host-side harness is stdlib-only; thelab has no uv and sets FORAGE_SPIKE_HOST_PY="env PYTHONPATH=. python3".
+HOST_PY=${FORAGE_SPIKE_HOST_PY:-uv run python}
 export FORAGE_SPIKE_DOCKER_VERSION
 FORAGE_SPIKE_DOCKER_VERSION=$(docker version --format '{{.Server.Version}}')
 
@@ -96,7 +98,7 @@ for MODE in on off; do
   compose exec -T browser python3 -m spikes.browser_egress.sandbox_check 2>&1 | tee -a "$SUMMARY"
   if [ "$MODE" = on ]; then
     say "== container cases topology $TOPO"
-    uv run python -m spikes.browser_egress.container_cases "$TOPO" 2>&1 | tee -a "$SUMMARY"
+    $HOST_PY -m spikes.browser_egress.container_cases "$TOPO" 2>&1 | tee -a "$SUMMARY"
     say "exit=${PIPESTATUS[0]}"
     say "proxy allow=$(grep -c ' allow ' "$OUT/proxy/proxy.log" 2>/dev/null) refuse=$(grep -c ' refuse ' "$OUT/proxy/proxy.log" 2>/dev/null)"
   fi

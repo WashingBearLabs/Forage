@@ -298,3 +298,50 @@ The seven cases are `canary_core.CONTAINER_CASES`. `dns-embedded` is
 or `note:dns-embedded:withheld-query-egress-unmeasured` and never `ok`.
 `gateway-ports` reports an RST (from the capture or the probe) as
 `note:gateway-ports:gateway-answers`.
+
+## thelab run (US-010)
+
+Real Linux Docker, run only after the owner's go-ahead **in the session**, each
+run, with the gateway port list shown: the fixed ports 22, 80, 443, 2375, 2376,
+8020 plus the host's listening TCP ports, enumerated on the host by
+`ss -ltnH` (numbers only; `thelab_run.sh` prints them in its report before it
+starts the topologies). The 2026-12-23 execution run had **no** approval, so
+nothing here has touched thelab.
+
+`thelab_run.sh <tag>` does the whole run from `~/forage-spike`:
+
+1. Preflight: docker, compose and python3 present; none of the five spike
+   subnets (172.30.10/20/30/40/31.0/24) overlaps an existing Docker network.
+2. Host facts: engine, kernel, architecture, the user-namespace sysctls (read
+   only, never changed), host listener ports.
+3. Snapshot `docker ps -a`, `network ls`, `image ls -a`, `volume ls` (stable
+   columns only) and `iptables-save | sha256sum` (plain read; if it is not
+   readable the report says `not compared`, never `match`).
+4. `timeout 30m run_full.sh A <tag>`, then `... B <tag>` (the same script as
+   the Docker Desktop run; `FORAGE_SPIKE_HOST_PY` makes its host-side harness
+   use the host's `python3`, so thelab needs no `uv`).
+5. Tear down, remove the raw artefacts (observer capture, NetLog, proxy log),
+   remove images that did not exist before the run, spike networks and
+   volumes, snapshot again and compare. `trap cleanup EXIT INT TERM` does the
+   same if the run is interrupted. Summaries and the report stay.
+
+Commands (each needs the go-ahead; nothing is run outside `~/forage-spike`):
+
+```bash
+# from the repo root, on the workstation:
+tar czf - url_validator.py spikes/__init__.py spikes/browser_egress \
+  --exclude='spikes/browser_egress/out' --exclude='__pycache__' \
+  | ssh thelab-claude 'mkdir -p ~/forage-spike && tar xzf - -C ~/forage-spike'
+ssh thelab-claude 'cd ~/forage-spike && nohup spikes/browser_egress/thelab_run.sh tl1 > thelab-tl1.log 2>&1 &'
+# when it reports done (poll `tail thelab-tl1.log`):
+ssh thelab-claude 'cd ~/forage-spike && cat spikes/browser_egress/out/tl1.thelab-report.txt spikes/browser_egress/out/tl1-A.summary.txt spikes/browser_egress/out/tl1-B.summary.txt'
+# after the results are copied into RESULTS.md:
+ssh thelab-claude 'rm -rf ~/forage-spike ~/forage-spike.* ~/thelab-tl1.log; docker builder du 2>/dev/null | tail -1'
+```
+
+**Abort, one line, any time:** `docker compose -p forage-spike down -v`
+(topology B's project is `forage-spike-none`; the EXIT trap tears both down).
+
+Not covered by the snapshots: BuildKit's build cache. The run does not prune it
+(a prune could not tell the spike's layers from anyone else's); the report
+records its size and the owner decides.
