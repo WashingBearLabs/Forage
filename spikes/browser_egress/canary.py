@@ -620,7 +620,10 @@ def probes_for(browser: Browser, settings: Settings) -> dict[str, Probe]:
                     with contextlib.suppress(Exception):
                         body = cast("dict[str, Any]", json.loads(await response.text()))
                         target = str(body.get("webSocketDebuggerUrl") or ws)
-                state["ws"] = str(await page.evaluate(WEBSOCKET_JS, target))
+                # A refused navigation leaves the tab on an error page, where
+                # evaluate() raises: that is "no WebSocket opened", not a crash.
+                with contextlib.suppress(Exception):
+                    state["ws"] = str(await page.evaluate(WEBSOCKET_JS, target))
 
             run = await in_page(browser, action)
             attempted = run.requests > 0

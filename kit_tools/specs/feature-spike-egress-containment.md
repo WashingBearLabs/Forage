@@ -791,6 +791,20 @@ the before/after snapshots match.
 - Controls require IPv4 success only and print an `ipv6-unproven` note otherwise (Docker's
   default bridge has no IPv6). Not run live: US-009/US-010.
 
+**US-009 (Docker Desktop run, 2026-12-23):**
+- `spikes/browser_egress/run_full.sh A|B <tag>` is one complete run (build, sandbox check and
+  negative control, per flag mode a fresh project + WebRTC control + canary, container cases on the
+  flags-on project, proxy counts); it tears down on exit. US-010 reuses it. An idle browser has no
+  renderer, so it runs `attach_smoke` before every `sandbox_check`.
+- `canary.py`'s `websocket_case` suppresses `page.evaluate` failing on a refused navigation's
+  error page (was `fail:own-control-ip:error:Error`).
+- Findings (both in `RESULTS.md` with analysis): `fail:cdp-loopback:readable` in A **and** B (a page
+  reaches loopback DevTools and opens the browser WebSocket; close with `--remote-debugging-pipe`)
+  and `fail:webrtc-stun:datagram-left` in A only (mDNS multicast on the internal bridge; B closes it).
+- Cleanup verified: no `forage-spike*` container, image, network or volume left; `out/` emptied.
+  `test_the_sandbox_off_switch_appears_only_in_the_negative_control_constant` scans `spikes/`
+  recursively and fails while a negative-control NetLog sits in `out/` — delete `out/` first.
+
 ### Research Findings
 
 **Decision:** The proxy reuses `url_validator.validate_url` with a path-free URL and connects to the IP
