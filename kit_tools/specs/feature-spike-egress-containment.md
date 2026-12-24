@@ -356,19 +356,19 @@ relays and the proxy; the sandbox check prints `ok:sandbox-on`.
   (`network_mode: none`, volume membership exactly as above, no `networks:` on the browser).
 
 **Acceptance Criteria:**
-- [ ] The browser in `compose.none.yml` has `network_mode: none` and the US-003 hardening;
+- [x] The browser in `compose.none.yml` has `network_mode: none` and the US-003 hardening;
       `netns_check.py` prints `ok:only-lo`
-- [ ] Volume membership is exactly `proxy-sock` {browser, proxy}, `cdp-sock` {browser, CDP clients},
+- [x] Volume membership is exactly `proxy-sock` {browser, proxy}, `cdp-sock` {browser, CDP clients},
       `registry-sock` {controller, proxy}, pinned by a test
-- [ ] The browser container's entrypoint starts `relay.py` (browser side) before Chromium, the CDP
+- [x] The browser container's entrypoint starts `relay.py` (browser side) before Chromium, the CDP
       client starts it in client mode, and each socket's mode and owner are recorded
-- [ ] Through the relays, `attach_smoke.py` loads the positive-control page via the proxy
-- [ ] `sandbox_check.py` prints `ok:sandbox-on` in this topology
-- [ ] Hermetic tests cover the relay, `netns_check` and the compose pins
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Through the relays, `attach_smoke.py` loads the positive-control page via the proxy
+- [x] `sandbox_check.py` prints `ok:sandbox-on` in this topology
+- [x] Hermetic tests cover the relay, `netns_check` and the compose pins
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-005: Canary core — registry, vocabulary, decision rule, exit
 
