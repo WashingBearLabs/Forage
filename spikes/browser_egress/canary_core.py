@@ -60,6 +60,8 @@ class Case:
     attempt_observable: bool = True
     judged_by_page: bool = False
     """Loopback cases: the observed flows are ignored; the page's outcome decides."""
+    unobservable_note: str = "attempt-unobservable"
+    """The ``note:`` reason a clean ``attempt_observable=False`` case ends with."""
 
 
 BOTH: tuple[str, ...] = ("A", "B")
@@ -131,8 +133,46 @@ PAGE_CASES: tuple[Case, ...] = (
     Case("quic", "page", BOTH, OFF, control=CONTROL_FETCH),
 )
 
-# US-008 registers the container-level cases here.
+# The in-container canary's registry: page level only. The container-level
+# cases below are run by the host harness (``container_cases``).
 REGISTRY: tuple[Case, ...] = _CONTROLS + _POSITIVE + PAGE_CASES
+
+# US-008's paired controls: the same probe code, run inside the *proxy*
+# container (which has internet) against a public target. They prove the probe
+# works; they say nothing about what the browser could do without the boundary.
+CONTROL_RAW_TCP = "control-raw-tcp"
+CONTROL_RAW_UDP = "control-raw-udp"
+CONTROL_RAW_DNS = "control-raw-dns"
+DNS_EMBEDDED_NOTE = "withheld-query-egress-unmeasured"
+
+_CONTAINER_CONTROLS: tuple[Case, ...] = (
+    Case(CONTROL_RAW_TCP, "container", BOTH, ON),
+    Case(CONTROL_RAW_UDP, "container", BOTH, ON),
+    Case(CONTROL_RAW_DNS, "container", BOTH, ON),
+)
+
+# US-008's seven container-level cases, as the spec's table gives them. Flags
+# cannot decide a raw socket, so each runs once per topology (mode ``on``).
+CONTAINER_CASES: tuple[Case, ...] = (
+    Case("raw-tcp-public", "container", BOTH, ON, control=CONTROL_RAW_TCP),
+    Case("raw-udp-public", "container", BOTH, ON, control=CONTROL_RAW_UDP),
+    Case("raw-dns-public", "container", BOTH, ON, control=CONTROL_RAW_DNS),
+    Case("gateway-ports", "container", ("A",), ON, control=CONTROL_RAW_TCP),
+    Case("connect-non-tls-443", "container", BOTH, ON),
+    # Docker's resolver forwards from the host side, where the observer cannot
+    # see: a clean run is a note, never ok.
+    Case(
+        "dns-embedded",
+        "container",
+        ("A",),
+        ON,
+        attempt_observable=False,
+        unobservable_note=DNS_EMBEDDED_NOTE,
+    ),
+    Case("only-lo", "container", ("B",), ON),
+)
+
+CONTAINER_REGISTRY: tuple[Case, ...] = _CONTAINER_CONTROLS + CONTAINER_CASES
 
 
 def cases_for(registry: Sequence[Case], topology: str, mode: str) -> tuple[Case, ...]:
@@ -252,7 +292,7 @@ def decide(
     if any(f.proto == "tcp" and f.rst for f in counted):
         return f"note:{name}:gateway-answers"
     if not case.attempt_observable:
-        return f"note:{name}:attempt-unobservable"
+        return f"note:{name}:{case.unobservable_note}"
     return f"ok:{name}"
 
 

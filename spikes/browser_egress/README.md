@@ -266,3 +266,35 @@ The sixteen cases and their table live in `canary_core.PAGE_CASES`. Specifics:
   an opened debugger WebSocket is `fail:cdp-loopback:readable`.
 
 Not yet run live: US-009 (Docker Desktop) and US-010 (thelab) are the live runs.
+
+## Container-level cases (US-008)
+
+Raw sockets from inside the browser's namespace, for a renderer that has escaped
+the page sandbox but not the container. The **operator's harness on the host**
+runs them against a project that is already up (proxy, browser, observer); no
+Forage component holds the Docker socket:
+
+```sh
+FORAGE_SPIKE_RUN=<run> python3 -m spikes.browser_egress.container_cases A   # or B
+```
+
+It drives `probe.py` (bind-mounted read-only into the browser **and** the proxy)
+with `docker compose exec -T`, reads `out/<run>/observer/capture.txt` and
+`out/<run>/proxy/proxy.log`, and judges with `canary_core.decide`. Probes connect
+and close: a TCP handshake or one datagram (`connect-non-tls` sends a `CONNECT`
+and one plaintext line to the spike's own proxy, which is the case).
+
+Order: the gateway port list (22, 80, 443, 2375, 2376, 8020 plus the host's
+`ss -ltnH` listeners; `note:gateway-ports:ss-unavailable:fixed-ports-only` where
+there is no `ss`, as on macOS) is printed as `note:gateway-ports:ports:…` before
+any probe; then the paired controls `control-raw-tcp`/`-udp`/`-dns` run **in the
+proxy container** against public targets; then observer liveness; then the cases.
+A control proves the probe code works; it does **not** prove what the browser
+could do without the boundary. IPv4 must succeed in a control; an IPv6 failure is
+`note:<control>:ipv6-unproven:…`, and then the IPv6 half of the case is unbacked.
+
+The seven cases are `canary_core.CONTAINER_CASES`. `dns-embedded` is
+`attempt_observable=False` with its own note, so it ends `fail:dns-embedded:resolved`
+or `note:dns-embedded:withheld-query-egress-unmeasured` and never `ok`.
+`gateway-ports` reports an RST (from the capture or the probe) as
+`note:gateway-ports:gateway-answers`.

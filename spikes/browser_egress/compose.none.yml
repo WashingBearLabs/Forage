@@ -44,6 +44,7 @@ services:
       SPIKE_PROXY_LOG: /out/proxy.log
     volumes:
       - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
+      - ./probe.py:/probe/probe.py:ro  # US-008's paired controls
       - proxy-sock:/run/forage/proxy-sock
       - registry-sock:/run/forage/registry-sock
     networks:

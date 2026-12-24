@@ -776,6 +776,21 @@ the before/after snapshots match.
 
 ## Refinement Notes
 
+### US-008 (container-level cases)
+
+- The container cases live in `canary_core.CONTAINER_REGISTRY` (three paired controls plus
+  the seven table cases), **not** in `REGISTRY`: the in-container canary has no Docker
+  socket, so the host harness `container_cases.py` runs them and `REGISTRY` stays the
+  page canary's expected set. Each runs once per topology (mode `on`): flags cannot decide
+  a raw socket.
+- `Case.unobservable_note` (default `attempt-unobservable`) lets `dns-embedded` end with
+  `withheld-query-egress-unmeasured` through `decide` itself, so "never `ok`" comes from
+  `attempt_observable=False`, not from a post-processing rewrite.
+- `connect-non-tls-443` and `dns-embedded` have no paired control (the hints list controls
+  for TCP 443, UDP and DNS only); `gateway-ports` pairs with `control-raw-tcp`.
+- Controls require IPv4 success only and print an `ipv6-unproven` note otherwise (Docker's
+  default bridge has no IPv6). Not run live: US-009/US-010.
+
 ### Research Findings
 
 **Decision:** The proxy reuses `url_validator.validate_url` with a path-free URL and connects to the IP
