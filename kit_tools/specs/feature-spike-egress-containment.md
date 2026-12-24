@@ -201,29 +201,29 @@ its closed token and nothing sensitive is logged.
   non-root user.
 
 **Acceptance Criteria:**
-- [ ] `CONNECT` to an allowlisted host connects to the IP `validate_url` returned, never a fresh
+- [x] `CONNECT` to an allowlisted host connects to the IP `validate_url` returned, never a fresh
       resolution (asserted with a resolver that answers differently on a second call)
-- [ ] Private, loopback, link-local (incl. `169.254.169.254`), blocklisted, non-allowlisted,
+- [x] Private, loopback, link-local (incl. `169.254.169.254`), blocklisted, non-allowlisted,
       unresolvable and non-80/443 destinations are refused with `private_ip`, `blocklisted`,
       `not_allowlisted`, `dns_failure` and `bad_port` respectively, mapped by exception type
-- [ ] Host spellings are refused or canonicalised safely: IPv6 literal (`[::1]`), IPv4-mapped IPv6
+- [x] Host spellings are refused or canonicalised safely: IPv6 literal (`[::1]`), IPv4-mapped IPv6
       (`[::ffff:127.0.0.1]`), numeric IPv4 forms (`2130706433`, `0x7f.1`), userinfo
       (`user@127.0.0.1`), trailing dot, and an IDN that canonicalises to a blocklisted name
-- [ ] An empty or unparsable allowlist refuses every request with `allowlist_invalid`; a subdomain of
+- [x] An empty or unparsable allowlist refuses every request with `allowlist_invalid`; a subdomain of
       an allowlisted name is refused (exact match)
-- [ ] A `CONNECT …:443` whose first client byte is not `0x16` is refused with `not_tls` before any
+- [x] A `CONNECT …:443` whose first client byte is not `0x16` is refused with `not_tls` before any
       upstream connection is opened
-- [ ] Absolute-form HTTP requests get the same checks as `CONNECT`
-- [ ] Each bound above is enforced and mapped to its token
-- [ ] A test feeds a URL with a path and query, a `Proxy-Authorization` header and a failing
+- [x] Absolute-form HTTP requests get the same checks as `CONNECT`
+- [x] Each bound above is enforced and mapped to its token
+- [x] A test feeds a URL with a path and query, a `Proxy-Authorization` header and a failing
       validation, and asserts none of the URL, the header value or the exception text appears in any
       log record at the root logger
-- [ ] The TCP listener binds only `SPIKE_PROXY_BIND`, the unix listener serves the same handler, and
+- [x] The TCP listener binds only `SPIKE_PROXY_BIND`, the unix listener serves the same handler, and
       the background listener refuses everything with `background` (all asserted)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-003: Browser image, launcher and sandbox check (topology A)
 
