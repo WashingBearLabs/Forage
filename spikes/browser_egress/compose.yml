@@ -1,0 +1,99 @@
+# Topology A for the browser-egress spike (throwaway): internal bridge networks.
+#   docker compose -p forage-spike -f spikes/browser_egress/compose.yml up -d --build
+#   docker compose -p forage-spike -f spikes/browser_egress/compose.yml exec browser \
+#       python3 -m spikes.browser_egress.sandbox_check
+#   docker compose -p forage-spike -f spikes/browser_egress/compose.yml run --rm attach_smoke
+# Negative control: FORAGE_SPIKE_BROWSER_ARGS=--no-sandbox-negative-control ... up -d
+# Fixed subnets 172.30.{10,20,30}.0/24 were chosen after `docker network ls` on
+# the run host showed only 172.17-172.22 in use (README records each host).
+# No Forage API container anywhere: the real API binds 0.0.0.0:8020.
+name: forage-spike
+
+x-hardening: &hardening
+  pids_limit: 512
+  mem_limit: 2g
+  cpus: 2
+  cap_drop: [ALL]
+  read_only: true
+  init: true
+
+x-browser-security: &browser-security
+  security_opt:
+    - seccomp=./chromium-seccomp.json
+    - no-new-privileges:true
+
+services:
+  proxy:
+    <<: *hardening
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/proxy.Dockerfile
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPIKE_PROXY_BIND: "172.30.10.2:3128"
+      SPIKE_ALLOWLIST: "${FORAGE_SPIKE_ALLOWLIST:-example.com}"
+    networks:
+      egress:
+        ipv4_address: 172.30.10.2
+      outside: {}
+
+  browser:
+    <<: [*hardening, *browser-security]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/browser.Dockerfile
+    user: "1001:1001"
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_PROXY: "http://172.30.10.2:3128"
+      FORAGE_SPIKE_CDP_BIND: "172.30.20.10:9222"
+      FORAGE_SPIKE_BROWSER_ARGS: "${FORAGE_SPIKE_BROWSER_ARGS:-}"
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /home/pwuser:uid=1001,gid=1001,mode=0700
+    volumes:
+      - ./out:/out
+    networks:
+      egress:
+        ipv4_address: 172.30.10.10
+      control:
+        ipv4_address: 172.30.20.10
+    depends_on: [proxy]
+
+  attach_smoke:
+    <<: [*hardening, *browser-security]
+    profiles: [smoke]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/browser.Dockerfile
+    user: "1001:1001"
+    entrypoint: ["python3", "-m", "spikes.browser_egress.attach_smoke"]
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_CDP_URL: "http://172.30.20.10:9222"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /home/pwuser:uid=1001,gid=1001,mode=0700
+    networks:
+      control:
+        ipv4_address: 172.30.20.20
+    depends_on: [browser]
+
+networks:
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  control:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.20.0/24
+  outside:
+    ipam:
+      config:
+        - subnet: 172.30.30.0/24

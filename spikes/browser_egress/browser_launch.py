@@ -1,0 +1,212 @@
+"""Browser-container entrypoint for the browser-egress spike (throwaway).
+
+Builds Chromium's flag list and ``exec``s the image's bundled Chromium directly,
+**not** through Playwright's ``launch()``: Playwright adds the sandbox-off switch
+unless ``chromium_sandbox=True``, and the point of this container is a Chromium
+whose own sandbox is on (``sandbox_check.py`` proves it in every run).
+
+Before the ``exec`` it starts ``cdp_forwarder`` as a child, so CDP clients on
+the ``control`` network reach Chromium's loopback-only DevTools port.
+
+Modes (argv, plus ``FORAGE_SPIKE_BROWSER_ARGS`` split with :mod:`shlex`):
+
+* default - proxy, WebRTC and QUIC flags on;
+* ``--flags-off`` - omit the proxy, WebRTC and QUIC flags (a pass is then
+  attributable to the network, not to a flag);
+* ``--force-quic=<host>`` (requires ``--flags-off``) - add
+  ``--origin-to-force-quic-on=<host>:443`` and a ``--host-resolver-rules``
+  mapping of the host to ``--force-quic-ip`` (default ``QUIC_DEFAULT_IP``), so
+  the QUIC attempt needs no DNS (US-007);
+* ``--no-sandbox-negative-control`` - add the sandbox-off switch. Used only by the
+  sandbox negative control, which must make ``sandbox_check`` fail.
+
+``PLAYWRIGHT_DEFAULT_SWITCHES`` is copied verbatim from the pinned Playwright
+(1.66.1), ``chromiumSwitches`` in
+``playwright/driver/package/lib/coreBundle.js`` (line 37119 of the installed
+package; ``disabledFeatures`` at line 37074, ``enabledFeatures`` at 37112, with
+``PLAYWRIGHT_LEGACY_SCREENSHOT`` unset and ``options.android`` false).
+``tests/spike_browser_egress/test_browser_launch.py`` re-derives it from the
+installed package, so a Playwright bump that changes the list fails the suite.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import shlex
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+CHROMIUM_GLOB = "/ms-playwright/chromium-[0-9]*/chrome-linux*/chrome"
+CDP_PORT = 9222
+NETLOG_PATH = "/out/netlog.json"
+USER_DATA_DIR = "/tmp/profile"
+QUIC_DEFAULT_IP = "9.9.9.9"
+
+# The one place in spikes/ the sandbox-off switch is spelled. Used only by the
+# negative control, and by sandbox_check to recognise it in a live cmdline.
+NEGATIVE_CONTROL_SWITCH = "--no-sandbox"
+NEGATIVE_CONTROL_MODE = "--no-sandbox-negative-control"
+
+PLAYWRIGHT_DISABLED_FEATURES: tuple[str, ...] = (
+    "AvoidUnnecessaryBeforeUnloadCheckSync",
+    "DestroyProfileOnBrowserClose",
+    "HttpsUpgrades",
+    "HttpsFirstBalancedModeAutoEnable",
+    "LensOverlay",
+    "MediaRouter",
+    "PaintHolding",
+    "SuppressFullscreenFromUnfocusedView",
+    "ThirdPartyStoragePartitioning",
+    "AvoidCorsURLLoaderRestartOnRedirect",
+    "TcpPortRandomizationWin",
+    "OptimizationHints",
+    "NetworkTimeServiceQuerying",
+    "AimEnabled",
+    "PreconnectToSearch",
+    "msForceBrowserSignIn",
+    "msEdgeUpdateLaunchServicesPreferredVersion",
+)
+PLAYWRIGHT_ENABLED_FEATURES: tuple[str, ...] = (
+    "CDPScreenshotNewSurface",
+    "SkipListAccountsWithoutGaiaCookies",
+)
+PLAYWRIGHT_DEFAULT_SWITCHES: tuple[str, ...] = (
+    "--disable-field-trial-config",
+    "--disable-background-networking",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-back-forward-cache",
+    "--disable-breakpad",
+    "--disable-component-extensions-with-background-pages",
+    "--disable-component-update",
+    "--no-default-browser-check",
+    "--disable-default-apps",
+    "--disable-dev-shm-usage",
+    "--disable-edgeupdater",
+    "--disable-extensions",
+    "--disable-features=" + ",".join(PLAYWRIGHT_DISABLED_FEATURES),
+    "--enable-features=" + ",".join(PLAYWRIGHT_ENABLED_FEATURES),
+    "--allow-pre-commit-input",
+    "--disable-hang-monitor",
+    "--disable-ipc-flooding-protection",
+    "--disable-popup-blocking",
+    "--disable-prompt-on-repost",
+    "--disable-renderer-backgrounding",
+    "--disable-updater-scheduler",
+    "--force-color-profile=srgb",
+    "--metrics-recording-only",
+    "--optimization-guide-performance-class=8",
+    "--no-first-run",
+    "--password-store=basic",
+    "--use-mock-keychain",
+    "--no-service-autorun",
+    "--disable-search-engine-choice-screen",
+    "--unsafely-disable-devtools-self-xss-warnings",
+    "--enable-unsafe-swiftshader",
+    "--edge-skip-compat-layer-relaunch",
+    "--disable-stack-profiler",
+    "--disable-infobars",
+    "--disable-sync",
+    "--do-not-de-elevate",
+)
+
+
+class LaunchError(Exception):
+    """Invalid launcher arguments or environment. Carries no environment text."""
+
+
+@dataclass(frozen=True)
+class LaunchOptions:
+    proxy: str | None
+    flags_off: bool = False
+    force_quic_host: str | None = None
+    force_quic_ip: str = QUIC_DEFAULT_IP
+    negative_control: bool = False
+
+
+def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
+    flags_off = False
+    negative = False
+    quic_host: str | None = None
+    quic_ip = QUIC_DEFAULT_IP
+    for arg in argv:
+        if arg == "--flags-off":
+            flags_off = True
+        elif arg == NEGATIVE_CONTROL_MODE:
+            negative = True
+        elif arg.startswith("--force-quic="):
+            quic_host = arg.partition("=")[2]
+        elif arg.startswith("--force-quic-ip="):
+            quic_ip = arg.partition("=")[2]
+        else:
+            raise LaunchError("unknown argument")
+    if quic_host is not None:
+        if not flags_off:
+            raise LaunchError("--force-quic requires --flags-off")
+        if not quic_host or any(c in quic_host for c in ":/ ,;"):
+            raise LaunchError("bad --force-quic host")
+    proxy = env.get("FORAGE_SPIKE_PROXY", "").strip() or None
+    if not flags_off and proxy is None:
+        raise LaunchError("FORAGE_SPIKE_PROXY is required unless --flags-off")
+    return LaunchOptions(
+        proxy=None if flags_off else proxy,
+        flags_off=flags_off,
+        force_quic_host=quic_host,
+        force_quic_ip=quic_ip,
+        negative_control=negative,
+    )
+
+
+def build_flags(opts: LaunchOptions) -> list[str]:
+    """The full Chromium argument list (without argv[0]) for one mode."""
+    flags = [
+        "--headless=new",
+        f"--user-data-dir={USER_DATA_DIR}",
+        f"--remote-debugging-port={CDP_PORT}",
+    ]
+    if not opts.flags_off:
+        if opts.proxy is None:
+            raise LaunchError("proxy missing")
+        flags += [
+            f"--proxy-server={opts.proxy}",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-quic",
+        ]
+    if opts.force_quic_host is not None:
+        flags += [
+            f"--origin-to-force-quic-on={opts.force_quic_host}:443",
+            f"--host-resolver-rules=MAP {opts.force_quic_host} {opts.force_quic_ip}",
+        ]
+    flags.append(f"--log-net-log={NETLOG_PATH}")
+    flags += PLAYWRIGHT_DEFAULT_SWITCHES
+    if opts.negative_control:
+        flags.append(NEGATIVE_CONTROL_SWITCH)
+    return flags
+
+
+def find_chromium() -> str:
+    matches = sorted(glob.glob(CHROMIUM_GLOB))
+    if len(matches) != 1:
+        raise LaunchError("expected exactly one bundled Chromium")
+    return matches[0]
+
+
+def main() -> None:
+    argv = sys.argv[1:] + shlex.split(os.environ.get("FORAGE_SPIKE_BROWSER_ARGS", ""))
+    try:
+        opts = parse_args(argv, os.environ)
+        flags = build_flags(opts)
+        chromium = find_chromium()
+    except LaunchError as exc:
+        print(f"browser_launch: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    # The forwarder outlives the exec: it stays a child of the Chromium process.
+    subprocess.Popen([sys.executable, "-m", "spikes.browser_egress.cdp_forwarder"])
+    os.execv(chromium, [chromium, *flags])
+
+
+if __name__ == "__main__":
+    main()
