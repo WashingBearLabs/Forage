@@ -18,35 +18,51 @@ updated: 2026-12-23
 
 ## Overview
 
-Spec 1 proves (or disproves) that the browser has one way out. This spec answers the three questions
-the T4.x epics need next:
+Spec 1 measures whether the browser has one way out, in two topologies. This spec answers the
+three questions the T4.x epics need next:
 
-- **Q2 — control.** Forage must drive Chromium without holding the raw Docker socket, which is root
-  on the host. The candidate built in full is a **long-lived browser service** that a controller
-  drives over CDP (or Playwright's browser-server protocol) on the `control` network, which the
-  Forage API is not on. The alternative, **per-session containers** started through a restricted
-  launcher, is measured lightly.
-- **Q3 — session identity.** A forward proxy sees `CONNECT host:port` and nothing else. The
-  candidate is a **per-session proxy credential**: each browser context authenticates to the proxy
-  with its own random credential, and the proxy maps credential → session → policy.
-- **Q4 — packaging.** With both halves built, recommend how the proxy, the browser and the
-  controller are packaged and deployed.
+- **Q2 — control and isolation.** Forage must drive Chromium without holding the raw Docker socket,
+  which is root on the host. Two questions sit inside it: *what is the isolation unit per session*,
+  and *how does Forage control it*. This spec measures the ladder: **context per session** in one
+  long-lived browser (built in full), **process per session** in one browser container (measured),
+  and **container per session** through a launcher (measured lightly, Docker Desktop only).
+  Cross-session isolation is the property most likely to decide it, so it is analysed explicitly.
+- **Q3 — session identity.** A forward proxy sees `CONNECT host:port` and nothing else. Two
+  candidates are measured side by side: a **per-session proxy credential** and a **per-session proxy
+  port**. Validation established how credentials behave: Chromium sends a context's first request
+  **without** credentials and retries after a `407` carrying `Proxy-Authenticate`, answered by
+  Playwright over CDP; a WebSocket opened first in a fresh context is never retried; and the split
+  between challenged and refused requests varies between runs when Chromium is launched directly.
+  Port identity has no challenge round (a WebSocket-first connection works).
+- **Q4 — packaging.** With the pieces measured, recommend how the proxy, browser and controller are
+  packaged and where the controller runs.
 
-It ends with the findings record that the T4.1, T4.3, T4.4 and T4.6 epics are planned from.
+It ends with the findings record the T4.1, T4.3, T4.4 and T4.6 epics are planned from.
+
+**Wiring** (on top of spec 1): the controller joins `control` (topology A) or the `cdp-sock` volume
+(topology B) to reach CDP, and reaches the proxy's **registration socket** on the `registry-sock`
+volume, which only the controller and proxy mount, in **both** topologies. The browser never mounts
+`registry-sock`. The controller runs with spec 1's standard hardening (non-root, `cap_drop: [ALL]`,
+`no-new-privileges`, resource limits).
+
+**Story order.** US-001 (controller, context per session) → US-002 (credentials and registration)
+→ US-003 (port per session) → US-004 (process per session) → US-005 (container per session) →
+US-006 (findings).
 
 ## Goals
 
-- A controller on `control` renders an allowlisted page and returns its accessibility-tree text,
-  with the controller listening on no port the browser can reach (canary case from spec 1 stays
-  `ok:`)
-- Two concurrent sessions with different allowlists are enforced independently: zero requests
-  allowed for a session outside its own allowlist across the test run
-- A session's proxy credential appears in no log line and cannot be used after its context closes
-- Measured and recorded: browser-service idle memory, memory per additional context, context
-  creation time, first-render latency for the positive-control page; and for per-session containers,
-  cold-start time and memory per container
-- `docs/spikes/browser-egress.md` gives one recommendation for each of Q1–Q4 with the measurements
-  behind it, and names the change each one makes to T4.1, T4.3, T4.4 and T4.6
+- The controller renders an allowlisted page in a fresh context and returns its accessibility-tree
+  text, listening on no socket the browser can reach
+- Two concurrent sessions with different allowlists: the set of allowed (session, host) pairs equals
+  the expected set exactly, zero allowed requests outside a session's own allowlist, each session's
+  `refuse` count and the run's total `challenge` count equal the expected values
+- No credential or registration key appears in any log line, results file or artefact kept after a
+  run; a credential or port stops working the moment its session is revoked or its lease lapses,
+  including tunnels already open
+- Measured for each rung of the isolation ladder: idle memory, memory per extra session,
+  session-creation time, first-render latency; plus image sizes and the controller's client footprint
+- `docs/spikes/browser-egress.md` gives one recommendation for each of Q1–Q4 with the measurement
+  behind it and the alternative that lost, and names the change each makes to T4.1, T4.3, T4.4 and T4.6
 
 ## User Stories
 
@@ -54,140 +70,275 @@ It ends with the findings record that the T4.1, T4.3, T4.4 and T4.6 epics are pl
 
 **Priority:** P1
 
-**Description:** As the planner of T4.4, I want a controller that drives a long-lived Chromium over
-the control network so that we know whether this control model works without the Docker socket and
-without giving the browser a route to its controller.
+**Description:** As the planner of T4.4, I want a controller that drives one long-lived Chromium over
+CDP, a context per session, so that we know whether this control model works without the Docker
+socket and without giving the browser a route to its controller.
 
-**Independent Test:** Running the controller against the spec 1 topology renders the
-positive-control page in a fresh context, prints its accessibility-tree text length and timings, and
-spec 1's "reach the controller" canary case stays `ok:`.
+**Independent Test:** The controller renders the positive-control page in a fresh context in both
+topologies and prints its accessibility-tree text length and timings; spec 1's `cdp-loopback` case is
+recorded for this setup.
 
 **Implementation Hints:**
-- Replace spec 1's controller placeholder in `spikes/browser-egress/compose.yml` with
-  `spikes/browser-egress/controller.py`. The controller **connects out** to the browser; it binds no
-  listening socket on `control`.
-- Two ways to expose the browser to the controller; try the first, fall back to the second, record
-  which worked and why:
-  1. Chromium's remote-debugging endpoint on the `control` interface, used with
-     `playwright.chromium.connect_over_cdp(...)`. Recent Chromium releases restrict remote debugging
-     (non-default `--user-data-dir` required, and the endpoint checks the `Host` header); verify the
-     behaviour of the pinned version rather than assuming it.
-  2. Playwright's browser server (`launch_server` / `playwright run-server`) in the browser
-     container, used with `playwright.chromium.connect(ws_endpoint)`.
-- Either endpoint is a full remote-control surface. Record who can reach it (only the controller, by
-  network membership) and whether a page inside the browser can reach it on loopback (Chromium sends
-  loopback direct; spec 1's loopback case covers port 9222 or the server port explicitly — add it if
-  missing).
-- Each request: `browser.new_context(...)`, open a page, navigate, read the accessibility tree
-  (`page.accessibility.snapshot()` or an `aria_snapshot` call — check the pinned Playwright API),
-  close the context. Assert cookies/storage from one context are absent in the next.
-- Measure with simple timers and `docker stats --no-stream`: idle service memory, memory with 1, 5
-  and 10 open contexts, context-creation time, first-render latency (median of 10). Record raw
-  numbers, platform and versions.
-- Hermetic tests cover the controller's pure parts (argument handling, result shaping, timing
-  aggregation); the live run is a script.
+- `spikes/browser_egress/controller.py`, a CLI the harness invokes inside the `controller` service
+  (`controller.Dockerfile` from the pinned Playwright base). It **connects out** with
+  `playwright.chromium.connect_over_cdp("http://<browser control IP>:<forwarder port>")` in topology
+  A, or through spec 1's client-side relay to `cdp.sock` in B. Verified: Chromium ignores
+  `--remote-debugging-address` and binds `127.0.0.1`, so the spec 1 forwarder is the path; Chromium
+  rejects a name `Host` header, so connect by IP; `--remote-allow-origins=*` is never set; Playwright
+  answered 407 challenges through a TCP forwarder on loopback (the compose-network path is measured
+  here). Playwright's Python API has no `launch_server`.
+- The controller binds no listening socket.
+- Each request: `browser.new_context(...)` with ≤ 10 open contexts, open a page, navigate, read the
+  accessibility tree with `page.locator("body").aria_snapshot()` (`page.accessibility` is gone),
+  close the context. Assert cookies and `localStorage` from one context are absent from the next, and
+  that a popup opened by a page stays in its opener's context.
+- Context crash: the harness kills a renderer mid-render; the controller closes the context and the
+  next context starts clean. (Revocation of the crashed session's identity is US-002.)
+- **Background traffic:** with spec 1's background-networking switches on, record every destination
+  Chromium contacts that no page asked for, per topology. (Without the switches, validation saw
+  `update.googleapis.com`, `www.google.com` and `clients2.google.com`.)
+- Measurements (median of 10 where timed; `docker stats --no-stream` for memory): idle service
+  memory; memory with 1, 5 and 10 contexts; context-creation time; first-render latency of the
+  positive-control page; compressed and uncompressed sizes of the browser, proxy and controller
+  images; the controller's resident memory and the installed size of the Playwright client.
+- Live runs on Docker Desktop, both topologies. A thelab run of the measurements is optional, with
+  the owner's go-ahead and spec 1 US-010's snapshot, trap and cleanup rules.
+- Hermetic tests in `tests/spike_browser_egress/test_controller.py`: argument handling, result
+  shaping (text length and timings, never page text), timing aggregation, the context bound.
 
 **Acceptance Criteria:**
 - [ ] The controller renders the positive-control page in a fresh context and prints the
-      accessibility-tree text length, context-creation time and render latency
-- [ ] The controller binds no listening socket on `control` (asserted by inspecting the container's
-      listening sockets in the run output), and spec 1's controller-reach canary case is `ok:`
-- [ ] The browser's control endpoint (CDP or browser server) is unreachable from a page loaded in the
-      browser, recorded as a canary token
-- [ ] Cookies and storage set in one context are absent from the next context
-- [ ] Memory (idle, 1/5/10 contexts) and latency measurements are recorded with platform and versions
-- [ ] Which endpoint was used, and why the other was not, is recorded in the Implementation Notes
+      accessibility-tree text length, context-creation time and render latency, in both topologies
+- [ ] The controller binds no listening socket (its listening sockets are recorded in the run output)
+- [ ] Spec 1's `cdp-loopback` case is run for this setup and its token recorded, naming the refusing
+      layer or `readable`
+- [ ] Cookies and `localStorage` from one context are absent from the next; a popup stays in its
+      opener's context
+- [ ] After a renderer is killed mid-render, the context is closed and the next context starts clean
+- [ ] Background destinations with the switches on are recorded per topology
+- [ ] Memory, latency, image-size and controller-footprint measurements are recorded with platform,
+      architecture and versions
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-002: Per-session proxy identity
+### US-002: Per-session proxy credentials and the registration channel
 
 **Priority:** P1
 
 **Description:** As the planner of T4.1 and T4.3, I want each browser context to identify itself to
-the proxy so that the proxy can apply that session's policy to every connection, including ones a
+the proxy so that the proxy applies that session's policy to every connection, including ones a
 page's scripts open.
 
-**Independent Test:** Two contexts open concurrently with different allowlists; a page in each
-requests both allowlisted hosts; the proxy allows each only its own, and the counts match exactly.
+**Independent Test:** Two contexts open concurrently with the allowlists in
+`tests/spike_browser_egress/fixtures/sessions.yaml`; each page requests both hosts; the allowed
+(session, host) set, each session's `refuse` count and the total `challenge` count equal the fixture.
 
 **Implementation Hints:**
-- Per-context proxy credentials: `browser.new_context(proxy={"server": ..., "username": <session-id>,
-  "password": <random secret>})`. Check the pinned Playwright/Chromium behaviour for per-context
-  proxies (some combinations required a launch-level proxy placeholder); record what was needed.
-- The proxy (spec 1 US-002) gains a credential table: on `CONNECT` or absolute-form requests, read
-  `Proxy-Authorization`, map it to a session, apply that session's allowlist; missing or unknown
-  credentials → `407` and `refuse reason=no_session`. Secrets are compared in constant time
-  (`hmac.compare_digest`) and **never logged**: log only a session id derived by the controller,
-  never the credential.
-- Revocation: when the controller closes a context it removes the credential; a reused credential is
-  refused with `refuse reason=session_closed`.
-- Cover every connection type a page can open and record which carry the credential: top-level
-  navigation, subresources, `fetch`/XHR, WebSocket, a service worker's fetches (service workers are
-  disabled in the topology; record that they are refused or never start), and a redirect to another
-  allowlisted host.
-- The controller-to-proxy channel for registering sessions is part of the finding: the spike may use
-  a shared in-process table or a small registration endpoint on a network the browser is **not** on.
-  Record the option chosen and the one T4.1/T4.3 should adopt (this is how policy travels from a
-  call to a session to a connection).
-- Hermetic tests: credential parsing, constant-time compare, unknown/closed credential handling,
-  and the never-logged rule (a test feeds a credential and asserts it appears in no log record).
+- Files: `spikes/browser_egress/proxy.py` (extended), `spikes/browser_egress/sessions.py` (the
+  session table, pure), `spikes/browser_egress/controller.py` (registration client), tests in
+  `tests/spike_browser_egress/test_sessions.py`.
+- **Credentials:** `browser.new_context(proxy={"server": <proxy>, "username": <opaque id>,
+  "password": <secret>})`; the id is random (`secrets.token_hex(8)`), the secret
+  `secrets.token_urlsafe(32)`. Verified with Playwright 1.66.1: credentials are carried on HTTPS
+  `CONNECT`, subresources, `fetch`, cross-host redirects and WebSocket (`CONNECT host:80`) after the
+  first challenge.
+- **Responses:** no `Proxy-Authorization` → `407` with `Proxy-Authenticate: Basic
+  realm="forage-spike"`, logged `challenge`. Unknown credential → `403` **without**
+  `Proxy-Authenticate`, `refuse reason=no_session`. Revoked or lapsed credential → `403` without the
+  header, `refuse reason=session_closed`. (A `407` with the header makes Chromium retry once and
+  double-logs; validated.)
+- **What is asserted exactly:** the set of allowed (session, host) pairs, per-session `refuse`
+  counts, and the **run-wide** `challenge` count (a challenge is logged before the proxy knows the
+  session, so it carries none). Exact per-line counts are asserted only for plain-HTTP requests.
+  Validation round 3: 60 runs (idle, under CPU load, with switches) gave identical results under
+  these assertions. Every case has a hard 10 s timeout: a context with **no** credential hangs rather
+  than failing (measured), while a wrong credential fails at once.
+- **Launch-level proxy and default context:** Chromium's launch-level `--proxy-server` points at the
+  proxy's **background** listener (spec 1 US-002), which refuses everything as `background`, so
+  traffic outside any session never appears as `challenge` lines. The controller never opens pages
+  in `browser.contexts[0]` (it uses the launch-level proxy). Measured: page traffic lands on its own
+  context's proxy; background traffic goes only to the launch-level proxy; Playwright commands
+  generate no proxy traffic; a `403` to `CONNECT` or plain HTTP is neither retried nor sent direct.
+- **WebSocket first:** a case opens a WebSocket as the first connection in a fresh context
+  (validation: 407, no retry, fails closed). Record it.
+- **Registration channel:** the proxy listens on `registry-sock/registry.sock` (both topologies; no
+  TCP listener), mounted only into the controller and proxy (pinned by spec 1 US-004's compose test
+  and a topology-A equivalent added here). Messages `register`, `renew`, `revoke`, each authenticated
+  with a per-run key: the harness generates `out/registry.key` (mode `0400`) and mounts it read-only
+  into the controller and proxy only, deleted at teardown; compared with `hmac.compare_digest` (as
+  `cache.py:960`). **Narrow-only:** a session's allowlist must be a subset of the global allowlist,
+  else `registration_widens`. Re-registering a live id → `session_exists`. Bounds: ≤ 64 live sessions,
+  ≤ 64 hosts per session, message ≤ 16 KiB.
+- **Lease:** each session has a 15-minute lease the controller renews; `revoke` or lapse removes the
+  credential **and closes that session's open tunnels** (validated: an open WebSocket gets close code
+  1006 and an in-flight fetch fails, no retry). Test the race: a `revoke` concurrent with a new
+  `CONNECT` must never yield an `allow` after the revoke is acknowledged.
+- **Crash revocation:** when US-001's crash path closes a context, the controller revokes its session.
+- **Logging:** extend spec 1's frozenset: `session=<id>` on `allow`/`refuse`, plus `challenge`,
+  `no_session`, `session_closed`, `registration_widens`, `session_exists`. Never the secret, the key or
+  the header. Model: `cache.py:369-374`, `tests/test_cache.py:660-676`, root logger.
+- **Sentinel sweep after each live run:** grep for every secret and the key across the proxy and
+  controller logs, compose logs, Chromium stderr and the NetLog (default capture mode); `DEBUG=pw:*`
+  is never enabled.
+- **Cross-session checks:** after context A closes and B opens, no connection is attributed to A; two
+  contexts using the same allowlisted host are attributed by credential; record what the launch-level
+  `--proxy-server` does for traffic outside any context.
+- **Residuals to record, not fix:** Basic credentials cross the `egress` network (or the relay) and
+  the CDP channel in cleartext; whether a page can observe its own credential (check `performance`
+  entries and error text).
+- Record per connection type whether the credential was carried: navigation, subresource,
+  `fetch`/XHR, WebSocket (first and later), service-worker fetches (expected disabled; record whether
+  they start), cross-host redirect, background traffic.
 
 **Acceptance Criteria:**
-- [ ] Two concurrent contexts with different allowlists: each is allowed only its own hosts; the
-      proxy's allow/refuse counts per session match the expected table exactly
-- [ ] Missing or unknown credentials get `407` and `no_session`; a credential used after its context
-      closed gets `session_closed`
-- [ ] The run records, per connection type (navigation, subresource, fetch/XHR, WebSocket, service
-      worker, cross-host redirect), whether it carried the session credential
-- [ ] No credential appears in any log line or in `RESULTS.md` (asserted by a hermetic test and by a
-      grep of the run output)
-- [ ] The session-registration channel used, and the one recommended for T4.1/T4.3, are recorded
+- [ ] `sessions.yaml` defines two sessions, their allowlists, the requests each page makes, the
+      expected allowed (session, host) set, per-session `refuse` counts and the total `challenge`
+      count; the live run matches all three, and plain-HTTP requests also match exact counts
+- [ ] Chromium's launch-level proxy is the background listener, the default context is never used,
+      and every case has a 10 s timeout
+- [ ] Missing credential → `407` with `Proxy-Authenticate` and `challenge`; unknown → `403` and
+      `no_session`; revoked or lapsed → `403` and `session_closed`, neither with the header
+- [ ] The WebSocket-first case is run and recorded
+- [ ] The registration socket exists only in the controller and proxy containers (compose pin plus a
+      live check that the path is absent in the browser); a message with a missing or wrong MAC is
+      refused (hermetic test); widening and duplicate registrations are refused
+- [ ] Revoke and lease lapse close open tunnels; the revoke/connect race test never allows after an
+      acknowledged revoke; a crashed context's session is revoked
+- [ ] Two contexts on the same host are attributed by credential; no connection is attributed to a
+      closed context
+- [ ] The run records, per connection type above, whether the credential was carried
+- [ ] The sentinel sweep finds no credential or key in any log or kept artefact (hermetic sentinel
+      test plus the live sweep)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-003: Measure per-session containers through a restricted launcher
+### US-003: Per-session proxy port, measured beside credentials
+
+**Priority:** P1
+
+**Description:** As the planner of T4.3, I want the port-per-session alternative measured on the same
+cases so that the identity mechanism is chosen with evidence.
+
+**Independent Test:** The `sessions.yaml` run repeated with a proxy port per session gives the same
+allowed (session, host) set with zero `challenge` lines, and the WebSocket-first case is recorded.
+
+**Implementation Hints:**
+- Files: `spikes/browser_egress/proxy.py` and `sessions.py` (extended), tests in
+  `tests/spike_browser_egress/test_session_ports.py`.
+- Topology A: on `register`, the proxy opens a listener on a port drawn at random from a configured
+  range on its `egress` address and returns it; the context uses `proxy={"server":
+  "http://<proxy>:<port>"}` with no credential. Ports are never reused within a run. Same bounds,
+  lease and tunnel closure as US-002.
+- Topology B: Chromium's proxy setting cannot use a unix socket, so the browser-side relay pre-opens a
+  fixed pool of 64 loopback ports, port `3200+N` → `proxy-sock/sess-N.sock`; `register` binds
+  session N to `sess-N.sock` on the proxy. Record whether the pool is practical.
+- Measure on the same cases as US-002: WebSocket-first, background traffic, connection types,
+  cross-session attribution, listener count and memory at 10 and 64 sessions.
+- **Port as capability:** a page in session A addresses session B's port and sweeps the configured
+  range (bounded to 64 ports): record what happens. Validation: such requests go through A's own
+  proxy (Playwright does not bypass the proxy for loopback) and are refused as private addresses —
+  confirm in both topologies.
+
+**Acceptance Criteria:**
+- [ ] The `sessions.yaml` run with a port per session produces the expected allowed (session, host) set
+      and no `challenge` lines
+- [ ] WebSocket-first, background traffic and every connection type from US-002 are recorded for this
+      mechanism
+- [ ] The cross-port and range-sweep cases are run and recorded in both topologies
+- [ ] Listener count and memory at 10 and 64 sessions, the port-selection range and the no-reuse rule
+      are recorded
+- [ ] Tests written/updated for new functionality (listener lifecycle, port allocation, revoke closes
+      tunnels, lease)
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-004: Process per session (the middle rung)
+
+**Priority:** P2
+
+**Description:** As the planner of T4.4, I want one Chromium process per session inside the browser
+container measured so that the isolation ladder has its middle rung.
+
+**Independent Test:** `spikes/browser_egress/measure_processes.py` starts N Chromium processes in one
+browser container through `browser_launch.py --session N`, renders the positive-control page in each,
+and records start time, memory per process, the sandbox check per process and the same-uid checks.
+
+**Implementation Hints:**
+- This story adds the `--session N` mode to `browser_launch.py` (profile dir, debug port and
+  optionally a per-process `--proxy-server`).
+- **Not `playwright run-server`:** in its default mode it drops the client's `chromiumSandbox` and
+  always passes `--no-sandbox`; with `--unsafe` anyone on `control` can pass arbitrary arguments and
+  an executable path (validated). Processes are started by the harness with `browser_launch.py
+  --session N` (profile dir `/tmp/profile-N`, debug port `9222+N`, the same flags and background
+  switches), exposed by spec 1's forwarder or relay. A production version needs a spawner the
+  controller can ask; count that service in the findings as part of this rung's cost.
+- Each process can have its **own** `--proxy-server` (a port or socket per session), which gives
+  identity without credentials; record it as an option for US-006.
+- Measure: start to first render (median of 5); memory per process at 1, 5 and 10; `sandbox_check.py`
+  per process.
+- **Same-uid checks:** can a process of session A read session B's `/proc/<pid>/environ`,
+  `/proc/<pid>/mem` (ptrace scope) or profile directory? Can a page in session A reach B's debug port
+  on loopback (extend `cdp-loopback` to every `9222+N`)? Record each.
+- A network namespace per process needs `CAP_SYS_ADMIN` or userns networking tools, which conflicts
+  with `cap_drop: [ALL]`: recorded as considered and rejected.
+- Docker Desktop only. Pure parts unit-tested in `tests/spike_browser_egress/test_measure_processes.py`:
+  port/profile allocation and timing aggregation.
+
+**Acceptance Criteria:**
+- [ ] N processes each render the positive-control page; start time (median of 5) and memory at 1, 5
+      and 10 processes are recorded
+- [ ] `sandbox_check.py` reports `ok:sandbox-on` for every process
+- [ ] The same-uid checks (environ, mem, profile dir, sibling debug ports) are run and recorded
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-005: Container per session through a launcher (Docker Desktop only)
 
 **Priority:** P2
 
 **Description:** As the planner of T4.4, I want the per-session container model measured enough to
-compare honestly with the long-lived service, without building it in full.
+compare honestly, with the launcher's real privilege measured, never on the production host.
 
-**Independent Test:** A script starts and stops N browser containers through the chosen launcher
-and records cold-start time, memory per container and what the launcher is permitted to do.
+**Independent Test:** `spikes/browser_egress/measure_launcher.py` starts and stops N browser
+containers through a restricted Docker socket proxy on Docker Desktop, records timings, and records
+the outcome of each privilege-escalation attempt against the proxy.
 
 **Implementation Hints:**
-- Forage must never hold the raw Docker socket. Candidate launchers, pick one and record why:
-  rootless Podman (`podman run` with a user namespace), or a Docker socket proxy restricted to
-  create/start/stop/remove of one image (for example a socket-proxy container with only those API
-  endpoints enabled). Record exactly which API calls the launcher allows and what an attacker who
-  owned the controller could still do with it.
-- Measure only: cold start to first render of the positive-control page (median of 5), memory per
-  running container, teardown time, and whether each container still meets spec 1's topology (only
-  the proxy reachable). Reuse spec 1's canary against one launched container.
-- Do not wire per-session containers into the controller or the proxy beyond what the measurement
-  needs.
-- Run on thelab under the same owner-approval and cleanup rules as spec 1 US-005, and on Docker
-  Desktop if the launcher works there.
+- **Docker Desktop only; never on thelab** (owner ruling after validation round 1).
+- Launcher: a Docker socket proxy (pinned by digest) allowing only container create, start, stop and
+  remove. Rootless Podman is optional: `podman machine` runs its own VM, so its numbers are not
+  comparable with Docker Desktop's; record it only if it is quick.
+- **Measured privilege attempts** through the socket proxy, scratch resources only: create with
+  `Privileged: true`; create with a `/` bind mount; create with host networking; create with an added
+  capability; create from a different image; stop and remove a scratch container the launcher did not
+  create. Record each outcome. The analysis must state whether the launcher is root-equivalent and
+  describe (not build) a validating shim that rejects such create bodies.
+- Measure: cold start to first render (median of 5), memory per container, teardown time. Point spec
+  1's canary at one launched container by passing its CDP address (or socket volume) on the canary's
+  command line; record its tokens.
+- Pure parts unit-tested in `tests/spike_browser_egress/test_measure_launcher.py`: the create-body
+  builder for each attempt and timing aggregation.
 
 **Acceptance Criteria:**
-- [ ] The launcher chosen, the exact operations it permits, and what a compromised controller could
-      still do with it are recorded
-- [ ] Cold-start-to-render time (median of 5), memory per container and teardown time are recorded
-      with platform and versions
+- [ ] Each privilege attempt above is run and its outcome recorded, with a conclusion on whether the
+      launcher is root-equivalent
+- [ ] Cold-start-to-render (median of 5), memory per container and teardown time are recorded with
+      platform, architecture and versions
 - [ ] Spec 1's canary runs against one launched container and its tokens are recorded
-- [ ] thelab's production container set is unchanged and all spike artefacts are removed after the
-      run; the owner's go-ahead is recorded first
+- [ ] Nothing in this story runs on thelab
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-004: The findings record and the proposed decision
+### US-006: The findings record and the proposed decision
 
 **Priority:** P1
 
@@ -195,81 +346,108 @@ and records cold-start time, memory per container and what the launcher is permi
 with evidence so that those epics are planned from measurements, not guesses.
 
 **Independent Test:** A reader can take `docs/spikes/browser-egress.md` and, for each of Q1–Q4, find
-the answer, the measurement behind it, and the change it makes to each T4.x area.
+the answer, the measurement behind it (US-004 and US-005 if they ran), the alternative that lost, and
+the change it makes to each T4.x area.
 
 **Implementation Hints:**
-- `docs/spikes/browser-egress.md` sections:
-  1. **Q1 containment:** the canary table from `spikes/browser-egress/RESULTS.md` (both platforms),
-     each `fail:` with its analysis, the residuals (an allowed host receives whatever is sent; HTTPS
-     uninspected; embedded-DNS query leakage if measured), and the proposed minimum Docker version.
-  2. **Q2 control:** long-lived service vs per-session containers, with the US-001 and US-003
-     numbers, the endpoint used, and the security of each control path. One recommendation.
-  3. **Q3 session identity:** what carried the credential and what didn't; the registration
-     channel; how T4.1's policy should travel from an MCP/HTTP call to a session to a connection.
-  4. **Q4 packaging:** images and services for the proxy, the browser and the controller (is the
-     controller inside the Forage API process or its own service?), with sizing from the
-     measurements, and how this keeps the core lean with the browser off.
-  5. **Carry-forward:** per T4.1, T4.3, T4.4, T4.6, the concrete changes (for example the T4.6
-     fake-public seam for a hermetic CI canary; the Chromium flags and seccomp profile that worked;
-     the proxy bounds to set properly).
-- Append a DECISIONS entry `### 2026-MM-DD: Browser control model and packaging (proposed)`, status
-  **Proposed**, summarising the Q2–Q4 recommendations and naming the T4.x epics as the place they
-  are adopted or overturned.
-- Update `kit_tools/PRODUCT_VISION.md` Open Questions: tick or annotate packaging and browser
-  control, minimum Docker version and anything else the spike answered, linking the findings record.
-- Record in the T4.4 area of the vision (or BACKLOG) that the T4.4 epic must include a step deleting
-  `spikes/browser-egress/` and its `spike` dependency group.
+- `docs/spikes/browser-egress.md` (a new `docs/` subdirectory; no test globs `docs/`), sections:
+  1. **Q1 containment:** topology A vs B from both platforms' `RESULTS.md` sections; each `fail:` and
+     `note:` with its analysis; residuals (an allowed host receives whatever is sent; HTTPS
+     uninspected; `not_tls` is a first-byte filter; embedded-DNS query egress unmeasured in A); the
+     proposed minimum Docker version.
+  2. **Q2 and Q3 together:** the ladder (context, process, container) with US-001, US-004 and US-005
+     numbers, each rung's control path and cost (including a spawner for process-per-session), and
+     **cross-session isolation** (one shared Chromium means a browser exploit crosses sessions; same
+     uid between processes). Identity is presented with it, because the rung changes the answer: a
+     process per session can carry its own proxy setting. Credentials vs port from US-002/US-003
+     (challenge cost, WebSocket-first, background traffic, capability and recycling); the
+     registration channel; how T4.1's policy travels from an MCP/HTTP call to a session to a
+     connection. One recommendation for Q2 and one for Q3.
+  3. **Q4 packaging:** images and services with sizes; where the controller runs. Known constraint:
+     the Forage API binds `0.0.0.0:8020` (`Dockerfile:255`), so a controller inside the API process
+     would put the API on `control`, reachable by the browser, unless the API binds a specific
+     interface. Include the controller footprint and hardening, and how the core stays lean with the
+     browser off.
+  4. **Carry-forward:** per T4.1, T4.3, T4.4, T4.6 — e.g. the T4.6 fake-public seam for a hermetic CI
+     canary; the seccomp derivation, flags and background switches; the sandbox check and its negative
+     control; the observer and decision rule; proxy bounds; gVisor as a T4.4 hardening option (not
+     measured).
+  5. **Limits of this evidence:** tied to the recorded Chromium, Playwright and Docker versions on two
+     hosts; not a guarantee and not the release gate, which is T4.6's ratcheted CI canary.
+- **Unmeasured rungs:** if US-004 or US-005 was skipped or could not run, mark that rung "not measured
+  — analysis only" and state which rungs the Q2 recommendation rests on.
+- Append to `kit_tools/arch/DECISIONS.md` (format `### YYYY-MM-DD: Title`, after the last entry)
+  `### 2026-MM-DD: Browser control model and packaging (proposed)` with **Status: Proposed** — a new
+  status value (every existing entry is Accepted), with one line saying the T4.x epics adopt or
+  overturn it.
+- Update `kit_tools/PRODUCT_VISION.md`'s Open Questions: annotate **"Packaging and browser control"**,
+  **"Minimum Docker version"** and **"Chromium on arm64"** with what the spike found and a link to the
+  findings record; leave the others.
+- Record the deletion step in the T4.4 entry of `kit_tools/PRODUCT_VISION.md` and in the
+  browser-spike section of `kit_tools/roadmap/BACKLOG.md`: "the T4.4 epic deletes `spikes/`,
+  `tests/spike_browser_egress/` and the `spike` dependency group, and restores the documented sync
+  commands".
 - Docs only: no code change in this story.
 
 **Acceptance Criteria:**
 - [ ] `docs/spikes/browser-egress.md` exists with the five sections above, every claim traced to a
       recorded measurement or token
-- [ ] Each of Q1–Q4 has exactly one recommendation, with the alternative and why it lost
+- [ ] Q1, Q2, Q3 and Q4 each have exactly one recommendation, with the alternative and why it lost;
+      any unmeasured rung is marked as such
 - [ ] The carry-forward section names concrete changes for T4.1, T4.3, T4.4 and T4.6
-- [ ] A DECISIONS entry with status **Proposed** records the Q2–Q4 recommendations
-- [ ] The vision's Open Questions are updated to point at the findings, and the T4.4 deletion step for
-      `spikes/browser-egress/` is recorded
+- [ ] A DECISIONS entry with **Status: Proposed** (and the one-line explanation) records the Q2–Q4
+      recommendations
+- [ ] The vision's "Packaging and browser control", "Minimum Docker version" and "Chromium on arm64"
+      Open Questions are annotated with links
+- [ ] The deletion step is recorded in the vision's T4.4 entry and in `kit_tools/roadmap/BACKLOG.md`
 - [ ] No captured page text and no credential appears in the findings record
 
 ## Edge Cases
 
-- The pinned Chromium refuses remote debugging on a non-loopback interface → fall back to the
-  browser-server endpoint; both outcomes recorded (US-001)
-- A context crashes mid-render → the controller closes it, its credential is revoked, and the next
-  context starts clean (US-001, US-002)
-- A page opens a WebSocket or `fetch` without the credential (a browser that doesn't attach proxy
-  auth to some connection type) → the proxy refuses it with `no_session`; recorded as a finding for
-  that connection type (US-002)
-- Two contexts use the same allowlisted host → each connection is attributed to the right session by
-  credential, not by host (US-002)
-- Credential reuse after close → `session_closed` (US-002)
-- The launcher cannot run on Docker Desktop → recorded; thelab numbers stand alone (US-003)
-- Spec 1 recorded a containment `fail:` → the findings record carries it, with its effect on the
-  recommendation; the spike does not stall on it (US-004)
+- A context crashes mid-render → context closed, next context clean (US-001); its session revoked
+  (US-002)
+- The first connection in a fresh context is a WebSocket → recorded per mechanism (US-002, US-003)
+- No credential → `challenge`; unknown → `no_session` (403); revoked → `session_closed` (403) (US-002)
+- Two contexts use the same allowlisted host → attributed by credential or port, not host (US-002,
+  US-003)
+- A revoke races a new `CONNECT` → never allowed after an acknowledged revoke (US-002)
+- The controller crashes → leases lapse, tunnels close (US-002)
+- A registration widens the allowlist or reuses a live id → refused (US-002)
+- Chromium sends background traffic → recorded, refused unless attributed (US-001, US-002)
+- A page in one session addresses another session's port → recorded (US-003)
+- One session's process reads another's memory or profile → recorded (US-004)
+- The launcher cannot run on Docker Desktop → the top rung is "analysis only" (US-005, US-006)
+- Spec 1 recorded a containment `fail:` → the findings record carries it with its effect on the
+  recommendation; the spike does not stall on it (US-006)
 
 ## Out of Scope
 
 - MCP tools, the policy model's precedence rules and the bearer token (T4.1, T4.2)
-- Read/act origin sets and model actions (T4.5)
+- Read/act origin sets and model actions (T4.5); the controller's CDP Fetch-domain interception is
+  T4.5's natural enforcement point, not an egress boundary (it never sees `CONNECT`, preconnects or
+  WebSocket frames)
 - Running rendered text through the sanitization pipeline (T4.4)
-- A production controller, pooling, autoscaling or crash recovery beyond "close and start clean"
+- A production controller or spawner, pooling, autoscaling or crash recovery beyond "close and start
+  clean"
 - Building per-session containers into the controller or proxy (measured only)
+- A network namespace per process inside one container (needs capabilities the hardening drops)
+- Any thelab run of the launcher
 - A CI job for any of this
 
 ## Assumptions
 
-- Playwright's per-context proxy credentials reach Chromium as `Proxy-Authorization` on proxied
-  connections (to be confirmed per connection type by US-002)
-- Spec 1's topology and proxy are in place and its canary passes, or its failures are understood
+- Spec 1's topologies, proxy, observer and canary are in place, or their failures are understood
+- Playwright answers proxy-auth challenges over the compose-network forwarder and the unix-socket
+  relay as it did over a loopback forwarder in validation (measured by US-001/US-002)
 - Measurements are indicative (a home-lab host and a laptop), recorded with platform and versions,
   not benchmarks
-- The controller in this spike is a stand-in; whether the real one lives in the Forage API process
-  is a Q4 output
+- The controller in this spike is a stand-in; where the real one runs is a Q4 output
 
 ## Technical Considerations
 
 - Same gates as spec 1: ruff, ruff format, pyright strict, hermetic pytest; live runs are scripts.
-- CLAUDE.md invariant 6 applies to the per-session credentials: never logged, never in results.
+- CLAUDE.md invariant 6 applies to the per-session credentials and the registration key: never
+  logged, never in results.
 - No image, contract, `sanitizer_revision` or runtime-module change.
 
 ## Related Documentation
@@ -284,36 +462,51 @@ the answer, the measurement behind it, and the change it makes to each T4.x area
 
 ### Research Findings
 
-**Decision:** Build the long-lived service fully; measure per-session containers lightly
-**Rationale:** The long-lived service needs no Docker socket and keeps cold starts off the request
-path; per-session containers give stronger isolation but need a launcher whose privileges must be
-measured, not assumed
-**Alternatives considered:** Build both fully (doubles this spec); paper-only comparison (leaves
-the launcher's real privileges unknown)
-**Source:** Owner ruling 2026-12-23; vision feasibility review (Docker socket is root-equivalent)
+**Decision:** Frame Q2 as an isolation ladder (context, process, container) and present Q3 with it
+**Rationale:** The isolation unit and the control mechanism are separate questions; a process per
+session can carry its own proxy setting, which changes the identity answer
+**Source:** Validation rounds 1–2 (second opinion); owner ruling 2026-12-23
 
-**Decision:** Per-session proxy credentials as the session-identity candidate
-**Rationale:** A forward proxy sees only `CONNECT host:port`; a credential per context is the one
-identity Chromium attaches to every proxied connection without page cooperation. Playwright exposes
-per-context proxy settings with credentials.
-**Alternatives considered:** A proxy port per session (simple, but ports and listeners scale with
-sessions); source-IP attribution (one browser container shares one IP)
-**Source:** Vision readiness review (T4.3 "no mechanism for the proxy to know which session");
-Playwright `browser.new_context(proxy=...)` API
+**Decision:** CDP through spec 1's forwarder by IP; no `launch_server`; no `run-server` for process
+per session
+**Rationale:** Chromium binds loopback and rejects name Host headers; Playwright Python has no
+`launch_server`; `run-server` forces `--no-sandbox` by default and is an arbitrary-argument surface
+with `--unsafe`
+**Source:** Validation rounds 1–2 (salty engineer, second opinion; Playwright 1.66.1, Chromium 161)
 
-**Decision:** The controller connects out and listens on nothing on `control`
-**Rationale:** The browser shares the `control` network with the controller; if the controller
-listened there, a compromised renderer would have a route to it
-**Source:** Vision feasibility review (Forage API binds `0.0.0.0:8020`, `Dockerfile:255`)
+**Decision:** Assert the allowed (session, host) set and per-session `challenge + refuse` totals;
+403 without `Proxy-Authenticate` for unknown or closed sessions
+**Rationale:** With a directly launched Chromium the challenge/refuse split and `CONNECT` counts vary
+with timing; a 407 with the header triggers a retry that double-logs
+**Source:** Validation round 2 (salty engineer, 20-run measurement)
+
+**Decision:** Measure port per session beside credentials
+**Rationale:** No challenge round (WebSocket-first works), no secret to keep out of logs; costs a
+listener per session, a guessable capability and recycling discipline
+**Source:** Validation rounds 1–2 (second opinion, prototyped); owner ruling 2026-12-23
+
+**Decision:** Registration over a unix socket on a volume only the controller and proxy mount, in
+both topologies; HMAC-authenticated, narrow-only, leased
+**Rationale:** One code path, no fourth network, and the browser cannot see the socket; a lease avoids
+cutting long sessions while bounding a crashed controller
+**Source:** Validation rounds 1–2 (security, second opinion)
+
+**Decision:** The launcher is measured on Docker Desktop only, with real privilege-escalation attempts
+**Rationale:** Docker socket proxies filter by path, not body; a paper analysis can be optimistic
+**Source:** Validation rounds 1–2 (security, second opinion); owner ruling 2026-12-23
 
 **Decision:** MCP 2026-07-28 is stateless; browser sessions will be server-issued handles
-**Rationale:** Shapes how the controller identifies sessions (a handle maps to a context and a
-credential)
 **Source:** https://modelcontextprotocol.io/specification/2026-07-28/changelog.md (cited in the vision)
 
 ### Scope Adjustments
 
-- Q4 (packaging) folded into US-004 rather than a separate spec.
+- Q4 (packaging) folded into US-006.
+- Validation round 1: port per session (US-003) and process per session (US-004) added; the launcher
+  (US-005) restricted to Docker Desktop.
+- Validation round 2: registration moved to a unix socket in both topologies; `run-server` dropped;
+  exact counts replaced by set and total assertions.
+- Validation round 3 (measured): challenges are counted run-wide; the launch-level proxy is a
+  refuse-all background listener; 10 s hard timeout per case.
 
 ### Decisions Made
 
@@ -322,15 +515,17 @@ credential)
 ## Clarifications
 
 ### Session 2026-12-23
-- Q: How deep on each control model? → A: Build the CDP/long-lived service fully; measure
-  per-session containers lightly (owner)
-- Q: Where does the spike live, and what happens to it? → A: `spikes/browser-egress/`, merged to
+- Q: How deep on each control model? → A: Build the long-lived service fully; measure the others
+  lightly (owner)
+- Q: Where does the spike live, and what happens to it? → A: `spikes/browser_egress/`, merged to
   `main`, deleted by a step in the T4.4 epic (owner)
 - Q: Who runs the thelab measurements? → A: The agent, with the owner's go-ahead per run (owner)
+- Q: Which extra candidates? → A: Port per session and process per session (owner, after validation
+  round 1)
+- Q: Where may the launcher run? → A: Docker Desktop only (owner, after validation round 1)
 
 ## Open Questions
 
-- [ ] Does the pinned Chromium attach per-context proxy credentials to WebSocket and service-worker
-      connections? (Measured by US-002)
-- [ ] Does the controller belong inside the Forage API process or in its own service? (Answered by
-      US-004 from the measurements)
+- [ ] Does Playwright answer proxy-auth challenges the same way over the compose forwarder and the
+      unix-socket relay as on a loopback forwarder? (Measured by US-001/US-002)
+- [ ] Where does the controller run? (Answered by US-006 from the measurements)

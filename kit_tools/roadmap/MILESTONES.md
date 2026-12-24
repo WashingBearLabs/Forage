@@ -109,9 +109,9 @@ Poppy.
       `/retrieve` gains `upstream_status` and `challenge_signals` (non-2xx and challenge pages never cached); exact
       redirect bound; operator retrieval scorecard with a `[HUMAN]` baseline. TLS impersonation deferred to the baseline.
       Wrapper `../specs/epic-forage-web-fidelity.md`.
-- [ ] **Browser egress spike** (`epic-forage-browser-egress-spike`, planned 2026-12-23, two specs / nine stories; P1,
-      Phase 6.5 of the 2026-12-23 vision, runs alongside the TLS epic): a throwaway prototype in `spikes/browser-egress/`
-      (egress proxy reusing `url_validator`, Chromium with its own sandbox on behind internal networks, an egress canary)
+- [ ] **Browser egress spike** (`epic-forage-browser-egress-spike`, planned 2026-12-23, two specs / sixteen stories; P1,
+      Phase 6.5 of the 2026-12-23 vision, runs alongside the TLS epic): a throwaway prototype in `spikes/browser_egress/`
+      (egress proxy reusing `url_validator`, Chromium with its own sandbox on in two topologies, an egress canary)
       that answers containment, browser control without the Docker socket, per-session proxy identity and packaging.
       Run on thelab and Docker Desktop; findings in `docs/spikes/browser-egress.md` feed T4.1/T4.3/T4.4/T4.6. No image,
       contract or revision change. Wrapper `../specs/epic-forage-browser-egress-spike.md`.

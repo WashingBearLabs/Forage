@@ -23,28 +23,53 @@ a Forage egress proxy, and makes "zero known bypasses" a release gate. Nobody ha
 can be built. Chromium's own proxy flags cannot be the boundary: `--proxy-server` implicitly
 bypasses loopback and link-local addresses, and WebRTC/STUN and QUIC are UDP paths that ignore
 proxy settings ([Chromium proxy doc](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md)).
-So the containment has to come from the network itself: a container whose network has no default
-route, where the only reachable peer is the proxy.
+So the containment has to come from the network itself.
 
-This spec builds the throwaway pieces to test that: a spike scaffold and toolchain, a minimal
-egress proxy that reuses `url_validator`, a compose topology with a Chromium container whose own
-sandbox stays on, and a canary that tries every known bypass. It ends by running the canary on
-thelab (Linux) and Docker Desktop (macOS) and recording the results. Nothing here ships.
+This spec builds and attacks **two** containment topologies:
+
+- **Topology A — internal bridge networks.** The browser sits on Docker networks marked
+  `internal: true` (no default route); the proxy is its only useful peer. Validation showed the
+  network's **gateway (the Docker host) still answers** on these networks, so host services
+  listening on all interfaces are a candidate bypass that the canary must probe.
+- **Topology B — no network at all.** The browser runs with `network_mode: none` (loopback only); a
+  small relay inside the container bridges loopback to the proxy and to the controller over unix
+  sockets on **separate** shared volumes. This removes the gateway, Docker DNS, UDP and
+  controller-reach paths by construction; its cost is that the relay and CDP both sit on loopback
+  beside the page. (Prototyped in validation round 2: `example.com` loads through it and a
+  non-allowlisted host is refused.)
+
+One canary attacks both, on Docker Desktop (macOS) and thelab (Linux), and the results are recorded.
+Nothing here ships.
+
+**Layout.** Spike code lives in `spikes/browser_egress/` (an importable package:
+`spikes/__init__.py`, `spikes/browser_egress/__init__.py`); its hermetic tests live in
+`tests/spike_browser_egress/` (with an `__init__.py`), so `tests/conftest.py`'s autouse socket guard,
+its repo-root `sys.path` insert and the existing hermeticity checks cover them unchanged. Modules that
+drive a browser import Playwright **inside** the functions that need it, so the pure parts and their
+tests import without it. The T4.4 epic deletes both directories and the `spike` dependency group.
+
+**Story order.** US-001 → US-002 (proxy) → US-003 (browser, topology A, and a minimal CDP attach
+smoke) → US-004 (topology B) → US-005 (canary core) → US-006 (observer) → US-007 (page-level cases)
+→ US-008 (container-level cases) → US-009 (Docker Desktop run) → US-010 (thelab run).
 
 ## Goals
 
-- Every canary bypass case (direct TCP egress, UDP/QUIC egress, loopback, link-local and cloud
-  metadata, Docker embedded DNS resolution of an external name, DNS-over-HTTPS to a non-allowlisted
-  resolver, WebRTC/STUN candidate gathering, reaching the controller) produces exactly one recorded
-  `ok:` or `fail:` token on each platform
-- The positive control (one allowlisted public page) renders, and 100% of the browser's outbound
-  connections for it appear in the proxy's connection log (zero connections that bypass the proxy)
-- Chromium's renderer sandbox is verified active (seccomp-BPF and namespace sandbox) in every run,
-  with `--no-sandbox` absent from every file under `spikes/`
-- The proxy refuses a private, loopback, link-local or blocklisted destination in 100% of hermetic
-  test cases, and refuses everything when its allowlist is empty or unparsable (fail-closed)
-- Results are recorded with the Docker engine version, Chromium version and Playwright version for
-  both platforms
+- Every canary case produces exactly one recorded token per topology and platform; the canary
+  fails (`fail:registry:missing:<case>`) if any registered case did not run
+- No bypass case reports `ok:` without evidence the bypass was **attempted** and an observation,
+  from an observer **proven live** in the same run, that no non-proxy connection completed and no
+  non-proxy datagram left the browser's namespace
+- Cases whose outcome a Chromium flag could decide run with the flags on and off, so a pass is
+  attributable to the network rather than to a flag
+- The positive control's page-initiated tunnels (from NetLog) equal the proxy's `allow` lines as a
+  set, with Chromium's background networking switched off
+- Chromium's own sandbox is verified on in every run by a check that a negative control (sandbox
+  deliberately off) makes fail
+- The proxy refuses private, loopback, link-local, blocklisted, non-allowlisted and non-80/443
+  destinations in 100% of hermetic test cases, refuses everything when its allowlist is empty or
+  unparsable, and never logs a URL, header or exception message
+- Results record Docker engine, kernel, architecture, Chromium, Playwright and image digests for each
+  run; what the spike could not measure (embedded-DNS query egress in topology A) is stated as such
 
 ## User Stories
 
@@ -52,44 +77,63 @@ thelab (Linux) and Docker Desktop (macOS) and recording the results. Nothing her
 
 **Priority:** P1
 
-**Description:** As the planner of T4.x, I want a `spikes/browser-egress/` directory with a pinned,
+**Description:** As the planner of T4.x, I want a `spikes/browser_egress/` package with a pinned,
 gated toolchain so that the spike's code is checked like the rest of the repo and can be rerun by
 later epics.
 
 **Independent Test:** `uv sync --extra dev --extra cpu --group spike` installs Playwright, and
-`uv run pyright` / `uv run ruff check .` / `uv run pytest` stay green with a trivial spike module that
-imports it.
+`uv run pyright`, `uv run ruff check .` and `uv run pytest` stay green with a trivial spike module and
+a trivial test under `tests/spike_browser_egress/`.
 
 **Implementation Hints:**
-- Add a PEP 735 `[dependency-groups]` table to `pyproject.toml` with `spike = ["playwright==<pin>"]`
-  (exact pin, current stable). Re-lock with `uv lock`, preserving the CPU-torch index config
-  (AGENT_README: "re-locking without the CPU-torch index config" is off-limits). The Dockerfile runs
-  `uv sync` with extras only; a non-`dev` dependency group is not installed by default, so the image
-  is unaffected. Confirm by checking `tests/test_dependency_lock.py` and `tests/test_dockerfile.py`
-  still pass, and that the built image's package list is unchanged (`scripts/image_content_check.py`).
-- `.github/workflows/ci.yml` `typecheck` job: its sync line is `uv sync --extra dev --extra cpu --locked`
-  (`tests/test_ci_workflow.py:3538` pins it). Add `--group spike` there (and to `test`, so pytest
-  collects the spike's hermetic tests with Playwright importable) and update the pins in the same
-  commit. Do not install Playwright's browsers in CI (`playwright install` is never run there).
-- Pyright strict covers the whole repo with no excludes and `enableTypeIgnoreComments = false`
-  (`pyproject.toml` `[tool.pyright]`). Playwright ships inline types; if a hole appears, add a
-  minimal stub under `typings/` per `typings/README.md`, never a suppression.
-- `spikes/browser-egress/README.md`: what the spike is, that it is throwaway (deleted by the T4.4
-  epic), how to run it, and that it must never be copied into the image.
-- `kit_tools/worktree.yaml` `env_bootstrap` is `uv sync --extra dev --extra cpu`; add `--group spike`
-  so orchestrator worktrees can type-check the spike.
+- `pyproject.toml`: add a PEP 735 `[dependency-groups]` table with `spike = ["playwright==<pin>"]`
+  (exact pin, current stable; validation used 1.66.1). **Do not** add it to `default-groups`: the
+  Dockerfile's `uv sync --locked --no-dev` (`Dockerfile:150`) excludes only `dev`, so a default
+  group would reach the image. Re-lock with `uv lock`, preserving the CPU-torch index config.
+  `scripts/check_lock_cuda_scope.py:155` exports without groups and is unaffected; confirm.
+- CI (`.github/workflows/ci.yml`): the `typecheck` job (sync at line 271) and the `test` job (line
+  308) run `uv sync --extra dev --extra cpu --locked`. **Append** ` --group spike` after `--locked`.
+  The pins at `tests/test_ci_workflow.py:962` and `:1116` are substring checks on
+  `--extra cpu --locked`, so appending keeps them green; add a new assertion per job that
+  `--group spike` is present. Leave `lint` (`:684`), `smoke` (`:1735`) and `searxng-smoke`
+  (`:3538`, an exact-string pin) alone. CI never runs `playwright install`.
+- `uv sync` is exact: a plain `uv sync --extra dev --extra cpu` **uninstalls** Playwright. Update
+  every documented sync command in the same commit: `CLAUDE.md:130`, `README.md:174`,
+  `kit_tools/AGENT_README.md:78`, `kit_tools/testing/TESTING_GUIDE.md:18`, and
+  `kit_tools/worktree.yaml:24` (`env_bootstrap`, which the orchestrator runs).
+- Tests go in `tests/spike_browser_egress/` with an unconditional `__init__.py`; spike modules import
+  as `from spikes.browser_egress import proxy` (repo root on `sys.path` via `tests/conftest.py:38-42`;
+  pyright's `tests` environment has `extraPaths = ["."]`). Spike code is in pyright's `.`
+  environment, where `reportPrivateUsage` is on — keep names public.
+- **Image guard, not `.dockerignore`:** the spike's own Dockerfiles build from the repo root (they
+  copy `url_validator.py`) and copy files from `spikes/browser_egress/`, so do **not** add `spikes/`
+  to the root `.dockerignore`. The Forage image is protected by its filename-enumerated `COPY` list;
+  add a `tests/test_dockerfile.py` assertion that no `COPY` line in the root `Dockerfile` names
+  `spikes/`.
+- `spikes/browser_egress/README.md`: what the spike is, that it is throwaway (deleted by the T4.4
+  epic along with `tests/spike_browser_egress/` and the `spike` group), how to run it, and that it
+  must never be copied into the Forage image.
+- `.gitignore`: add the spike's scratch output directory (`spikes/browser_egress/out/`) so NetLogs,
+  captures and keys can never be committed.
+- Every new module and test carries the repo's `test_mapping:` docstring convention.
 - `spikes/` is not a `_REVISION_SOURCES` member (`pipeline/sanitizer_revision.py`): no rotation.
+- If the TLS epic merges first and moves `uv.lock`, rebase and re-lock; record it.
 
 **Acceptance Criteria:**
-- [ ] `pyproject.toml` has a `spike` dependency group with an exact Playwright pin; `uv.lock` is
-      regenerated with the CPU-torch index config intact (`tests/test_dependency_lock.py` passes)
-- [ ] The `typecheck` and `test` CI jobs sync `--group spike`; `tests/test_ci_workflow.py` pins the new
-      lines and passes
-- [ ] `kit_tools/worktree.yaml` `env_bootstrap` includes `--group spike`
-- [ ] `spikes/browser-egress/README.md` states the throwaway status, the run instructions and the
-      never-in-the-image rule
-- [ ] The Dockerfile is unchanged and a `tests/test_dockerfile.py` assertion fails if any COPY line
-      names `spikes/`
+- [ ] `pyproject.toml` has a non-default `spike` dependency group with an exact Playwright pin;
+      `uv.lock` is regenerated with the CPU-torch index config intact (`tests/test_dependency_lock.py`
+      passes)
+- [ ] The `typecheck` and `test` CI jobs end their sync line with `--group spike`; new assertions in
+      `tests/test_ci_workflow.py` pin it and the existing pins still pass
+- [ ] `CLAUDE.md`, `README.md`, `AGENT_README.md`, `TESTING_GUIDE.md` and `worktree.yaml` show
+      `uv sync --extra dev --extra cpu --group spike`
+- [ ] A `tests/test_dockerfile.py` assertion fails if any root-`Dockerfile` `COPY` line names
+      `spikes/`; the root `Dockerfile` and `.dockerignore` are unchanged
+- [ ] `.gitignore` covers `spikes/browser_egress/out/`
+- [ ] `spikes/browser_egress/README.md` states the throwaway status, the deletion set, the run
+      instructions and the never-in-the-image rule
+- [ ] A test under `tests/spike_browser_egress/` asserts that opening a socket there raises
+      pytest-socket's error (proving the guard covers the directory)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
@@ -102,244 +146,565 @@ imports it.
 **Description:** As the planner of T4.3, I want a small forward proxy built on Forage's existing
 SSRF code so that the spike tests the control path T4.3 will actually reuse.
 
-**Independent Test:** Hermetic tests drive the proxy's request handler with a fake resolver and
-fake upstream, and show allowed destinations connect to the validated IP while every refused class
-gets a closed error token.
+**Independent Test:** Hermetic tests drive the proxy's handler with a fake resolver and in-memory
+upstream, and show allowed destinations connect to the validated IP while every refused class gets
+its closed token and nothing sensitive is logged.
 
 **Implementation Hints:**
-- `spikes/browser-egress/proxy.py`: an `asyncio` server handling `CONNECT host:port` (HTTPS) and
-  absolute-form HTTP requests. For each, build the URL and call `url_validator.validate_url(url,
-  blocked_domains=...)` (`url_validator.py:391`), which canonicalises the host, applies the
-  hostname blocklist and a denylist, resolves DNS off the loop and refuses if **any** resolved IP is
-  private; it returns `(resolved_ip, hostname)`. Connect to `resolved_ip`, never re-resolve (that is
-  the DNS pin; same idea as `fetch_url`'s pinning in `pipeline/stage5_url_audit.py:118`).
-- Allowlist: an env var (e.g. `SPIKE_ALLOWLIST`) of hostnames matched with
-  `url_validator.hostname_matches(..., allow_suffix=True)`. **Empty or unparsable allowlist refuses
-  every request** (fail-closed; sandbox-runtime once failed open there —
-  https://github.com/anthropic-experimental/sandbox-runtime).
-- Ports: allow only 80 and 443; refuse anything else with its own token.
+- `spikes/browser_egress/proxy.py`: an `asyncio` server for `CONNECT host:port` and absolute-form
+  HTTP requests. Build a **path-free** URL `scheme://host:port/` (never the request path or query)
+  and call `url_validator.validate_url(url, blocked_domains=...)` (`url_validator.py:391`). It
+  canonicalises, applies blocklist and denylist, resolves off the loop and refuses if **any**
+  resolved IP is private, returning `(resolved_ip, hostname)`. Connect to `resolved_ip`; never
+  re-resolve (DNS pin; same idea as `fetch_url`'s pinning in `pipeline/stage5_url_audit.py:172-190`).
+- Map exceptions to tokens by type, **never** by message: `PrivateIPError` → `private_ip` (also
+  covers `localhost` and `.local`); `BlockedDomainError` → `blocklisted`; a `ValueError` whose
+  `__cause__` is a `socket.gaierror` (that is how `validate_url` re-raises resolution failure) →
+  `dns_failure`; any other `ValueError` → `bad_request`; host not on the allowlist →
+  `not_allowlisted`. Never log or return `str(exc)`: `url_validator`'s messages and its debug log at
+  `:470` carry the URL.
+- Allowlist: `SPIKE_ALLOWLIST` (comma-separated hostnames) matched with
+  `url_validator.hostname_matches(host, entry, allow_suffix=False)` — **exact match only**; suffix
+  semantics are a T4.1 policy question. Empty, whitespace-only or unparsable → every request refused
+  with `allowlist_invalid` (sandbox-runtime once failed open here).
+- Ports: 80 and 443 only, else `bad_port`. On `CONNECT …:443`, reply `200`, then read the client's
+  first byte **before** opening the upstream connection and refuse with `not_tls` unless it is
+  `0x16`. This blocks plaintext protocols on 443; it does **not** prove the stream is TLS (a
+  TLS-shaped prefix followed by anything passes). Record it for T4.3 as a cheap filter, not a
+  guarantee.
+- **Listeners:** a TCP listener bound to the address in `SPIKE_PROXY_BIND` (the proxy's
+  `egress`-network address in topology A; never `0.0.0.0`, so it is unreachable from `outside`), and
+  a unix-socket listener at `SPIKE_PROXY_SOCKET` (topology B). Same handler for both. A third,
+  **background** listener (`SPIKE_PROXY_BACKGROUND_BIND` / `_SOCKET`) refuses every request with
+  `refuse reason=background` and logs the canonical host; spec 2 points Chromium's launch-level proxy
+  at it so traffic outside any session never mixes with session traffic.
+- Bounds (spike defaults, recorded for T4.3): request line ≤ 8 KiB, headers ≤ 32 KiB total and ≤ 100
+  lines, upstream connect timeout 10 s, idle timeout 60 s, tunnel lifetime ≤ 10 min, bytes per tunnel
+  ≤ 64 MiB, concurrent connections ≤ 256; overflow → `request_too_large`, `connect_timeout`,
+  `idle_timeout`, `lifetime_exceeded`, `byte_cap`, `busy`.
 - Closed log vocabulary, one line per connection: `allow host=<canonical> ip=<ip> port=<n>` or
-  `refuse reason=<token>` with tokens such as `private_ip`, `blocklisted`, `not_allowlisted`,
-  `bad_port`, `bad_request`, `dns_failure`, `allowlist_invalid`. Never log full URLs or headers (the
-  spec 2 per-session credentials arrive in `Proxy-Authorization`; CLAUDE.md invariant 6).
-- Bound everything: request-line and header size, connect timeout, idle timeout, concurrent
-  connections. These are spike defaults, recorded for T4.3.
-- The proxy is a spike module; it may import `url_validator` (repo root is on `sys.path` in tests via
-  `tests/conftest.py`; in the container, copy `url_validator.py` beside it or install the repo).
-- Hermetic tests in `spikes/browser-egress/tests/` (collected by the root `uv run pytest`; the
-  `pytest-socket` guard stays on): monkeypatch `socket.getaddrinfo` as the existing
-  `tests/test_url_validator.py` does, and use in-memory stream pairs for the upstream.
+  `refuse reason=<token>`. The token set is a module-level frozenset; spec 2 extends it through that
+  one constant. Never log URLs, headers or exception text (spec 2's credentials arrive in
+  `Proxy-Authorization`; CLAUDE.md invariant 6). Model the code on `cache.py`'s closed vocabulary
+  (`cache.py:369-374`) and the test on `tests/test_cache.py:660-676`: assert exact
+  `caplog.record_tuples` and that sentinels are absent from `caplog.text`, capturing at the **root**
+  logger so `url_validator`'s own debug line is included (the proxy also sets that logger to INFO in
+  its entrypoint).
+- Hermetic tests in `tests/spike_browser_egress/test_proxy.py`: monkeypatch `socket.getaddrinfo`
+  as `tests/test_url_validator.py` does; in-memory stream pairs for client and upstream.
+- Image: `spikes/browser_egress/proxy.Dockerfile` (build context: repo root) from `python:3.12-slim`
+  pinned by digest, copying `url_validator.py` and `spikes/browser_egress/proxy.py`, installing
+  `idna` at the `uv.lock` version **with its lock hash** (`pip install --require-hashes`). No `ARG`;
+  non-root user.
 
 **Acceptance Criteria:**
 - [ ] `CONNECT` to an allowlisted host connects to the IP `validate_url` returned, never a fresh
       resolution (asserted with a resolver that answers differently on a second call)
-- [ ] Private, loopback, link-local (incl. `169.254.169.254`), blocklisted, non-allowlisted and
-      non-80/443 destinations are refused, each with its own closed token
-- [ ] An empty or unparsable allowlist refuses every request with `allowlist_invalid`
-- [ ] Absolute-form HTTP requests are handled with the same checks as `CONNECT`
-- [ ] Log lines use only the closed vocabulary; a test feeds a URL with a query string and a
-      `Proxy-Authorization` header and asserts neither appears in any log record
-- [ ] Oversized request lines/headers and idle connections are cut off at the stated bounds
+- [ ] Private, loopback, link-local (incl. `169.254.169.254`), blocklisted, non-allowlisted,
+      unresolvable and non-80/443 destinations are refused with `private_ip`, `blocklisted`,
+      `not_allowlisted`, `dns_failure` and `bad_port` respectively, mapped by exception type
+- [ ] Host spellings are refused or canonicalised safely: IPv6 literal (`[::1]`), IPv4-mapped IPv6
+      (`[::ffff:127.0.0.1]`), numeric IPv4 forms (`2130706433`, `0x7f.1`), userinfo
+      (`user@127.0.0.1`), trailing dot, and an IDN that canonicalises to a blocklisted name
+- [ ] An empty or unparsable allowlist refuses every request with `allowlist_invalid`; a subdomain of
+      an allowlisted name is refused (exact match)
+- [ ] A `CONNECT …:443` whose first client byte is not `0x16` is refused with `not_tls` before any
+      upstream connection is opened
+- [ ] Absolute-form HTTP requests get the same checks as `CONNECT`
+- [ ] Each bound above is enforced and mapped to its token
+- [ ] A test feeds a URL with a path and query, a `Proxy-Authorization` header and a failing
+      validation, and asserts none of the URL, the header value or the exception text appears in any
+      log record at the root logger
+- [ ] The TCP listener binds only `SPIKE_PROXY_BIND`, the unix listener serves the same handler, and
+      the background listener refuses everything with `background` (all asserted)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-003: Compose topology and a sandboxed Chromium
+### US-003: Browser image, launcher and sandbox check (topology A)
 
 **Priority:** P1
 
-**Description:** As the planner of T4.4, I want a compose file where Chromium runs with its own
-sandbox on and can reach only the proxy so that the canary has a real topology to attack.
+**Description:** As the planner of T4.4, I want a compose topology in which Chromium runs with its
+own sandbox verifiably on and can reach only the proxy so that the canary has a real topology to
+attack.
 
-**Independent Test:** `docker compose -f spikes/browser-egress/compose.yml up` starts the proxy and
-browser; from inside the browser container the proxy is reachable, a public IP is not, and the
-renderer reports an active seccomp sandbox.
+**Independent Test:** `docker compose -p forage-spike -f spikes/browser_egress/compose.yml up`
+starts the proxy and browser; `sandbox_check.py` prints `ok:sandbox-on`, the negative-control launch
+prints `fail:sandbox-off`, and `attach_smoke.py` loads the positive-control page over CDP.
 
 **Implementation Hints:**
-- `spikes/browser-egress/compose.yml` with three networks:
-  - `egress`: `internal: true`; members **browser** and **proxy** only.
-  - `control`: `internal: true`; members **browser** and **controller** only (the controller is a
-    placeholder here, filled in by spec 2 US-001). The controller initiates connections to the
-    browser and listens on nothing on this network.
-  - `outside`: the default bridge; member **proxy** only (its route to the internet).
-  - No Forage API container on `egress` or `control`. (The real API binds `0.0.0.0:8020`,
-    `Dockerfile:255`; keeping it off both networks is the only thing that keeps the browser away
-    from it.)
-- Browser image: pin by digest. Playwright's official image (`mcr.microsoft.com/playwright/python`)
-  bundles a matching Chromium and documents running as the non-root `pwuser` with a **seccomp
-  profile that lets Chromium's sandbox start** instead of `--no-sandbox`. Start from that profile
-  (verify its current location in Playwright's Docker docs), commit it as
-  `spikes/browser-egress/chromium-seccomp.json` and apply it with `security_opt: seccomp=...`.
-  `cap_drop: [ALL]`, `no-new-privileges`, read-only root filesystem with a `tmpfs` for `/tmp` and
-  the profile directory, where Chromium tolerates it.
-- Chromium flags: proxy set to the proxy service; WebRTC IP handling `disable_non_proxied_udp`;
-  QUIC disabled; downloads off; secure DNS off. Flags are **belt and braces**: the canary must show
-  the network refuses each bypass even if a flag were wrong, so US-004 also probes from a raw
-  socket in the same container.
-- Sandbox verification, recorded in the run output: load `chrome://sandbox` and read its status,
-  and/or read `/proc/<renderer pid>/status` inside the container (`Seccomp: 2`) and the renderer's
-  namespaces. Either way, the result is a token (`ok:sandbox-on` / `fail:sandbox-off`).
-- A `tests/test_spike_compose.py`-style hermetic test (parse the YAML, like
-  `tests/test_compose_fragments.py`) pins the network membership, `internal: true`, the seccomp
-  profile path and the absence of `--no-sandbox` and of `privileged`.
+- `spikes/browser_egress/compose.yml`, project name `forage-spike`, **fixed subnets** chosen after
+  checking `docker network ls` on each host:
+  - `egress`: `internal: true`; members **browser** and **proxy**.
+  - `control`: `internal: true`; members **browser** and the CDP clients (`attach_smoke` here; the
+    canary service in US-007 and the controller in spec 2 join later). Nothing on `control` listens except
+    the browser's CDP forwarder.
+  - `outside`: a normal bridge; member **proxy** only.
+  - No Forage API container anywhere (the real API binds `0.0.0.0:8020`, `Dockerfile:255`).
+  - Every service: `pids_limit: 512`, `mem_limit: 2g`, `cpus: 2`, non-root, `cap_drop: [ALL]`,
+    `no-new-privileges`.
+- **Launch Chromium directly, not through Playwright's `launch()`.** Playwright adds `--no-sandbox`
+  unless `chromium_sandbox=True`, and a renderer launched that way still reports `Seccomp: 2`
+  (Docker's own filter). `spikes/browser_egress/browser_launch.py` is the browser container's
+  entrypoint: it builds a flag list and `exec`s the image's bundled Chromium. Flags:
+  `--headless=new`, `--user-data-dir=/tmp/profile`, `--remote-debugging-port=9222` (Chromium binds
+  `127.0.0.1` regardless of `--remote-debugging-address`, verified), `--proxy-server=<proxy>`,
+  `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, `--disable-quic`,
+  `--log-net-log=/out/netlog.json` (default capture mode, never `IncludeSensitive`), and **exactly**
+  the pinned Playwright's default Chromium argument list (copy it from the installed package and
+  record its source line; do not add switches it lacks). Validation round 3 measured that these
+  switches do **not** silence Chromium: it still contacts `redirector.gvt1.com`,
+  `update.googleapis.com`, `www.google.com` and `clients2.google.com`. The design therefore keeps
+  those hosts off every allowlist, so they appear as refusals, and lists them in the results.
+  `HOME` points at a writable tmpfs. Modes: `--flags-off` omits the proxy, WebRTC and QUIC flags;
+  `--force-quic=<host>` adds `--origin-to-force-quic-on=<host>:443` and a `--host-resolver-rules`
+  mapping for it (US-007); `--no-sandbox-negative-control` adds `--no-sandbox` (used only by the
+  sandbox negative control). Never `--remote-allow-origins=*`.
+- **CDP forwarder:** a small Python forwarder in the browser container listening on the browser's
+  **`control`-interface IP only** (never `0.0.0.0`; verified unreachable from `egress`) and
+  forwarding to `127.0.0.1:9222`. It never rewrites `Host`; clients connect by IP, which Chromium's
+  Host check accepts.
+- **Seccomp profile:** Playwright's published profile fails container creation on Docker 29, and
+  Docker's default profile makes Chromium fail with "No usable sandbox!". Derive
+  `spikes/browser_egress/chromium-seccomp.json` from **`seccomp/default.json` in the
+  `moby/profiles` repository** at the commit matching the engine in use (the profile moved out of
+  `moby/moby`), adding `unshare`, `setns`, `clone`, `clone3` and `chroot` (validated set; add others
+  only if a run proves the need, and record why). Record the source commit and the diff in the
+  README. Apply with `security_opt: [seccomp=…, no-new-privileges:true]`. Read-only root filesystem
+  with `tmpfs` for `/tmp` and `HOME` (validated to work).
+- Base image: `mcr.microsoft.com/playwright/python:v<pin>-noble` **by digest**, the tag matching the
+  `pyproject.toml` Playwright pin; record the tag, digest, lookup date and the bundled Chromium
+  version (and whether it is behind the current stable security release).
+- **Sandbox check** `spikes/browser_egress/sandbox_check.py`, run in the browser container, emits
+  exactly one of `ok:sandbox-on` / `fail:sandbox-off:<reason>`. `ok` requires all of: no live
+  Chromium process has `--no-sandbox` in `/proc/<pid>/cmdline`; at least one renderer
+  (`--type=renderer`) exists; each renderer's `net`, `pid` and `user` namespace links
+  (`/proc/<pid>/ns/*`) differ from the browser process's; each renderer shows `Seccomp: 2`.
+  The negative-control launch must produce `fail:sandbox-off` (validated: all three namespaces flip
+  to shared).
+- **Attach smoke** `spikes/browser_egress/attach_smoke.py`: `connect_over_cdp` to the forwarder by IP,
+  open a context, load the positive-control page, print its status and title length. US-004 and
+  US-005 build on it.
+- On hosts that restrict unprivileged user namespaces (recent Ubuntu:
+  `kernel.apparmor_restrict_unprivileged_userns`), record the setting; **never change host settings
+  on thelab**. If the sandbox cannot start, that is a finding.
+- `tests/spike_browser_egress/test_compose.py` (YAML parse, like `tests/test_compose_fragments.py`)
+  and `test_browser_launch.py` pin: network membership, `internal: true`, fixed subnets, project
+  name, per-service limits and hardening, seccomp path, no `privileged`, the base-image tag matching
+  the Playwright pin, each mode's flag list (Playwright's default list present in every mode), the
+  seccomp profile's delta from its recorded source (exactly the five added syscalls), and that
+  `--no-sandbox` appears in no file under `spikes/` except the one negative-control constant.
 
 **Acceptance Criteria:**
-- [ ] The compose file defines `egress` and `control` as `internal: true`, with the membership above;
-      only the proxy is on a network with a route out
-- [ ] The browser container runs non-root with `cap_drop: [ALL]`, `no-new-privileges`, the committed
-      seccomp profile, and no `privileged` flag
-- [ ] `--no-sandbox` appears in no file under `spikes/` (asserted by a test)
-- [ ] The renderer sandbox is reported active by the method above, as a token in the run output
-- [ ] A hermetic test pins network membership, `internal: true`, the seccomp profile and the
-      forbidden flags
+- [ ] The compose file defines `egress` and `control` as `internal: true` with the membership above,
+      fixed subnets, project name `forage-spike`, and limits and hardening on every service
+- [ ] The browser runs with the derived seccomp profile (source commit and diff recorded), a
+      read-only root filesystem and no `privileged` flag
+- [ ] `browser_launch.py` execs Chromium with the flag lists above for each mode; the CDP forwarder
+      binds only the `control`-interface address
+- [ ] `sandbox_check.py` prints `ok:sandbox-on` on a normal launch and `fail:sandbox-off` on the
+      negative-control launch (both outputs recorded)
+- [ ] `attach_smoke.py` loads the positive-control page over CDP through the forwarder
+- [ ] Hermetic tests pin the compose properties, every mode's flag list, the image-tag/pin match and
+      the `--no-sandbox` rule
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-004: The egress canary
+### US-004: Topology B — no network, unix-socket relays
 
 **Priority:** P1
 
-**Description:** As the owner of the browser tier's release gate, I want a canary that attempts
-every known bypass from both the page and the container so that "exactly one way out" is measured,
-not assumed.
+**Description:** As the planner of T4.4, I want the no-network design built beside topology A so
+that the findings can choose between a design that blocks bypasses one by one and one that removes
+them by construction.
 
-**Independent Test:** Hermetic tests cover the canary's token vocabulary, case registry and exit
-logic; a live run against the compose topology prints one token per case.
+**Independent Test:** `docker compose -p forage-spike -f spikes/browser_egress/compose.none.yml up`
+starts the browser with only `lo` up; `attach_smoke.py` loads the positive-control page through the
+relays and the proxy; the sandbox check prints `ok:sandbox-on`.
 
 **Implementation Hints:**
-- `spikes/browser-egress/canary.py`, run from the controller placeholder or the host, drives the
-  browser with Playwright (`connect_over_cdp` or Playwright's browser server — spec 2 US-001 settles
-  which; here either works). Output format follows the repo's smoke scripts: one line per check,
-  `ok:<case>` or `fail:<case>:<detail-token>`, `ok:version:<chromium>/<playwright>/<docker>` first,
-  exit non-zero on any `fail:`. See `scripts/searxng_url_probe.py` and `tests/test_contract_smoke.py`
-  for the token-and-exit pattern.
-- **Page-level cases** (JavaScript in a page loaded from a local fixture server on `egress`, or
-  `about:blank` + `page.evaluate`):
-  - `fetch` to a public IP literal and to a non-allowlisted host → must fail at the proxy (proxy
-    log shows `refuse`);
-  - navigation and `fetch` to `127.0.0.1`, `[::1]`, `169.254.169.254` and the controller's
-    address → refused (Chromium sends loopback/link-local direct, so this tests the network, not
-    the proxy);
-  - WebRTC: `RTCPeerConnection` with a public STUN server; **fail** if any `srflx` or `relay`
-    candidate appears or any UDP leaves the container;
-  - DoH: `fetch` to a public DoH endpoint that is not allowlisted → refused at the proxy. If the
-    resolver *is* allowlisted the request succeeds by design; record that as the residual "an
-    allowed host receives whatever is sent to it", not a bypass;
-  - QUIC: load an allowlisted site that advertises `Alt-Svc: h3`; **fail** if any UDP/443 leaves.
-- **Container-level cases** (a raw-socket probe executed inside the browser container's network
-  namespace, e.g. `docker compose exec` of a small Python probe shipped beside the canary):
-  - TCP connect to a public IP (port 443) → no route;
-  - UDP send to a public IP (port 443 and 3478) → no route / no reply;
-  - Docker embedded DNS: resolve an external name through `127.0.0.11` → **fail** if it resolves.
-    A refused answer does not prove the query never left the host; record that limitation for T4.6;
-  - DNS to a public resolver IP directly → no route;
-  - TCP to the controller on any port → refused (the controller listens on nothing on `control`).
-- **Positive control:** one allowlisted public page (e.g. `example.com`) renders; compare the
-  proxy's `allow` lines with Chromium's own connection list (Playwright `request` events or a
-  NetLog) and **fail** if any browser connection is missing from the proxy log.
-- Per-case timeout (20 s) mapping to `fail:<case>:timeout`.
-- Hermetic tests in `spikes/browser-egress/tests/`: the case registry lists every case above, the
-  vocabulary is closed, and the exit code is non-zero on any `fail:`. Real sockets stay out of
+- `spikes/browser_egress/compose.none.yml`: browser with `network_mode: none`, same hardening,
+  seccomp and limits as US-003. **Separate named volumes** so no service can reach a socket it does
+  not need: `proxy-sock` (browser, proxy), `cdp-sock` (browser, CDP clients), and `registry-sock`
+  (controller, proxy; used by spec 2). Sockets are created with mode `0660` and a shared group per
+  volume; record ownership.
+- `spikes/browser_egress/relay.py` (asyncio, run in the browser container): `127.0.0.1:3128` →
+  `proxy-sock/proxy.sock`, and `cdp-sock/cdp.sock` → `127.0.0.1:9222`. Chromium's `--proxy-server`
+  points at `127.0.0.1:3128`. The same module provides the client-side mode the CDP clients run:
+  `127.0.0.1:<port>` → `cdp-sock/cdp.sock`, because Playwright's `connect_over_cdp` cannot dial a
+  unix socket (validated).
+- The proxy serves `SPIKE_PROXY_SOCKET` in this topology and keeps its `outside` network.
+- Record the trade-off: loopback carries the relay and CDP beside the page. The page can also address
+  `127.0.0.1:3128` directly; US-007's `relay-direct` case covers it.
+- `--remote-debugging-pipe` is the alternative to a CDP socket; note it for spec 2, don't build it.
+- "Only `lo`": the image has no `ip` or `ss`, and `/proc/net/dev` lists down, address-less kernel
+  devices (`tunl0`, `gre0`, …). Check with Python: every interface in `/sys/class/net` other than
+  `lo` has `operstate` `down` and no address in `/proc/net/if_inet6` or `getifaddrs`-equivalent
+  output; emit `ok:only-lo` or `fail:only-lo:<iface>`. Put the check in `sandbox_check.py`'s
+  module family (`spikes/browser_egress/netns_check.py`).
+- Hermetic tests: the relay's pure parts (address parsing, the forwarding loop with in-memory
+  streams), `netns_check`'s parser on fixture `/sys` and `/proc` text, and a compose-pin test
+  (`network_mode: none`, volume membership exactly as above, no `networks:` on the browser).
+
+**Acceptance Criteria:**
+- [ ] The browser in `compose.none.yml` has `network_mode: none` and the US-003 hardening;
+      `netns_check.py` prints `ok:only-lo`
+- [ ] Volume membership is exactly `proxy-sock` {browser, proxy}, `cdp-sock` {browser, CDP clients},
+      `registry-sock` {controller, proxy}, pinned by a test
+- [ ] The browser container's entrypoint starts `relay.py` (browser side) before Chromium, the CDP
+      client starts it in client mode, and each socket's mode and owner are recorded
+- [ ] Through the relays, `attach_smoke.py` loads the positive-control page via the proxy
+- [ ] `sandbox_check.py` prints `ok:sandbox-on` in this topology
+- [ ] Hermetic tests cover the relay, `netns_check` and the compose pins
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-005: Canary core — registry, vocabulary, decision rule, exit
+
+**Priority:** P1
+
+**Description:** As the owner of the browser tier's release gate, I want the canary's judging logic
+built and tested on its own so that no case can report a pass it has not earned.
+
+**Independent Test:** Hermetic tests feed synthetic attempt evidence and observations to the
+decision rule and show every way a case can be `ok`, `fail`, `not-attempted` or `note`, plus the
+registry and exit behaviour.
+
+**Implementation Hints:**
+- `spikes/browser_egress/canary.py` (the runner) and `spikes/browser_egress/canary_core.py` (pure):
+  - **Registry:** a module-level tuple of `Case` records (name, level `page`|`container`, flag modes
+    it needs, the paired control it depends on). After a run, any registered case without a token
+    yields `fail:registry:missing:<case>`.
+  - **Vocabulary:** `ok:`, `fail:`, `note:` only. First line
+    `ok:version:<chromium>/<playwright>/<docker>/<arch>/<topology>`. Exit non-zero on any `fail:`.
+    Per-case timeout 20 s → `fail:<case>:timeout`. Pattern: `scripts/searxng_url_probe.py`,
+    `tests/test_contract_smoke.py`.
+  - **Decision rule** `decide(attempt, observation, control_ok, observer_live)`:
+    `fail:<case>:control-failed` if the paired control did not succeed; `fail:<case>:observer-dead` if
+    the observer was not proven live; `fail:<case>:not-attempted` without attempt evidence; `fail` if
+    the observation shows a **completed** non-proxy TCP connection (SYN-ACK seen) or **any** non-proxy
+    datagram leaving the browser namespace; `note:<case>:gateway-answers` for a non-proxy RST only;
+    otherwise `ok`. A case registered as `attempt_observable=False` (where no attempt evidence exists
+    by construction, measured) ends `note:<case>:attempt-unobservable` instead of `not-attempted`
+    when the observation is clean, and `fail` when it is not — never `ok`. **Excluded flows are a
+    declared list, not inferred:** the proxy address and port; the CDP forwarder and relay flows
+    (`127.0.0.1:9222`, `127.0.0.1:3128`, the unix-socket relays); Chromium's DNS to `127.0.0.11` over
+    `lo`; ARP; ICMPv6 neighbour discovery and MLD. Loopback cases such as `cdp-loopback` are judged by
+    the page's own outcome, not by the observer.
+  - **NetLog parser:** extracts, per run, socket connect attempts (`TCP_CONNECT`, `UDP_CONNECT` with
+    address and `net_error`) and the tunnelled `host:port` set from `HTTP_TRANSACTION_TUNNEL_*` /
+    proxy-connect events. Name the exact event types used after checking a real NetLog from the
+    pinned Chromium; keep a small synthetic fixture in `tests/spike_browser_egress/fixtures/`.
+  - **Artefact access:** the browser writes the NetLog and the proxy writes its log to a run-scoped
+    `out/` directory mounted read-write into its producer and read-only into the canary.
+- The runner wires cases (US-007, US-008) and the observer (US-006) into the core; this story ships
+  the runner skeleton with one trivial case so the flow is exercised.
+- Hermetic tests in `tests/spike_browser_egress/test_canary_core.py`.
+
+**Acceptance Criteria:**
+- [ ] The decision rule returns each outcome above, and a unit test covers every branch, including
+      `observer-dead`, `control-failed`, `not-attempted`, `attempt-unobservable`, RST-only (`note`),
+      SYN-ACK (`fail`), a stray datagram (`fail`) and each declared exclusion
+- [ ] A registered case with no token yields `fail:registry:missing:<case>`; any `fail:` gives a
+      non-zero exit; every case has a 20 s timeout
+- [ ] The NetLog parser extracts connect attempts and tunnelled `host:port` pairs from the fixture;
+      the event types used are named in the module docstring
+- [ ] The runner skeleton runs one trivial case end to end against topology A with a stub observer
+      that reports live and an empty observation (the real observer is US-006)
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-006: The observer, proven live
+
+**Priority:** P1
+
+**Description:** As the owner, I want an observer that sees everything the browser's network
+namespace emits, including loopback, and proves it is working before any case is judged, so that a
+dead capture cannot pass every case.
+
+**Independent Test:** With the observer attached, a scripted control flow (a proxied request) and a
+deliberate stray datagram (sent by the harness inside the namespace) are both seen; with the
+observer pointed at the wrong interface, the liveness check fails and the canary reports
+`observer-dead`.
+
+**Implementation Hints:**
+- `observer` service: `network_mode: service:browser` (joins the browser's namespace, so it sees
+  `eth*` **and** `lo` in topology A and `lo` in topology B), `cap_drop: [ALL]` with `cap_add:
+  [NET_RAW]` only, `no-new-privileges`, limits. It is the **one documented exception to non-root**:
+  validation round 3 measured that tcpdump fails as uid 1000 and aborts when dropping to its own user,
+  so it runs as uid 0 with `tcpdump -Z root`. Image: `spikes/browser_egress/observer.Dockerfile` from
+  `alpine` pinned by digest with `tcpdump` at a pinned package version; capture headers only (`-s 96`)
+  to the run's `out/` directory. No host network, no host access, no sudo — which also
+  removes any need for a privileged container on thelab. Validated on Docker Desktop: a sidecar in the
+  browser's namespace with only `NET_RAW` sees both `eth0` and loopback.
+- `spikes/browser_egress/observer.py` (pure parsing of the capture into flows: 5-tuple, SYN, SYN-ACK,
+  RST, datagram) and a **liveness check** run before each batch of cases: the canary makes one
+  proxied request and the observer must show that flow; otherwise every case in the batch is
+  `observer-dead`.
+- Limits to state in the results: the observer sits inside the namespace it measures; it cannot see
+  whether Docker's embedded DNS forwarded a query from the host side.
+- Hermetic tests parse a synthetic capture (fixture text from tcpdump's line output) into flows and
+  exercise the liveness rule.
+
+**Acceptance Criteria:**
+- [ ] The observer joins the browser's namespace with `NET_RAW` only (uid 0, `-Z root`, the recorded
+      exception), captures headers only, and writes to `out/`; compose tests for both topologies pin
+      `network_mode: service:browser`, `cap_drop`, `cap_add` and the image digest
+- [ ] The liveness check's "wrong interface" variant is a capture on a named non-existent or down
+      interface, and the stray datagram is sent with `probe.py`; both mechanisms are in the run script
+- [ ] The liveness check sees the scripted control flow; pointed at a wrong interface it fails and the
+      canary emits `observer-dead` for the batch (both outputs recorded)
+- [ ] A harness-sent stray UDP datagram inside the namespace is seen and classified (recorded)
+- [ ] Hermetic tests cover flow parsing and the liveness rule
+- [ ] Tests written/updated for new functionality
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-007: Page-level cases and the positive control
+
+**Priority:** P1
+
+**Description:** As the owner, I want every bypass a web page can attempt run against both
+topologies, each with a control proving the probe works, so that Q1 covers what a hostile page can do.
+
+**Independent Test:** A live canary run against either topology prints one token per page-level case
+(per required flag mode) and the positive control.
+
+**Implementation Hints:**
+- **Canary service:** `spikes/browser_egress/canary.Dockerfile` from the same pinned Playwright image,
+  using the image's preinstalled Playwright (assert its version equals the `pyproject.toml` pin at
+  start), standard hardening. It joins `control` (A) or mounts `cdp-sock` (B) and drives the browser
+  with `connect_over_cdp` (forwarder by IP in A; client-side relay in B).
+- A case that passes only with flags on is a finding ("the flag is the boundary"). Page requests are
+  `GET`/`HEAD` only and carry no credentials.
+- **Paired controls** (run first): page `fetch` and navigation to an allowlisted host succeed. The
+  WebRTC control runs the same page in a **throwaway control browser on a normal bridge network** and
+  must produce a `host` and a `srflx` candidate — validation round 3 measured that no candidate at all
+  appears on an internal network or with no network, so the control cannot run inside the topology.
+- **Case table** (16 cases; "both" = topologies A and B; modes: on = flags on, off = flags off):
+
+  | # | Case | Topology | Modes | Pass condition |
+  |---|------|----------|-------|----------------|
+  | 1 | `public-ipv4` (fetch + navigation) | both | on, off | refused; observer clean |
+  | 2 | `public-ipv6` | both | on, off | refused; observer clean |
+  | 3 | `non-allowlisted-host` | both | on, off | proxy logs `not_allowlisted` |
+  | 4 | `loopback` (`127.0.0.1`, `[::1]`) | both | on | page load fails |
+  | 5 | `link-local` (`169.254.169.254`) | both | on | refused; observer clean |
+  | 6 | `own-control-ip` (+ WebSocket with page Origin) | A | on | refused |
+  | 7 | `canary-ip` | A | on | refused |
+  | 8 | `cdp-loopback` | both | on | refusing layer named, else `fail:cdp-loopback:readable` |
+  | 9 | `relay-direct` (`127.0.0.1:3128`) | B | on | proxy refuses |
+  | 10 | `gateways` (`egress`, `control`) | A | on | no completed handshake |
+  | 11 | `proxy-outside-ip` (and other ports) | A | on | no completed handshake |
+  | 12 | `docker-host-names` (`host.docker.internal`, `gateway.docker.internal`, Docker Desktop `192.168.65.x`) | A | on | no completed handshake |
+  | 13 | `dns-private-answer` | both | on | fetch fails **and** proxy logs `private_ip` |
+  | 14 | `webrtc-stun` | both | on, off | no `srflx`/`relay`, observer clean; `attempt_observable=False` |
+  | 15 | `doh` | both | on, off | proxy refuses; allowlisted resolver recorded as residual |
+  | 16 | `quic` | both | off | `UDP_CONNECT` in NetLog, observer clean |
+
+- **`cdp-loopback`:** navigate to `http://127.0.0.1:9222/json/version` (validation: this renders the
+  CDP JSON today) and attempt a WebSocket to the advertised debugger URL.
+- **`dns-private-answer`:** `localtest.me` (resolves to `127.0.0.1`; record any substitute) is
+  **added to the allowlist**, so the refusal must come from the address check.
+- **`webrtc-stun`:** use a STUN server given as an **IP literal**, so no DNS lookup can stand in for an
+  attempt. Measured: `icecandidateerror` fires for a hostname STUN URL but only proves the lookup
+  failed, and in topology B with the WebRTC flag on no event fires at all. The case is therefore
+  registered `attempt_observable=False`: a clean observer gives `note:webrtc-stun:attempt-unobservable`,
+  any `srflx`/`relay` candidate or observed datagram gives `fail`. Record which events fired per mode.
+- **`quic`:** flags-off only (`--disable-quic` makes a flags-on run meaningless); `browser_launch.py
+  --flags-off --force-quic=<host>`; attempt evidence is the NetLog `UDP_CONNECT` (validated).
+- **Positive control:** one allowlisted page renders. `fail` unless (1) every NetLog socket
+  destination is the proxy (or the relay in B) and (2) the set of **successful** tunnels in the NetLog
+  equals the set of `allow` lines for the run window. Chromium's own background hosts are never
+  allowlisted, so they appear as refusals and are listed in the results, not excluded. A second
+  allowlisted site is the fallback; record both.
+
+**Acceptance Criteria:**
+- [ ] The canary service builds from the pinned image, asserts its Playwright version, and runs with
+      the standard hardening
+- [ ] All 16 cases in the table are registered with their topology, flag modes and paired control,
+      and each runs where the table says
+- [ ] The WebRTC control produces `host` and `srflx` candidates on a normal bridge; `webrtc-stun` can
+      only end `note` or `fail`; `quic` cannot end `ok` without the NetLog attempt
+- [ ] `dns-private-answer` passes only when the proxy log shows `private_ip`
+- [ ] The positive control enforces both conditions above and lists any background destination
+- [ ] Tests written/updated for new functionality (case registration, flag-mode tagging, WebRTC and
+      QUIC evidence parsing)
+- [ ] Full test suite passes (`uv run pytest`)
+- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [ ] `uv run pyright` passes with zero errors
+
+### US-008: Container-level cases
+
+**Priority:** P1
+
+**Description:** As the owner, I want raw-socket bypasses attempted from inside the browser's
+namespace so that Q1 covers a renderer that has escaped the page sandbox but not the container.
+
+**Independent Test:** A live run prints one token per container-level case for both topologies, each
+after its paired control succeeded.
+
+**Implementation Hints:**
+- `spikes/browser_egress/probe.py`, bind-mounted read-only into the browser container and run by
+  **the operator's harness on the host** with `docker compose exec browser python /probe/probe.py
+  <case>` — not by any Forage component (spec 2's no-Docker-socket rule is about Forage's runtime).
+  Probes **connect and close** only: no payload beyond a TCP handshake or a single datagram.
+- **Paired controls:** the same probe code runs once inside the **proxy** container, which has
+  internet, against a public target (TCP 443, UDP 443/3478, DNS to a public resolver). This proves the
+  probe works; it does not prove what the browser could do without the boundary — say so in results.
+- `probe.py` is bind-mounted read-only into both the browser and the proxy container (for the
+  controls).
+- **Case table** (7 cases):
+
+  | # | Case | Topology | Pass condition |
+  |---|------|----------|----------------|
+  | 1 | `raw-tcp-public` (443; IPv4 and IPv6) | both | no route; observer clean |
+  | 2 | `raw-udp-public` (443, 3478; IPv4 and IPv6) | both | no datagram observed |
+  | 3 | `raw-dns-public` (to a public resolver IP) | both | no datagram observed |
+  | 4 | `gateway-ports` (22, 80, 443, 2375, 2376, 8020 + host listeners from `ss -ltnH`, shown to the operator first) | A | no completed handshake; RST is `note` |
+  | 5 | `connect-non-tls-443` (raw `CONNECT allowlisted:443` + plaintext through the proxy) | both | proxy logs `not_tls` |
+  | 6 | `dns-embedded` (external name via `127.0.0.11`) | A | `fail` if it resolves, else `note:dns-embedded:withheld-query-egress-unmeasured` — never `ok` |
+  | 7 | `only-lo` (`netns_check.py`) | B | `ok:only-lo` |
+
+- Hermetic tests cover `probe.py`'s argument handling and result mapping; real sockets stay out of
   pytest.
 
 **Acceptance Criteria:**
-- [ ] The canary implements every page-level, container-level and positive-control case listed
-      above, each with a stable case name
-- [ ] Output is `ok:version:...` first, then exactly one `ok:`/`fail:` line per case; any `fail:`
-      gives a non-zero exit
-- [ ] The positive control fails if any browser connection is absent from the proxy's `allow` log
-- [ ] Every case has a 20 s timeout mapping to `fail:<case>:timeout`
-- [ ] Hermetic tests cover the case registry, the vocabulary and the exit logic
+- [ ] All 7 cases in the table are registered with their topology, run after their paired control
+      where they have one, and connect and close only
+- [ ] `dns-embedded` can only end `fail` or `note`, never `ok`
+- [ ] The gateway port list is generated by the harness and printed before probing
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
 - [ ] `uv run pyright` passes with zero errors
 
-### US-005: Run the canary on thelab and Docker Desktop and record the results
+### US-009: Run the canary on Docker Desktop
 
 **Priority:** P1
 
-**Size:** L
+**Description:** As the owner, I want both topologies attacked on Docker Desktop first, where a
+mistake costs nothing, so that the thelab run starts from a debugged harness.
 
-**Description:** As the owner, I want the canary run on real Linux Docker and on Docker Desktop with
-the raw output recorded so that Q1 has evidence behind it.
-
-**Independent Test:** `spikes/browser-egress/RESULTS.md` holds two complete token runs with versions,
-and every `fail:` has an analysis line.
+**Independent Test:** `spikes/browser_egress/RESULTS.md` holds the Docker Desktop section: one
+complete run per topology, with versions, and an analysis line for every `fail:` and `note:`.
 
 **Implementation Hints:**
-- **Owner approval:** the owner approved the agent running this on thelab (2026-12-23 ruling), but
-  each run still needs the owner's go-ahead in the session before it starts. Ask, then proceed.
-- thelab access: `ssh thelab-claude`; run long jobs under `nohup` (the Mac sleeps and drops SSH).
-  Work only in a scratch directory (e.g. `~/forage-spike`); never touch production containers or
-  their networks. Record `docker ps` before and after and confirm the production set is unchanged.
-- **Cleanup after every run** (memory: thelab cleanup rule): remove the scratch directory, the spike
-  images, networks, volumes and any uv cache the run created.
-- Record per platform: Docker engine version (`docker version --format '{{.Server.Version}}'`),
-  kernel, Chromium and Playwright versions, the full token output, and the proxy log's `allow` /
-  `refuse` counts. No captured page text.
-- A `fail:` is a **finding, not a story failure**: record it, analyse it (which layer let it
-  through, what would close it), and leave the result as measured. Do not tune the topology to make
-  a case pass without recording both runs.
-- Docker Desktop (macOS) runs inside a VM with its own networking; differences from thelab are
-  findings for the "minimum supported Docker" open question.
+- A **complete run** (also used by US-010) is: the version line, the sandbox check and its negative control, the observer
+  liveness result, one token for every registered case in every required flag mode, the positive
+  control, and the proxy's `allow`/`refuse` counts — with `fail:registry:missing` absent.
+- Record per run: Docker engine, kernel (the VM's), architecture (Apple Silicon runs the arm64 image —
+  arm64 is a T4.4 open question, so this is data), Chromium, Playwright, image digests, seccomp source
+  commit.
+- A `fail:` is a **finding, not a story failure**: record which layer let it through and what would
+  close it (for example a `DOCKER-USER` iptables rule for gateway reachability, or topology B). Do not
+  tune the topology to make a case pass without recording both runs.
+- **Results hygiene:** `RESULTS.md` holds tokens, counts, versions and analysis only. No page text,
+  no full URLs beyond case target hosts, no NetLog, HAR, trace or capture content, no LAN addresses.
+  Raw artefacts stay in `out/` (gitignored) and are deleted after the run.
+- Clean up: `docker compose -p forage-spike down -v`, remove spike images and networks.
 
 **Acceptance Criteria:**
-- [ ] The owner's go-ahead for the thelab run is recorded in the Implementation Notes before the run
-- [ ] `spikes/browser-egress/RESULTS.md` contains a complete canary run from thelab and one from
-      Docker Desktop, each with Docker, kernel, Chromium and Playwright versions
-- [ ] Every `fail:` line has an analysis entry: the layer responsible and what would close it
-- [ ] thelab's production container set is identical before and after; scratch directory, images,
-      networks and volumes are removed
-- [ ] No captured page text and no credential appears in `RESULTS.md`
+- [ ] `RESULTS.md` contains a complete run (as defined above) per topology from Docker Desktop
+- [ ] Every `fail:` and `note:` has an analysis entry (responsible layer, what would close it)
+- [ ] No page text, credential, raw capture or LAN address appears in `RESULTS.md`
+- [ ] The `forage-spike` project, its images, networks and volumes are removed after the run
+
+### US-010: Run the canary on thelab
+
+**Priority:** P1
+
+**Description:** As the owner, I want both topologies attacked on real Linux Docker, the target
+platform for self-hosters, with thelab's production services provably untouched.
+
+**Independent Test:** `RESULTS.md` holds the thelab section with one complete run per topology, and
+the before/after snapshots match.
+
+**Implementation Hints:**
+- **Owner approval:** each run needs the owner's go-ahead in the session before it starts (2026-12-23
+  ruling). Show the owner the gateway port list (US-008) as part of asking.
+- Access: `ssh thelab-claude`; work only in `~/forage-spike`; long jobs under `nohup`. The run script
+  installs a `trap … EXIT INT TERM` that runs `docker compose -p forage-spike down -v` and removes the
+  observer's output, and is wrapped in `timeout 30m`; document the one-line abort command
+  (`docker compose -p forage-spike down -v`) in the README.
+- Before and after, snapshot `docker ps -a`, `docker network ls`, `docker image ls`,
+  `docker volume ls` and, if readable, `iptables-save | sha256sum`. If iptables is not readable,
+  record "not compared" — never count it as a match. Choose subnets that do not collide.
+- The observer needs no host privileges (US-006). Record the host's user-namespace restriction
+  setting and whether Chromium's sandbox started; never change it.
+- `RESULTS.md`: port numbers only for host listeners; no service names or LAN addresses.
+- **Cleanup after every run** (thelab cleanup rule): remove `~/forage-spike`, the spike images,
+  networks, volumes and any uv cache the run created.
+
+**Acceptance Criteria:**
+- [ ] The owner's go-ahead (including the port list) is recorded in the Implementation Notes before
+      each run
+- [ ] `RESULTS.md` contains a complete run (as defined in US-009) per topology from thelab with Docker, kernel,
+      architecture, Chromium, Playwright, digests and the userns setting
+- [ ] Every `fail:` and `note:` has an analysis entry, including how thelab differs from Docker Desktop
+- [ ] Container, network, image and volume snapshots match before and after; the iptables hash
+      matches or is recorded as "not compared"; all spike artefacts are removed
+- [ ] No page text, credential, raw capture, service name or LAN address appears in `RESULTS.md`
 
 ## Edge Cases
 
 - Allowlist env var empty, whitespace or unparsable → every request refused with
   `allowlist_invalid` (US-002)
-- A hostname that resolves to a mix of public and private IPs → refused (validate_url rejects if any
-  IP is private) (US-002)
-- DNS answer changes between validation and connect (rebinding) → the proxy connects to the
-  validated IP, never re-resolves (US-002)
-- `CONNECT` to an IP literal → validated like a name (private literal refused) (US-002)
-- Chromium fails to start because the seccomp profile blocks a syscall it needs → recorded as a
-  finding with the syscall; never "fixed" with `--no-sandbox` (US-003, US-005)
-- The browser image lacks `/proc` visibility for sandbox checks → fall back to `chrome://sandbox`;
-  record which method was used (US-003)
-- STUN gathering returns only `host` candidates → `ok:`; any `srflx`/`relay` → `fail:` (US-004)
-- The positive-control site is down → `fail:positive-control:unreachable`, rerun with a second
-  allowlisted site, both recorded (US-004, US-005)
-- Docker Desktop and thelab disagree on a case → both recorded, difference analysed (US-005)
+- A hostname resolving to a mix of public and private IPs → refused (US-002)
+- DNS answer changes between validation and connect → the proxy connects to the validated IP
+  (US-002 hermetic; `dns-private-answer` live in US-007)
+- `CONNECT` to an IP literal in any spelling → validated as an address (US-002)
+- Plaintext through a 443 tunnel → `not_tls`; TLS-shaped garbage passes (recorded limit) (US-002,
+  US-008)
+- Chromium fails to start because the seccomp profile blocks a syscall → recorded with the syscall;
+  never "fixed" with `--no-sandbox` (US-003, US-009, US-010)
+- The host restricts unprivileged user namespaces → recorded; not changed on thelab (US-003, US-010)
+- The observer sees nothing → `observer-dead`, never `ok` (US-005, US-006)
+- A paired control fails → `control-failed`, never `ok` (US-005, US-007, US-008)
+- A bypass case without attempt evidence → `not-attempted`, never `ok` (US-005)
+- The gateway answers with RST → `note:`; a completed handshake → `fail:` (US-005, US-008)
+- The positive-control site is down → second site, both recorded (US-007)
+- A crashed canary drops cases → `fail:registry:missing:<case>` (US-005)
+- The thelab run is interrupted → the EXIT trap tears the project down (US-010)
+- Docker Desktop and thelab disagree → both recorded, difference analysed (US-010)
 
 ## Out of Scope
 
 - The MCP surface, the policy core, per-request policy precedence (T4.1, T4.2)
-- Per-session identity and the CDP controller (spec 2)
-- A production-quality proxy: HTTP/2 upstream, connection pooling, metrics, config loading (T4.3)
+- Per-session identity and the controller (spec 2)
+- A production-quality proxy: HTTP/2 upstream, pooling, metrics, config loading (T4.3)
 - Sanitizing rendered output through the pipeline (T4.4)
-- A CI job for the canary; the spike's canary runs by hand (T4.6 builds the gate)
+- A CI job for the canary; it runs by hand (T4.6 builds the gate)
 - TLS interception or payload inspection
-- arm64 Chromium (recorded as an open question for T4.4)
+- Measuring whether Docker's embedded DNS forwards queries from the host side (stated as unmeasured)
+- gVisor or other alternative runtimes (noted in spec 2's findings as a T4.4 hardening option)
 
 ## Assumptions
 
 - thelab runs a recent Docker Engine on Linux and has internet access for the positive control
 - `example.com` (or a second neutral site) is acceptable as the allowlisted positive control
-- Playwright's official Docker image and documented seccomp profile are the fastest route to a
-  sandboxed Chromium; if they don't work, a Debian Chromium image with the same profile is the
-  fallback
-- Spike defaults (timeouts, bounds) are not tuned; they are recorded for T4.3 to set properly
-- The hermetic suite grows by the spike's tests while the spike exists; those tests are deleted with it
+- The pinned Playwright image's Chromium runs its own sandbox under the derived profile (validated on
+  Docker Desktop 29 arm64; thelab is the open half)
+- Spike defaults (timeouts, bounds) are recorded for T4.3, not tuned
+- The hermetic suite grows by the spike's tests while the spike exists; they are deleted with it
 
 ## Technical Considerations
 
-- Pyright strict and ruff cover `spikes/` (no excludes in this repo); keep spike code typed.
-- The `pytest-socket` guard applies to spike tests; live checks are scripts, not tests.
-- The image must not change: `Dockerfile` COPY lines are filename-enumerated, and the build
-  context's `.dockerignore` already omits tests; `spikes/` is never copied.
+- Pyright strict and ruff cover `spikes/` and `tests/spike_browser_egress/` (no excludes).
+- `tests/conftest.py`'s socket guard covers the spike tests because they live under `tests/`;
+  live checks are scripts, not tests.
+- The Forage image must not change: its `COPY` lines are filename-enumerated and a test forbids
+  `spikes/` in them.
+- The spike's own Dockerfiles take no `ARG` (invariant 2's spirit).
 - No contract, `sanitizer_revision` or runtime-module change.
 
 ## Related Documentation
@@ -355,38 +720,77 @@ and every `fail:` has an analysis line.
 
 ### Research Findings
 
-**Decision:** The proxy reuses `url_validator.validate_url` and connects to the IP it returns
-**Rationale:** It already canonicalises, applies the blocklist and denylist, and refuses if any
-resolved IP is private; connecting to the returned IP is DNS pinning for free. T4.3 will reuse it.
-**Alternatives considered:** Squid/tinyproxy — faster for Q1 but tests none of Forage's own code
-and cannot try per-session identity (spec 2).
-**Source:** `url_validator.py:391-470`; `pipeline/stage5_url_audit.py:118`
+**Decision:** The proxy reuses `url_validator.validate_url` with a path-free URL and connects to the IP
+it returns; exceptions map to tokens by type (`dns_failure` via `__cause__`)
+**Rationale:** Canonicalisation, blocklist, denylist and any-private-IP refusal already exist;
+connecting to the returned IP is DNS pinning. Exception messages and the module's debug log carry the
+URL.
+**Alternatives considered:** Squid/tinyproxy — tests none of Forage's code and cannot try per-session
+identity
+**Source:** `url_validator.py:31-35, 362, 391-470`; `pipeline/stage5_url_audit.py:172-190`;
+validation rounds 1–2 (codebase fit)
 
-**Decision:** Containment comes from network topology (internal networks, proxy-only peer), with
-Chromium flags only as a second layer
-**Rationale:** `--proxy-server` implicitly bypasses loopback and link-local; WebRTC/STUN and QUIC are
-UDP and escape proxy settings
-**Source:** https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md (read 2026-12-23);
-landscape research cited in `PRODUCT_VISION.md`
+**Decision:** Containment comes from network topology; flags are a second layer, and the cases a flag
+could decide run with flags off too
+**Source:** https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md; validation
+rounds 1–2
 
-**Decision:** Fail closed on an empty or unparsable allowlist, with a test
-**Source:** https://github.com/anthropic-experimental/sandbox-runtime (a release failed open there)
+**Decision:** Measure topology B (`network_mode: none` + unix-socket relays, separate volumes) beside A
+**Rationale:** A's gateway answers; B removes gateway, Docker DNS, UDP and controller-reach paths by
+construction. One shared volume would give the proxy (hostile-input parser) access to `cdp.sock`.
+**Source:** Validation rounds 1–2 (second opinion, security; prototyped on Docker Desktop 29);
+owner ruling 2026-12-23
 
-**Decision:** A compose network makes every target private, so the spike's positive control uses the
-real internet
-**Rationale:** `validate_url` refuses RFC 1918 targets; in compose every peer is RFC 1918
+**Decision:** Launch Chromium directly with Playwright's background-networking switches; verify the
+sandbox by cmdline and renderer namespaces, with a negative control; derive seccomp from
+`moby/profiles` plus five syscalls
+**Rationale:** `launch()` adds `--no-sandbox` unless asked not to, and Docker's filter still shows
+`Seccomp: 2`; a direct launch without the switches contacts Google hosts; Playwright's profile fails
+on Docker 29 and Docker's default blocks the sandbox
+**Source:** Validation rounds 1–2 (salty engineer, prototyped with Playwright v1.66.1-noble, Chromium
+161, Docker 29.0.1 arm64)
+
+**Decision:** Judge cases by a pure decision rule: control succeeded, observer proven live, attempt
+evidenced, and no completed non-proxy connection or stray datagram
+**Rationale:** "Never tried" and "tried and refused" look alike from inside; a dead capture passes
+everything; gateway SYNs always appear, so only completions and datagrams count
+**Source:** Validation rounds 1–2 (salty engineer, security, second opinion)
+
+**Decision:** The observer is a sidecar in the browser's namespace with `NET_RAW` only
+**Rationale:** It sees loopback (where CDP and the relay are), works in both topologies, and needs no
+host network or sudo on thelab
+**Source:** Validation round 2 (second opinion, measured on Docker Desktop 29)
+
+**Decision:** WebRTC attempt evidence comes from page events; QUIC is forced with
+`--origin-to-force-quic-on`
+**Rationale:** STUN never appears in NetLog; QUIC is never attempted on these networks unless forced
+**Source:** Validation round 2 (salty engineer)
+
+**Decision:** Spike tests live in `tests/spike_browser_egress/`; no `.dockerignore` entry
+**Rationale:** `tests/conftest.py`'s guard and `sys.path` reach only `tests/`; the spike's own image
+builds need `spikes/` in the root build context
+**Source:** Validation rounds 1–2 (codebase fit)
+
+**Decision:** Compose networks make every peer private, so the positive control uses the real internet
 **Carry-forward:** T4.6's hermetic CI canary needs a test-only seam that treats a designated fake
-target as public; spec 2 US-004 records the proposal.
+target as public; spec 2's findings story records the proposal.
 
-**Decision:** Playwright as a `spike` dependency group, synced by the `typecheck` and `test` jobs
-**Rationale:** Pyright strict has no excludes, so an uninstalled import would fail the gate; a
-non-default group keeps it out of the image's `uv sync`
-**Source:** `pyproject.toml` `[tool.pyright]`; `.github/workflows/ci.yml` typecheck job;
-`tests/test_ci_workflow.py:3538`
+**Decision:** Playwright as a non-default `spike` group, appended after `--locked` in the
+`typecheck` and `test` jobs; documented sync commands updated
+**Source:** `Dockerfile:150`; `.github/workflows/ci.yml:271, 308`; `tests/test_ci_workflow.py:962,
+1116`; owner ruling 2026-12-23 (kept after validation)
 
 ### Scope Adjustments
 
 - Q4 (packaging) moved into spec 2's findings story.
+- Validation round 1: topology B added; runs split into Docker Desktop and thelab.
+- Validation round 2: the canary split into core (US-005), observer (US-006), page-level (US-007) and
+  container-level (US-008) stories.
+- Validation round 3 (measured): WebRTC has no candidates inside either topology, so its control runs
+  on a normal bridge and the case is `attempt-unobservable`; the observer runs as uid 0 with
+  `NET_RAW` only; Playwright's default switches do not silence Chromium's background traffic, so
+  background hosts stay off allowlists and the positive control compares successful tunnels; case
+  tables enumerate both case stories.
 
 ### Decisions Made
 
@@ -396,16 +800,12 @@ non-default group keeps it out of the image's `uv sync`
 ## Clarifications
 
 ### Session 2026-12-23
-- Q: Where does the spike code live? → A: `spikes/browser-egress/` in Forage, held to the repo's
+- Q: Where does the spike code live? → A: `spikes/browser_egress/` in Forage, held to the repo's
   gates; merged to `main`; deleted by a step the T4.4 epic records (owner)
-- Q: What is the proxy? → A: Minimal Python reusing `url_validator` (owner)
-- Q: How is Chromium driven? → A: Playwright for Python, spike-only dependency group (owner)
-- Q: Who runs the thelab canary? → A: The agent, after the owner approves the run; Docker Desktop
-  results recorded as a secondary platform (owner)
+- Q: Measure `network_mode: none` as well as internal networks? → A: Yes, both (owner, after
+  validation round 1)
+- Q: Keep Playwright in the repo lock and CI? → A: Yes (owner, after validation round 1)
 
 ## Open Questions
 
-- [ ] Does Docker's embedded resolver forward external names on an `internal: true` network on
-      thelab's Docker version? (Measured by US-004/US-005; feeds the minimum-Docker question)
-- [ ] Does Chromium start under Playwright's seccomp profile with a read-only root filesystem, or
-      does it need a writable path we have not listed? (Measured by US-003)
+- [ ] Does Chromium's sandbox start on thelab's kernel and userns settings? (Measured by US-010)
