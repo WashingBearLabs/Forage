@@ -336,12 +336,17 @@ ssh thelab-claude 'cd ~/forage-spike && nohup spikes/browser_egress/thelab_run.s
 # when it reports done (poll `tail thelab-tl1.log`):
 ssh thelab-claude 'cd ~/forage-spike && cat spikes/browser_egress/out/tl1.thelab-report.txt spikes/browser_egress/out/tl1-A.summary.txt spikes/browser_egress/out/tl1-B.summary.txt'
 # after the results are copied into RESULTS.md:
-ssh thelab-claude 'rm -rf ~/forage-spike ~/forage-spike.* ~/thelab-tl1.log; docker builder du 2>/dev/null | tail -1'
+ssh thelab-claude 'rm -rf ~/forage-spike; docker buildx rm forage-spike 2>/dev/null; docker buildx ls'
 ```
 
 **Abort, one line, any time:** `docker compose -p forage-spike down -v`
 (topology B's project is `forage-spike-none`; the EXIT trap tears both down).
 
-Not covered by the snapshots: BuildKit's build cache. The run does not prune it
-(a prune could not tell the spike's layers from anyone else's); the report
-records its size and the owner decides.
+BuildKit (owner ruling 2026-12-24): the run builds with a dedicated
+`docker-container` builder, `forage-spike` (`BUILDX_BUILDER` for compose), and
+deletes it with `docker buildx rm forage-spike`, which removes its cache whole;
+the builder's own `moby/buildkit` image is removed with the other images that
+did not exist before. `docker builder prune` and `docker system prune` are never
+run: they cannot tell the spike's layers from anyone else's. If the dedicated
+builder cannot be created the run uses the default builder, records the shared
+cache size before and after, and leaves it alone.

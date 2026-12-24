@@ -43,3 +43,11 @@ def test_the_five_subnets_the_script_checks_are_the_composes_subnets() -> None:
     line = next(x for x in SCRIPT.splitlines() if x.startswith("SPIKE_SUBNETS="))
     for subnet in line.split('"')[1].split():
         assert f"subnet: {subnet}" in compose
+
+
+def test_the_build_uses_a_dedicated_builder_that_cleanup_removes() -> None:
+    assert "BUILDER=forage-spike" in SCRIPT
+    assert "export BUILDX_BUILDER=$BUILDER" in SCRIPT
+    assert 'docker buildx rm "$BUILDER"' in SCRIPT
+    cleanup = SCRIPT.split("cleanup() {", 1)[1].split("\n}\n", 1)[0]
+    assert "remove_builder" in cleanup

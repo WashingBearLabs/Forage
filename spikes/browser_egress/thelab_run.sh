@@ -43,10 +43,18 @@ scrub_raw() { # raw artefacts only; summaries and the report stay
   fi
 }
 
+# BuildKit (owner ruling 2026-12-24): build with a dedicated builder and remove
+# it whole, which removes its cache; the shared cache is never pruned.
+BUILDER=forage-spike
+remove_builder() {
+  docker buildx rm "$BUILDER" >/dev/null 2>&1 || true
+}
+
 cleanup() {
   trap - EXIT INT TERM
   teardown
   scrub_raw
+  remove_builder
   # Remove only images that did not exist before this run, and spike networks/volumes.
   if [ -f "$SNAP/images-ids.before" ]; then
     docker image ls -aq --no-trunc | sort -u > "$SNAP/images-ids.now"
@@ -139,6 +147,16 @@ say "== snapshots before"
 snapshot before
 say "iptables before: $( [ "$(cat "$SNAP/iptables.before")" = not-readable ] && echo not-readable || echo hashed )"
 
+say "build cache before: $(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | grep -i 'build' | head -1)"
+if docker buildx create --name "$BUILDER" --driver docker-container >/dev/null 2>&1 \
+  && docker buildx inspect --bootstrap "$BUILDER" >/dev/null 2>&1; then
+  export BUILDX_BUILDER=$BUILDER
+  say "builder: dedicated ($BUILDER, docker-container driver)"
+else
+  remove_builder
+  say "builder: default (dedicated builder not workable); shared cache left alone"
+fi
+
 export FORAGE_SPIKE_HOST_PY="env PYTHONPATH=. python3"
 rc=0
 for T in A B; do
@@ -150,9 +168,13 @@ for T in A B; do
 done
 
 teardown
+if [ -n "${BUILDX_BUILDER:-}" ]; then
+  say "dedicated builder cache used: $(docker buildx du --builder "$BUILDER" 2>/dev/null | tail -1 | tr -s ' ')"
+fi
 say "== snapshots after (spike artefacts removed first)"
 # Remove run artefacts, then snapshot: the comparison is of the host after cleanup.
 scrub_raw
+remove_builder
 if [ -f "$SNAP/images-ids.before" ]; then
   docker image ls -aq --no-trunc | sort -u > "$SNAP/images-ids.now"
   for id in $(comm -13 "$SNAP/images-ids.before" "$SNAP/images-ids.now"); do
@@ -163,6 +185,6 @@ for n in $(docker network ls --format '{{.Name}}' | grep '^forage-spike' || true
 for v in $(docker volume ls -q | grep '^forage-spike' || true); do docker volume rm "$v" >/dev/null 2>&1 || true; done
 snapshot after
 compare || rc=1
-say "build cache size (recorded, left in place): $(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | grep -i 'build' | head -1)"
+say "build cache after: $(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | grep -i 'build' | head -1)"
 say "== done rc=$rc  (summaries: $OUT/$TAG-A.summary.txt, $OUT/$TAG-B.summary.txt; report: $REPORT)"
 exit $rc

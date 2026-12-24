@@ -921,3 +921,16 @@ target as public; spec 2's findings story records the proposal.
 - The gateway port list to show the owner: fixed 22, 80, 443, 2375, 2376, 8020 plus the host's `ss -ltnH`
   listeners, which can only be enumerated on thelab (printed by the script before it starts).
 - Not pruned: BuildKit build cache (recorded only; the owner decides).
+
+**US-010 attempt 2 (2026-12-24):**
+- **Owner go-ahead: GIVEN 2026-12-24, in session**, after seeing the gateway port list: fixed ports 22, 80,
+  443, 2375, 2376, 8020, plus the host's TCP listeners from `ss -ltnH` (port numbers only, printed by
+  `thelab_run.sh` before the topologies start). Scope: the README's "thelab run (US-010)" commands via
+  `ssh thelab-claude`, only in `~/forage-spike`, under the 30-minute timeout, then RESULTS.md and cleanup.
+- **BuildKit (owner ruling 2026-12-24) implemented:** `thelab_run.sh` creates a dedicated `docker-container`
+  builder `forage-spike`, exports `BUILDX_BUILDER` for compose, and removes it with `docker buildx rm` in both
+  the normal path and the EXIT trap, before new images (including `moby/buildkit`) are removed and the after
+  snapshot is taken. Falls back to the default builder with before/after cache size recorded. No prune.
+- **Run not executed: thelab unreachable.** `ssh thelab-claude` failed with "No route to host"; ARP for its
+  LAN address stayed incomplete over about 4 minutes of retries, and the tailnet showed it offline (last seen
+  15h earlier). Nothing was copied to or run on thelab. RESULTS.md has no thelab section yet.
