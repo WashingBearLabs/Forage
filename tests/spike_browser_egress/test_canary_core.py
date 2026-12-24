@@ -11,6 +11,7 @@ test_mapping:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -290,7 +291,7 @@ class _Observer(canary.StubObserver):
     def __init__(self, alive: bool = True) -> None:
         self.alive = alive
 
-    async def live(self) -> bool:
+    async def live(self, control_request: Callable[[], Awaitable[None]]) -> bool:
         return self.alive
 
 
@@ -318,7 +319,7 @@ def _named(name: str, control: str | None = None) -> Case:
 
 def test_every_case_has_a_twenty_second_timeout() -> None:
     assert CASE_TIMEOUT_S == 20.0
-    assert canary.run_cases.__defaults__ == (20.0,)
+    assert canary.run_cases.__defaults__ == (20.0, None)
 
 
 async def test_a_hanging_case_times_out_and_the_run_goes_on() -> None:

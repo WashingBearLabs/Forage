@@ -31,7 +31,8 @@ _REQUIREMENTS = _SPIKE / "browser.requirements.txt"
 _SECCOMP = _SPIKE / "chromium-seccomp.json"
 _SECCOMP_SOURCE = _SPIKE / "moby-seccomp-default.v0.1.0.json"
 
-_SERVICES = ("proxy", "browser", "attach_smoke", "canary")
+_SERVICES = ("proxy", "browser", "attach_smoke", "canary", "observer")
+_NETWORKED = ("proxy", "browser", "attach_smoke", "canary")
 _MEMBERSHIP = {
     "egress": {"browser", "proxy"},
     "control": {"browser", "attach_smoke", "canary"},
@@ -63,13 +64,13 @@ def test_the_project_name_is_forage_spike() -> None:
     assert _compose()["name"] == "forage-spike"
 
 
-def test_the_services_are_exactly_proxy_browser_and_the_two_clients() -> None:
+def test_the_services_are_exactly_proxy_browser_clients_and_observer() -> None:
     assert set(_compose()["services"]) == set(_SERVICES)
 
 
 def test_network_membership_is_exact() -> None:
     members: dict[str, set[str]] = {net: set() for net in _MEMBERSHIP}
-    for name in _SERVICES:
+    for name in _NETWORKED:
         for net in cast(dict[str, Any], _service(name)["networks"]):
             members[net].add(name)
     assert members == _MEMBERSHIP
@@ -90,14 +91,14 @@ def test_every_network_has_its_fixed_subnet() -> None:
 
 
 def test_fixed_addresses_sit_inside_their_subnets() -> None:
-    for name in _SERVICES:
+    for name in _NETWORKED:
         for net, spec in cast(dict[str, Any], _service(name)["networks"]).items():
             if spec and "ipv4_address" in spec:
                 addr = ipaddress.ip_address(spec["ipv4_address"])
                 assert addr in ipaddress.ip_network(_SUBNETS[net])
 
 
-@pytest.mark.parametrize("name", _SERVICES)
+@pytest.mark.parametrize("name", _NETWORKED)
 def test_every_service_carries_the_limits_and_hardening(name: str) -> None:
     svc = _service(name)
     assert svc["pids_limit"] == 512
@@ -152,6 +153,7 @@ def test_the_canary_reads_the_run_artefacts_and_cannot_write_them() -> None:
     assert canary["volumes"] == [
         f"{run}/browser:/run-out/browser:ro",
         f"{run}/proxy:/run-out/proxy:ro",
+        f"{run}/observer:/run-out/observer:ro",
     ]
     assert canary["user"] == _service("browser")["user"]
     env = canary["environment"]

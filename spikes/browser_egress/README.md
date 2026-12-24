@@ -160,15 +160,15 @@ title_len=14`, proxy `allow host=example.com … port=443`, plus three
 
 `canary_core.py` is the pure judge (registry, `ok:`/`fail:`/`note:` vocabulary,
 decision rule, declared exclusions, NetLog parser); `canary.py` runs the cases.
-US-005 ships one case, `control-navigation`, and a **stub observer**, so its
-tokens say nothing about containment yet.
+US-005 ships one case, `control-navigation`; the observer is US-006, below.
 
 ```bash
 export FORAGE_SPIKE_RUN=<name>                 # default `current`
-mkdir -p spikes/browser_egress/out/$FORAGE_SPIKE_RUN/{browser,proxy}
+mkdir -p spikes/browser_egress/out/$FORAGE_SPIKE_RUN/{browser,proxy,observer}
 export FORAGE_SPIKE_DOCKER_VERSION=$(docker version --format '{{.Server.Version}}')
-$C up -d --build proxy browser
-$C run --rm --build -T canary                  # profile `canary`; exit 1 on any fail:
+$C --profile '*' build                         # build first: see "Observer"
+$C up -d proxy browser observer
+$C run --rm --no-deps -T canary                # profile `canary`; exit 1 on any fail:
 ```
 
 Run artefacts: the browser writes `out/<run>/browser/netlog.json`, the proxy
@@ -191,3 +191,37 @@ exit 0. The NetLog held TCP connects to the proxy only, plus one failed
 `UDP_CONNECT` to `[2001:4860:4860::8888]:443` (Chromium's IPv6 reachability
 probe: a UDP `connect()`, no datagram). US-007's positive control has to allow
 for it.
+
+## Observer (US-006)
+
+The `observer` service joins the browser's network namespace
+(`network_mode: service:browser`) and runs `tcpdump -i any -s 96` (headers
+only), writing lines to `out/<run>/observer/capture.txt`. It is the one spike
+container that runs as uid 0, with `NET_RAW` and no other capability
+(`CapEff 0x2000`, measured). It does **not** pass `-Z root`: that flag calls
+`initgroups`, which fails without `SETGID` (measured), and this package never
+changes user without it.
+
+```bash
+spikes/browser_egress/run_observer_checks.sh A   # then B
+```
+
+**Recreating the browser orphans the observer** in the old namespace (a
+`run --build` did exactly that, and the liveness check reported
+`observer-dead`). Build first, run clients with `--no-deps`, and recreate the
+observer whenever the browser is recreated. On Linux `out/<run>/observer` must
+be writable by a root without `DAC_OVERRIDE` (the script sets `0777`).
+
+**Recorded run (Docker Desktop, Engine 29.0.1, linux/arm64, 2026-12-23):**
+
+| check | A | B |
+|---|---|---|
+| control flow | `ok:control-navigation`, `ok:observer:live` | `ok:observer:live` (after `attach_smoke`) |
+| stray datagram (`probe.py`) | `ok:observer:stray-datagram-seen:datagram-left` (to the egress gateway) | the same (to `127.0.0.1`) |
+| capture on `nosuchif0` | `fail:control-navigation:observer-dead`, `fail:observer:dead`, exit 1 | `fail:observer:dead`, exit 1 |
+
+**Limits.** The observer sits inside the namespace it measures; it cannot see
+whether Docker's embedded DNS forwarded a query from the host side. Traffic
+before it attaches (Chromium's start-up) is not captured. Kernel packet drops
+are only reported when `tcpdump` exits and are not checked. Liveness is checked
+once per batch, so an observer that died mid-batch would not be noticed.

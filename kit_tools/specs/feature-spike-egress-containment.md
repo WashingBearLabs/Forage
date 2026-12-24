@@ -745,6 +745,19 @@ the before/after snapshots match.
 - `REGISTRY` holds `control-navigation` (flags on). A run with no registered case
   for its mode prints `fail:registry:empty`.
 
+### US-006 (observer)
+
+- `-Z root` and `NET_RAW` only cannot both hold: `-Z` calls `initgroups`, which
+  needs `SETGID` (measured, Alpine `tcpdump` 4.99.5). `-Z` was dropped; the
+  process stays uid 0 with `CapEff 0x2000`.
+- On `-i any`, loopback packets appear once, as `In`; the parser counts every
+  `lo` packet as outbound.
+- Recreating the browser (a `compose run --build`) orphans the observer. US-007
+  to US-010 must build first, use `run --no-deps`, and recreate the observer with
+  the browser (US-007's flag-mode relaunches included).
+- The liveness request sets the proxy on its own browser context, so it is
+  proxied in flags-off mode too.
+
 ## Refinement Notes
 
 ### Research Findings

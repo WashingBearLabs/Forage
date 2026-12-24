@@ -228,8 +228,14 @@ def _services() -> dict[str, dict[str, Any]]:
     return cast(dict[str, dict[str, Any]], _compose()["services"])
 
 
-def test_the_services_are_exactly_proxy_browser_smoke_and_controller() -> None:
-    assert set(_services()) == {"proxy", "browser", "attach_smoke", "controller"}
+def test_the_services_are_exactly_the_five() -> None:
+    assert set(_services()) == {
+        "proxy",
+        "browser",
+        "attach_smoke",
+        "controller",
+        "observer",
+    }
 
 
 def test_the_browser_has_no_network_and_no_networks_key() -> None:
@@ -245,7 +251,8 @@ def test_only_the_proxy_has_a_network() -> None:
             assert set(svc["networks"]) == {"outside"}
             assert "network_mode" not in svc
         else:
-            assert svc["network_mode"] == "none"
+            expected = "service:browser" if name == "observer" else "none"
+            assert svc["network_mode"] == expected
             assert "networks" not in svc
     assert set(_compose()["networks"]) == {"outside"}
 
@@ -262,14 +269,14 @@ def test_volume_membership_is_exact() -> None:
 
 
 def test_every_socket_user_holds_exactly_its_volumes_groups() -> None:
-    for svc in _services().values():
+    for name, svc in _services().items():
         mounted = {
             m.split(":")[0]
             for m in cast(list[str], svc.get("volumes", []))
             if m.split(":")[0] in _VOLUMES
         }
         user, _, group = str(svc["user"]).partition(":")
-        assert user not in ("0", "root")
+        assert (user in ("0", "root")) == (name == "observer")  # US-006's exception
         groups = {group, *(str(g) for g in svc.get("group_add", []))}
         assert {_GROUPS[v] for v in mounted} <= groups
         assert groups & set(_GROUPS.values()) == {_GROUPS[v] for v in mounted}

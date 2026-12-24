@@ -67,9 +67,28 @@ services:
       - /home/pwuser:uid=1001,gid=1001,mode=0700
     volumes:
       - ./out/${FORAGE_SPIKE_RUN:-current}/browser:/out
+      - ./probe.py:/probe/probe.py:ro
       - proxy-sock:/run/forage/proxy-sock
       - cdp-sock:/run/forage/cdp-sock
     depends_on: [proxy]
+
+  # The observer (US-006): tcpdump in the browser's own network namespace, so it
+  # sees lo. The one service that runs as uid 0, with NET_RAW only.
+  observer:
+    <<: *hardening
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/observer.Dockerfile
+    network_mode: "service:browser"
+    user: "0:0"
+    cap_add: [NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPIKE_OBSERVER_IFACE: "${FORAGE_SPIKE_OBSERVER_IFACE:-any}"
+    volumes:
+      - ./out/${FORAGE_SPIKE_RUN:-current}/observer:/out
+    depends_on: [browser]
 
   attach_smoke:
     <<: [*hardening, *browser-security]

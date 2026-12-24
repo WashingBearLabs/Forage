@@ -15,7 +15,8 @@ COPY spikes/browser_egress/__init__.py spikes/browser_egress/browser_launch.py \
      spikes/browser_egress/cdp_forwarder.py spikes/browser_egress/sandbox_check.py \
      spikes/browser_egress/attach_smoke.py spikes/browser_egress/relay.py \
      spikes/browser_egress/netns_check.py spikes/browser_egress/canary.py \
-     spikes/browser_egress/canary_core.py /app/spikes/browser_egress/
+     spikes/browser_egress/canary_core.py spikes/browser_egress/observer.py \
+     /app/spikes/browser_egress/
 
 # Topology B socket volumes. A fresh named volume copies its mountpoint's owner
 # and mode from the first image that mounts it, so these setgid directories make
