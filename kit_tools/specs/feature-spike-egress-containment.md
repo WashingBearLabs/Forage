@@ -123,24 +123,24 @@ a trivial test under `tests/spike_browser_egress/`.
   Playwright importable for pyright.
 
 **Acceptance Criteria:**
-- [ ] `pyproject.toml` has a non-default `spike` dependency group with an exact Playwright pin;
+- [x] `pyproject.toml` has a non-default `spike` dependency group with an exact Playwright pin;
       `uv.lock` is regenerated with the CPU-torch index config intact (`tests/test_dependency_lock.py`
       passes)
-- [ ] The `typecheck` and `test` CI jobs end their sync line with `--group spike`; new assertions in
+- [x] The `typecheck` and `test` CI jobs end their sync line with `--group spike`; new assertions in
       `tests/test_ci_workflow.py` pin it and the existing pins still pass
-- [ ] `CLAUDE.md`, `README.md`, `AGENT_README.md`, `TESTING_GUIDE.md` and `worktree.yaml` show
+- [x] `CLAUDE.md`, `README.md`, `AGENT_README.md`, `TESTING_GUIDE.md` and `worktree.yaml` show
       `uv sync --extra dev --extra cpu --group spike`
-- [ ] A `tests/test_dockerfile.py` assertion fails if any root-`Dockerfile` `COPY` line names
+- [x] A `tests/test_dockerfile.py` assertion fails if any root-`Dockerfile` `COPY` line names
       `spikes/`; the root `Dockerfile` and `.dockerignore` are unchanged
-- [ ] `.gitignore` covers `spikes/browser_egress/out/`
-- [ ] `spikes/browser_egress/README.md` states the throwaway status, the deletion set, the run
+- [x] `.gitignore` covers `spikes/browser_egress/out/`
+- [x] `spikes/browser_egress/README.md` states the throwaway status, the deletion set, the run
       instructions and the never-in-the-image rule
-- [ ] A test under `tests/spike_browser_egress/` asserts that opening a socket there raises
+- [x] A test under `tests/spike_browser_egress/` asserts that opening a socket there raises
       pytest-socket's error (proving the guard covers the directory)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Minimal egress proxy that reuses `url_validator`
 
