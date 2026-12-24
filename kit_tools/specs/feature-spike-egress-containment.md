@@ -623,10 +623,10 @@ complete run per topology, with versions, and an analysis line for every `fail:`
 - Clean up: `docker compose -p forage-spike down -v`, remove spike images and networks.
 
 **Acceptance Criteria:**
-- [ ] `RESULTS.md` contains a complete run (as defined above) per topology from Docker Desktop
-- [ ] Every `fail:` and `note:` has an analysis entry (responsible layer, what would close it)
-- [ ] No page text, credential, raw capture or LAN address appears in `RESULTS.md`
-- [ ] The `forage-spike` project, its images, networks and volumes are removed after the run
+- [x] `RESULTS.md` contains a complete run (as defined above) per topology from Docker Desktop
+- [x] Every `fail:` and `note:` has an analysis entry (responsible layer, what would close it)
+- [x] No page text, credential, raw capture or LAN address appears in `RESULTS.md`
+- [x] The `forage-spike` project, its images, networks and volumes are removed after the run
 
 ### US-010: Run the canary on thelab
 
