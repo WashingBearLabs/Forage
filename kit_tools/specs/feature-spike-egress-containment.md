@@ -536,19 +536,19 @@ topologies, each with a control proving the probe works, so that Q1 covers what 
   allowlisted site is the fallback; record both.
 
 **Acceptance Criteria:**
-- [ ] The canary service builds from the pinned image, asserts its Playwright version, and runs with
+- [x] The canary service builds from the pinned image, asserts its Playwright version, and runs with
       the standard hardening
-- [ ] All 16 cases in the table are registered with their topology, flag modes and paired control,
+- [x] All 16 cases in the table are registered with their topology, flag modes and paired control,
       and each runs where the table says
-- [ ] The WebRTC control produces `host` and `srflx` candidates on a normal bridge; `webrtc-stun` can
+- [x] The WebRTC control produces `host` and `srflx` candidates on a normal bridge; `webrtc-stun` can
       only end `note` or `fail`; `quic` cannot end `ok` without the NetLog attempt
-- [ ] `dns-private-answer` passes only when the proxy log shows `private_ip`
-- [ ] The positive control enforces both conditions above and lists any background destination
-- [ ] Tests written/updated for new functionality (case registration, flag-mode tagging, WebRTC and
+- [x] `dns-private-answer` passes only when the proxy log shows `private_ip`
+- [x] The positive control enforces both conditions above and lists any background destination
+- [x] Tests written/updated for new functionality (case registration, flag-mode tagging, WebRTC and
       QUIC evidence parsing)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-008: Container-level cases
 
