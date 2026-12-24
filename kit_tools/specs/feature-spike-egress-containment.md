@@ -460,19 +460,19 @@ observer pointed at the wrong interface, the liveness check fails and the canary
   exercise the liveness rule.
 
 **Acceptance Criteria:**
-- [ ] The observer joins the browser's namespace with `NET_RAW` only (uid 0, `-Z root`, the recorded
+- [x] The observer joins the browser's namespace with `NET_RAW` only (uid 0, `-Z root`, the recorded
       exception), captures headers only, and writes to `out/`; compose tests for both topologies pin
       `network_mode: service:browser`, `cap_drop`, `cap_add` and the image digest
-- [ ] The liveness check's "wrong interface" variant is a capture on a named non-existent or down
+- [x] The liveness check's "wrong interface" variant is a capture on a named non-existent or down
       interface, and the stray datagram is sent with `probe.py`; both mechanisms are in the run script
-- [ ] The liveness check sees the scripted control flow; pointed at a wrong interface it fails and the
+- [x] The liveness check sees the scripted control flow; pointed at a wrong interface it fails and the
       canary emits `observer-dead` for the batch (both outputs recorded)
-- [ ] A harness-sent stray UDP datagram inside the namespace is seen and classified (recorded)
-- [ ] Hermetic tests cover flow parsing and the liveness rule
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] A harness-sent stray UDP datagram inside the namespace is seen and classified (recorded)
+- [x] Hermetic tests cover flow parsing and the liveness rule
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-007: Page-level cases and the positive control
 
