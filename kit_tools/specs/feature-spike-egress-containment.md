@@ -645,6 +645,20 @@ the before/after snapshots match.
   touch thelab (the run script with its trap, the snapshot commands, the cleanup list, the exact
   commands to be run), commit it, then report `status: "blocked"` with `operator_action` asking for
   the go-ahead. Do not `ssh thelab-claude` until the owner approves in a session.
+- **APPROVED 2026-12-24 (owner, in session):** the owner gave the go-ahead for the thelab run after
+  seeing the gateway port list: fixed ports 22, 80, 443, 2375, 2376, 8020, plus the host's TCP
+  listeners from `ss -ltnH` (port numbers only, printed by `thelab_run.sh` before the topologies
+  start). Run the commands in the README section "thelab run (US-010)" via `ssh thelab-claude`,
+  only in `~/forage-spike`, under the 30-minute timeout, then fill the thelab section of
+  `RESULTS.md` and clean up. Record this approval in the Implementation Notes.
+- **BuildKit cache (owner ruling 2026-12-24): remove what the spike created, never the shared
+  cache.** Build the spike images with a dedicated builder (for example
+  `docker buildx create --name forage-spike` and `--builder forage-spike --load`, or
+  `BUILDX_BUILDER=forage-spike` for compose) and delete it with `docker buildx rm forage-spike`
+  in cleanup, which removes its cache whole. Never run `docker builder prune` or
+  `docker system prune` on thelab: they cannot tell the spike's layers from production's. If a
+  dedicated builder is not workable, build with the default builder, record the cache size before
+  and after, and leave the shared cache alone.
 - Access: `ssh thelab-claude`; work only in `~/forage-spike`; long jobs under `nohup`. The run script
   installs a `trap … EXIT INT TERM` that runs `docker compose -p forage-spike down -v` and removes the
   observer's output, and is wrapped in `timeout 30m`; document the one-line abort command

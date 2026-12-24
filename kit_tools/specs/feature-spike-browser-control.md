@@ -89,6 +89,17 @@ recorded for this setup.
   rejects a name `Host` header, so connect by IP; `--remote-allow-origins=*` is never set; Playwright
   answered 407 challenges through a TCP forwarder on loopback (the compose-network path is measured
   here). Playwright's Python API has no `launch_server`.
+- **CDP over a pipe, not loopback (spec 1 US-009 finding, 2026-12-24).** Spec 1's Docker Desktop
+  run recorded `fail:cdp-loopback:readable` in both topologies: a page fetched the loopback DevTools
+  endpoint, read the browser-level WebSocket URL and connected to it. Do not build on a loopback
+  CDP port. Launch Chromium with `--remote-debugging-pipe` (CDP on fds 3/4, NUL-delimited JSON) from
+  `browser_launch.py`, which holds the pipe and bridges it to the existing forwarder's listen side
+  (the control-network IP in A, `cdp.sock` in B), so nothing in the browser's namespace listens on
+  loopback. The bridge must speak the WebSocket/HTTP endpoint `connect_over_cdp` expects, or the
+  controller may use whatever Playwright pipe/socket transport is measured to work. Re-run spec 1's
+  `cdp-loopback` case against this setup and record the token; `ok:` is the expected result. If the
+  pipe bridge proves unworkable inside this story, record why in `RESULTS.md`, keep the loopback
+  path for the measurements, and mark the control model as carrying the finding.
 - The controller binds no listening socket.
 - Each request: `browser.new_context(...)` with ≤ 10 open contexts, open a page, navigate, read the
   accessibility tree with `page.locator("body").aria_snapshot()` (`page.accessibility` is gone),
