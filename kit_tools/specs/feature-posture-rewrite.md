@@ -18,86 +18,125 @@ updated: 2026-12-25
 
 ## Overview
 
-The docs say Forage is "not a trust boundary" and ships "no authentication" in roughly forty places across
-the README, root `SECURITY.md`, `docs/`, `kit_tools/`, the served OpenAPI descriptions, compose comments
-and tests that assert the wording. After specs 1–4 that is no longer true. This spec rewrites the posture
-to the vision's split (`PRODUCT_VISION.md` "Honest posture" box): network controls are guarantees, model
-actions are enforced but not a network guarantee, content controls are detection enforced by default,
-screenshots are unsanitised, and an allowed destination receives what is sent. It also records the
-superseded decisions and fixes the stale "authenticated" comments the inventory found.
+The docs say Forage is "not a trust boundary" and ships "no authentication" (and "unauthenticated", "no
+auth exists", "No auth layer") across the README, root `SECURITY.md`, `docs/`, `kit_tools/`, the served
+OpenAPI descriptions, compose comments and tests that assert the wording. After specs 1–4 those
+statements are no longer true as written. This spec rewrites the posture to the vision's split
+(`PRODUCT_VISION.md` "Honest posture" box), records the superseded decisions, and adds a permanent test
+so the stale sentences cannot come back.
+
+**Rules for every story:**
+- Each doc edit ships in the **same story** as any test that pins that doc's wording.
+- Sites are identified by quoted text or symbol, not line number (specs 1–4 edit the same files first).
+  Grep for the phrases at the start of each story.
+- A statement that stays true is kept: with the token unset by default, "no authentication unless
+  `FORAGE_API_TOKEN` is set" is accurate.
+- Browser-tier points (single egress route, act sets, screenshots) describe the **direction** ("when the
+  browser tier ships"), never shipped features.
+- Corpus numbers are linked to their source (`tests/corpus/baseline.json` and `docs/corpus.md`), not
+  copied into hand-written docs (the README says the numbers live there).
+- Historical records (bootstrap notes, dated DECISIONS entries, archived specs, the session log) keep their
+  wording.
+
+**Guard timing:** the permanent stale-sentence guard (`tests/test_posture_wording.py`) is created in
+**US-003**, the last story, because the banned sentences live in files all three stories own. US-001 and
+US-002 record, in this spec's Implementation Notes, the exact sentences they removed so US-003 can list
+them.
 
 ## Goals
 
-- Zero remaining statements of "not a trust boundary" or "no authentication" as current fact in the
-  files listed below (grep-backed)
+- A permanent test lists the stale posture sentences and fails if any appears in a tracked file outside an
+  allowlist of historical files
 - README, root `SECURITY.md` and `kit_tools/arch/SECURITY.md` each state all five posture points
-- No doc claims content controls catch everything; each that describes them cites the measured miss rate
+- Every doc that describes content controls links the measured miss rate rather than claiming coverage
 - The superseded decisions are recorded in `arch/DECISIONS.md`
 
 ## User Stories
 
-### US-001: README, root SECURITY.md and operator docs
+### US-001: Public docs and their pinning tests
 
 **Priority:** P1
 
-**Description:** As a self-hosting operator, I want the README and security policy to say what Forage
-guarantees, what it detects, and how to turn on the token and signals-only, so that I can judge it
-honestly.
+**Description:** As a self-hosting operator, I want the README, security policy and operator docs to say
+what Forage guarantees, what it detects and how to turn on the token and signals-only.
 
-**Independent Test:** Can be verified by reading the three files and running the grep check; delivers the
-public posture.
+**Independent Test:** Can be verified by reading the files and running the doc tests.
 
 **Implementation Hints:**
-- Sites from the inventory: `README.md` 7-9, 14-22, 26, 105; `SECURITY.md` 4, 52-60, 85-89, 100;
-  `config.yaml` 45-47; `docs/configuration.md` 14-20, 58-59, 65-87 (80-83 "Forage will not grow it"),
-  374; `docs/corpus.md` 403-405.
-- Source text: `kit_tools/PRODUCT_VISION.md` "Honest posture" box (keep its citations: the corpus result
-  0/372 and 15/372, Anthropic 2025-11-24, Brave 2025-10-21).
-- Today's product has no browser; describe the browser points as the direction ("when the browser tier
-  ships") rather than as shipped features.
-- Doc story: no test criteria beyond the doc tests that already read these files.
+- Sites (by phrase): `README.md` (the posture paragraphs, the "no authentication" deployment note, the
+  corpus pointer near "not here"), root `SECURITY.md` (scope and posture sections; note
+  `tests/test_governance_docs.py` caps the posture section's length — read it first), `config.yaml` and
+  `bench/config.yaml` comments, `docs/configuration.md` (the posture section, "Forage will not grow it",
+  the auth-related rows), `docs/corpus.md` (the "ships no authentication by design … not a trust
+  boundary" passage), `contract/GOVERNANCE.md` (the posture line is ruling (d)'s reasoning: add a
+  dated note pointing at rulings (n)–(p); do not rewrite the ruling).
+- Pinning tests in this story: `tests/test_corpus_docs.py` (asserts "not a trust boundary" in
+  `docs/corpus.md`), `tests/test_governance_docs.py` (SECURITY.md structure), and the posture tests in
+  `tests/test_contract_metrics.py` that read the "Deployment posture" table of `docs/configuration.md`
+  (one asserts `| none |` in the Auth column) — update them here, with the table, to the per-route auth
+  status with `/health` the only always-open path.
+- Record each removed stale sentence in Implementation Notes for US-003's guard. Do **not** create the
+  guard in this story.
+- Source text: the vision's "Honest posture" box. Root `SECURITY.md` says a bypass of the **browser egress
+  route** is release-blocking (the vision's wording), not any network control.
+- The token docs keep the private-network advice prominent: the token is defence in depth, not a reason
+  to publish the port.
 
 **Acceptance Criteria:**
-- [ ] README states the five posture points, the optional token and the signals-only mode, and keeps the
-      private-network deployment advice
-- [ ] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of a network
-      control (a release-blocking class)
-- [ ] `docs/configuration.md` and `config.yaml` comments no longer say Forage will not grow auth
-- [ ] `git grep -n -i "not a trust boundary\|no authentication"` over README.md, SECURITY.md, config.yaml
-      and docs/ returns only historical records (bootstrap notes, dated decisions)
-- [ ] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py` passes
+- [ ] README states the five posture points (browser points as direction), the optional token, signals-only
+      and the no-weights consequence, and keeps the private-network advice
+- [ ] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of the browser
+      egress route (release-blocking) or another network control
+- [ ] `docs/configuration.md`, `docs/corpus.md`, both config comments and the GOVERNANCE posture line describe
+      the current posture
+- [ ] Corpus figures are linked to `docs/corpus.md` / the baseline, not copied
+- [ ] The pinning tests (corpus, governance, the `test_contract_metrics.py` posture-table tests) are updated
+      in this story, not deleted
+- [ ] The removed sentences are recorded in Implementation Notes
+- [ ] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py tests/test_contract_metrics.py` passes
+- [ ] Full test suite passes (`uv run pytest`)
 
-### US-002: Served descriptions, compose comments and the tests that assert the wording
+### US-002: Served descriptions, the contract regeneration and compose comments
 
 **Priority:** P1
 
 **Description:** As a consumer reading the OpenAPI document, I want the served descriptions to match the
-new posture, so that the contract does not contradict the README.
+new posture.
 
 **Independent Test:** Can be verified by regenerating the export and running the contract and compose
 tests.
 
 **Implementation Hints:**
-- Served text: `retrieval_app.py` 1086, 1909, `_APP_DESCRIPTION` 2106-2124, 2680-2685; served in
-  `contract/openapi.yaml` (577, 1703-1714, 1725-1727). Regenerate with
-  `uv run python -m scripts.export_contract` — a document-only change (PATCH within the held MINOR
-  window; note it on the held entry).
-- Compose comments: `compose/minimal.yml` 45, 96; `compose/full.yml` 29, 68. `contract_smoke.py` 105.
-- Tests asserting the wording: `tests/test_compose_fragments.py` 35, 249-303;
-  `tests/test_contract_metrics.py` 797, 804-831; `tests/test_corpus_docs.py` 67;
-  `tests/test_governance_docs.py` 489; fixture `tests/fixtures/contract/unregenerated_openapi.yaml`
-  1702-1726 (generated: it is the drift check's own failure case, `contract/openapi.yaml` minus one
-  property — regenerate it the way `tests/test_contract_export.py:13` describes, never hand-edit).
-- Stale comments calling `/extract` "authenticated": `pipeline/orchestrator.py:978`,
-  `pipeline/retrieve_limits.py:5`. A comment-only edit in `orchestrator.py` still rotates the revision —
-  record it.
+- Served text in `retrieval_app.py` (`_APP_DESCRIPTION`, the `/extract` route description, and the other
+  descriptions that say "no authentication" or "unauthenticated" — grep). `retrieval_app.py` is not
+  hashed.
+- Regenerate `contract/openapi.yaml`, its anchor, the held golden and
+  `tests/fixtures/contract/unregenerated_openapi.yaml` (generated: the drift check's failure case;
+  regenerate as `tests/test_contract_export.py` describes). Update the four docs that quote the anchor
+  value (grep for the old sha256).
+- Record the document change on the held entry in `pipeline/contract.py` (hashed — a rotation) as part of
+  the held MINOR (there is no separate PATCH while the entry is held). Close the held entry in this story:
+  it is the epic's last wire-affecting change.
+- Compose comments in `compose/minimal.yml` and `compose/full.yml`, with their pinning test
+  `tests/test_compose_fragments.py` (it requires the literal "no authentication" in the comments);
+  `contract_smoke.py` comments.
+- The goldens hold response-model schemas only; regenerating the held golden is expected to produce no
+  diff. "Close the held entry" means: remove its held marker and write its final summary line.
+- Stale comments calling `/extract` "authenticated": in `pipeline/orchestrator.py` and
+  `pipeline/retrieve_limits.py` (grep "authenticated"). The `orchestrator.py` edit rotates the revision.
 
 **Acceptance Criteria:**
-- [ ] Served descriptions state the new posture; `contract/openapi.yaml` and its anchor are regenerated
-      and `tests/test_contract_export.py` passes
-- [ ] Compose comments and `contract_smoke.py` match the new posture
-- [ ] Tests that asserted the old wording assert the new wording (not deleted)
-- [ ] The two stale "authenticated" comments are corrected; any rotation is recorded
+- [ ] Served descriptions state the new posture; export, anchor, held golden and the unregenerated fixture
+      are regenerated; the anchor quotes in docs are updated; `tests/test_contract_export.py` passes
+- [ ] The held contract entry records the document change and is closed
+- [ ] Compose and `contract_smoke.py` comments describe the token as optional and the private network as
+      primary
+- [ ] `tests/test_compose_fragments.py` is updated with the compose comments
+- [ ] `tests/test_contract_metrics.py::test_served_description_states_the_deployment_posture` is updated in
+      this story with the served description it guards
+- [ ] The stale "authenticated" comments are corrected; both rotations (`contract.py`, `orchestrator.py`)
+      are recorded with read-only revert controls
+- [ ] The removed sentences are recorded in Implementation Notes
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
@@ -107,37 +146,58 @@ tests.
 **Priority:** P1
 
 **Description:** As a future maintainer, I want the architecture docs to describe the policy core and the
-DECISIONS log to record what it superseded, so that the "why" survives.
+DECISIONS log to record what it superseded.
 
-**Independent Test:** Can be verified by reading `arch/DECISIONS.md` and the listed docs.
+**Independent Test:** Can be verified by reading `arch/DECISIONS.md` and the listed docs, and running the
+guard test.
 
 **Implementation Hints:**
-- `kit_tools/arch/SECURITY.md` 19, 24, 40, 61, 516, 669, 702, 715, 730; `kit_tools/arch/INFRA_ARCH.md`
-  240-242; `kit_tools/arch/SERVICE_MAP.md` 21, 76, 411; `kit_tools/docs/API_GUIDE.md` 32-34, 61, 409;
-  `kit_tools/docs/MONITORING.md` 54, 123, 220 (stale "authenticated"), 380;
-  `kit_tools/docs/DEPLOYMENT.md` 33; `kit_tools/AGENT_README.md` 139-140, 253 (cites
-  `arch/patterns/AUTH.md`, which does not exist — point it at the token section instead);
-  `kit_tools/SYNOPSIS.md` 14-22; `kit_tools/arch/CODE_ARCH.md` (add `pipeline/policy_core.py`,
-  `pipeline/session_policy.py`, the token module).
-- DECISIONS: a 2026-12-25-or-later entry recording the policy core (operator owns trust; caller narrows
-  only; signals-only operator per route; optional token; session snapshot as T4.3's payload), marking the
-  2026-11-30 "no auth"/"not a trust boundary" items and the old caller-trust behaviour as superseded, with
-  forward pointers on the older entries (as the 2026-12-23 entry did).
-- Update `PRODUCT_VISION.md` T4.1 status and Feature Spec(s) line.
+- Sites (grep the phrases): `kit_tools/arch/SECURITY.md` (state all five points), `INFRA_ARCH.md`,
+  `SERVICE_MAP.md`, `CODE_ARCH.md` (add `pipeline/policy_core.py`, `pipeline/session_policy.py`,
+  `pipeline/auth.py`; fix its current-fact auth line), `kit_tools/docs/API_GUIDE.md`, `MONITORING.md`
+  (including its stale "authenticated"), `DEPLOYMENT.md`, `ENV_REFERENCE.md` (add `FORAGE_API_TOKEN`),
+  `LOCAL_DEV.md`, `kit_tools/testing/TESTING_GUIDE.md`, `kit_tools/SYNOPSIS.md`,
+  `kit_tools/SEED_MANIFEST.json` (if it carries current-fact text), `kit_tools/AGENT_README.md`.
+- `AGENT_README.md` lists `AUTH.md` among templates this repo deliberately does not carry; keep the
+  list, but replace its "(no authentication, by design)" reason with "(one optional bearer token; see the
+  token section of `docs/configuration.md`)".
+- New `tests/test_posture_wording.py`: the exact stale sentences recorded by US-001 and US-002 plus those
+  removed here — whole sentences only, never single words such as "unauthenticated", which is live
+  vocabulary (e.g. the `cache_unauthenticated` reason code); scans **tracked files only** (`git ls-files`, so gitignored review
+  output is never scanned); allowlist: `docs/bootstrap-notes.md`, `kit_tools/SESSION_LOG.md`,
+  `kit_tools/arch/DECISIONS.md`, `kit_tools/specs/archive/`, `kit_tools/PRODUCT_VISION.md` (quotes the
+  old wording as what is replaced), this epic's specs and its wrapper (`epic-forage-policy-core.md`), `contract/GOVERNANCE.md` ruling (d)'s
+  original text, and the guard file itself. The list includes wording feature-api-token already removed.
+  Before matching, strip comment markers (`#`, `//`, `>`) and collapse whitespace, so a re-wrapped or
+  commented sentence is still caught.
+- `CLAUDE.md`'s "no auth exists" comment on the `docker run` line: change it to "no auth unless
+  `FORAGE_API_TOKEN` is set" (still private network only). Small, factual edit.
+- DECISIONS: a new entry recording the policy core (operator owns trust; caller narrows only; signals-only
+  operator per route; optional token; session snapshot as T4.3's payload; proxy vs. browser-control
+  responsibilities). Forward pointers go on the **2026-09-07** entry (the "no authentication / not a trust
+  boundary" decision, already "superseded in part") and on 2026-12-23. The old caller-trust behaviour has
+  no entry of its own; the new entry records it as superseded.
+- Update `PRODUCT_VISION.md` T4.1's status line.
+- Add the allowlist entries the guard needs for any historical file found here.
 
 **Acceptance Criteria:**
-- [ ] Every listed internal doc describes the current posture; `git grep` for the two phrases over
-      `kit_tools/` returns only dated historical records
-- [ ] `arch/DECISIONS.md` has the new entry and forward pointers on each superseded entry
-- [ ] `CODE_ARCH.md` lists the new modules
-- [ ] `AGENT_README.md` no longer cites a missing file
-- [ ] `PRODUCT_VISION.md` T4.1 points at this epic
+- [ ] Every listed internal doc describes the current posture; `kit_tools/arch/SECURITY.md` states all five
+      points; `ENV_REFERENCE.md` documents `FORAGE_API_TOKEN`
+- [ ] `arch/DECISIONS.md` has the new entry and forward pointers on 2026-09-07 and 2026-12-23
+- [ ] `CODE_ARCH.md` lists the three new modules
+- [ ] `CLAUDE.md`'s `docker run` comment is accurate
+- [ ] `PRODUCT_VISION.md` T4.1 status is updated
+- [ ] `tests/test_posture_wording.py` exists, scans tracked files only, and passes with the final allowlist
+- [ ] Inserting a listed stale sentence into a non-allowlisted tracked file, wrapped across two comment
+      lines, makes the guard fail (test)
+- [ ] With `FORAGE_API_TOKEN` unset, every doc that mentions the token says it is off by default
+- [ ] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
-- Historical records (bootstrap notes, dated DECISIONS entries, archived specs) keep their original
-  wording; only current-fact statements change (all stories)
+- Historical records keep their wording; the guard's allowlist covers them (all stories)
 - The browser is not shipped: posture text about it is future tense (US-001)
+- A true conditional statement ("no authentication unless the token is set") is kept (all stories)
 
 ## Out of Scope
 
@@ -146,17 +206,17 @@ DECISIONS log to record what it superseded, so that the "why" survives.
 
 ## Assumptions
 
-- Specs 1–4 are merged before this spec runs, so the docs describe shipped behaviour
+- Specs 1–4 are merged before this spec runs
 
 ## Technical Considerations
 
-- `retrieval_app.py` is not hashed; `orchestrator.py` is (comment edits rotate).
-- The openapi regeneration is a document change: PATCH-class, recorded on the held entry.
+- `retrieval_app.py` is not hashed; `orchestrator.py` and `contract.py` are (comment and entry edits
+  rotate).
 
 ## Related Documentation
 
 - [PRODUCT_VISION.md](../PRODUCT_VISION.md) "Honest posture"
-- [arch/DECISIONS.md](../arch/DECISIONS.md) 2026-11-30, 2026-12-23
+- [arch/DECISIONS.md](../arch/DECISIONS.md) 2026-09-07, 2026-12-23
 
 ## Implementation Notes
 
@@ -164,16 +224,28 @@ DECISIONS log to record what it superseded, so that the "why" survives.
 
 ### Research Findings
 
-**Decision:** Use the inventory's site list as the rewrite checklist.
-**Rationale:** The 2026-12-25 inventory found the posture stated across README, root SECURITY, docs/,
-kit_tools/, served descriptions, compose and tests; missing one leaves a contradiction.
-**Source:** policy-surface inventory, 2026-12-25.
+**Decision:** A permanent guard test with exact stale sentences and a historical allowlist, instead of a
+two-phrase grep.
+**Rationale:** Validation round 1: the two-phrase grep missed ~129 "unauthenticated" hits and other
+spellings, and would have forbidden true conditional statements.
+
+**Decision:** Doc edit and pinning test in the same story; sites keyed by phrase.
+**Rationale:** Round 1 critical: US-001 could not pass because `tests/test_corpus_docs.py` pins the phrase
+it must remove, and that test was assigned to US-002.
+
+**Decision:** The guard is created in US-003; the posture-table tests move to US-001 and the compose test
+to US-002. **Rationale:** Validation round 2: the guard could not pass in US-001 while US-002/US-003 files
+still held the sentences, and each pinning test must ship with its doc.
 
 ### Scope Adjustments
+
+- Round 1: added sites (`bench/config.yaml`, GOVERNANCE, ENV_REFERENCE, LOCAL_DEV, TESTING_GUIDE, CODE_ARCH,
+  SEED_MANIFEST, CLAUDE.md); DECISIONS target corrected to 2026-09-07; held-entry closing moved here.
 
 ### Decisions Made
 
 ## Clarifications
 
 ### Session 2026-12-25
-- Q: (none new) → posture content comes from the vision's "Honest posture" box (owner rulings 2026-12-23).
+- Posture content comes from the vision's "Honest posture" box (owner rulings 2026-12-23).
+- Validation round 1: 1 critical (story/test ordering) folded in.

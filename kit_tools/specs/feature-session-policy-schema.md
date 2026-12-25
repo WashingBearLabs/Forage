@@ -21,18 +21,25 @@ updated: 2026-12-25
 T4.1 owns the **read/act schema** (first enforced by T4.5) and **how policy travels** from an HTTP or MCP
 call to a browser session to a proxy connection. The accepted spike decision (`arch/DECISIONS.md`
 2026-12-24, Q3) is per-session proxy credentials registered over a unix socket that only the controller
-and the proxy mount; T4.3 builds that channel. This spec pins, in code, the data both ends will carry: an
-origin type, read and act origin sets (act ⊆ read, fixed at creation, after Chrome's Agent Origin Sets),
-and a versioned, serialisable per-session policy snapshot derived from the resolved policy by narrowing
-only. Nothing in this spec has a runtime consumer yet; it is library code with tests.
+and the proxy mount; T4.3 builds that channel. This spec pins, in code, the data both ends carry: an
+origin type with one canonical form, read and act origin sets (act ⊆ read, fixed at creation, after
+Chrome's Agent Origin Sets), and a versioned, serialisable per-session snapshot derived from the resolved
+policy by narrowing only. Library code with tests; no runtime consumer yet.
+
+**Who enforces what (vision T4.5):** the read set governs top-level navigation and frames shown to the
+model, and the act set governs the model's own actions; both are enforced in the browser-control layer
+(T4.5). The proxy (T4.3) enforces the operator egress policy on every connection: SSRF refusal and the
+snapshot's denylist. The proxy does not enforce the read set, so pages can load third-party
+subresources.
 
 ## Goals
 
-- One origin type with one canonical form, built on `url_validator`'s host canonicalisation
-- Constructing origin sets with act ⊄ read is impossible (refused at construction)
-- A snapshot derived from an `EffectivePolicy` can never be looser than it (property-tested)
-- Snapshot serialisation round-trips exactly, refuses unknown keys and unknown schema versions, and is
-  bounded in size
+- One origin type with one canonical form (IPv6 compared by value)
+- Constructing origin sets with act ⊄ read, or with an origin the policy denies, is impossible
+- A snapshot can never be looser than the policy it was derived from, checked by a function T4.3 can call
+  against the live policy
+- Snapshot serialisation round-trips exactly, refuses anything outside the documented shape, and fits a
+  byte cap derived from the maximum sizes
 
 ## User Stories
 
@@ -43,66 +50,101 @@ only. Nothing in this spec has a runtime consumer yet; it is library code with t
 **Description:** As the T4.5 implementer, I want origins and read/act origin sets defined and validated in
 one module, so that every component compares origins the same way.
 
-**Independent Test:** Can be fully tested by constructing origins and sets from strings; delivers the
-schema T4.5 enforces.
+**Independent Test:** Can be fully tested by constructing origins and sets from strings.
 
 **Implementation Hints:**
-- New module `pipeline/session_policy.py`. `Origin` = scheme (`http`/`https` only) + canonical host +
-  port (explicit, default filled in: 80/443). Canonicalise the host with
-  `url_validator.canonicalize_host` (the one UTS-46 call site); IPv6 literals compared by value, as the
-  policy matcher already does (`url_validator.py`, forty-second rotation).
-- `OriginSets(read: frozenset[Origin], act: frozenset[Origin])`, frozen; construction refuses
-  `act - read` non-empty, empty `read`, and set sizes above a bound (pick and document one, e.g. 64).
-- Origins with userinfo, a path other than `/` or empty, a query or a fragment are refused (an origin is
-  not a URL).
-- `pipeline/session_policy.py` is not a hashed source and is not imported by any route in this epic.
+- New module `pipeline/session_policy.py` (not hashed; not imported by any route in this epic).
+- `Origin(scheme, host, port)`: scheme `http` or `https` only; port explicit, defaulted to 80/443.
+- **A strict parser of its own**, not `urllib.parse.urlsplit` (validation round 1 showed `urlsplit`
+  accepts an empty `?`, `#` or `:`, port `0`, and strips tabs, unlike browsers). Grammar:
+  `scheme "://" host [":" port] ["/"]`, nothing else. Refuse userinfo, any path other than empty or `/`,
+  any `?` or `#` (even empty), an empty port, a port that is not ASCII digits only, port 0 or above 65535,
+  control characters, whitespace, backslashes and `%` (so IPv6 zone ids are refused). Each refusal has a
+  closed reason token; no refusal, exception text or log line echoes the offending input.
+- Hostnames: `url_validator.canonicalize_host` (the one UTS-46 call site); store the canonical A-label.
+  A trailing dot is refused.
+- IPv6 literals: `canonicalize_host` deliberately keeps the literal as written, so `Origin` stores
+  `ipaddress.IPv6Address(...).compressed` in brackets. `[::1]` and `[0:0:0:0:0:0:0:1]` become equal and
+  hash equal. IPv4-mapped IPv6 and zone ids are refused. When matching against host lists, pass the bare
+  address (no brackets) to `url_validator`'s matcher.
+- `OriginSets(read, act)`: frozen frozensets; refuse an empty read set, `act - read` non-empty, and sizes
+  above `MAX_ORIGINS_PER_SET = 64`.
 
 **Acceptance Criteria:**
-- [ ] `Origin.parse` accepts `https://Example.COM`, `https://example.com:443/` and an IPv6 literal, and
-      yields equal origins for spellings of the same origin
-- [ ] `Origin.parse` refuses non-http(s) schemes, userinfo, paths, queries, fragments and hosts that fail
-      canonicalisation, each with a closed reason token
-- [ ] `OriginSets` refuses act ⊄ read, an empty read set and oversize sets
+- [ ] `Origin.parse` yields equal, equally-hashing origins for `https://Example.COM`, `https://example.com:443`
+      and `https://example.com/`, and for `https://[::1]` and `https://[0:0:0:0:0:0:0:1]`
+- [ ] `Origin.parse` refuses, each with a closed token: non-http(s) schemes, userinfo, a path, `?`, `#`
+      (including empty ones), an empty port, port 0, port 65536, a trailing-dot host, whitespace, a
+      backslash, an IPv4-mapped IPv6 literal, and a host that fails canonicalisation
+- [ ] `Origin.parse` refuses a zone id (`https://[fe80::1%25eth0]`) and a non-ASCII-digit port; refusal
+      messages never contain the input (test)
+- [ ] `OriginSets` refuses act ⊄ read, an empty read set and more than 64 origins in either set
 - [ ] Both types are immutable and hashable
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
-### US-002: Versioned per-session policy snapshot
+### US-002: Versioned per-session snapshot, derivation and the within-policy check
 
 **Priority:** P1
 
-**Description:** As the T4.3 and T4.5 implementers, I want a per-session snapshot derived from the
-resolved policy that serialises to a strict, versioned, bounded form, so that the controller and proxy
-can carry it over the registration channel without re-resolving policy.
+**Description:** As the T4.3 and T4.5 implementers, I want a per-session snapshot derived from the resolved
+policy plus explicit session narrowing, a strict serialised form, and a check that a snapshot sits within
+a given policy, so that the controller and proxy carry policy without re-resolving it and the proxy can
+reject a snapshot looser than live policy.
 
-**Independent Test:** Can be fully tested by deriving snapshots from `EffectivePolicy` values and round-
-tripping them; delivers the interface T4.3 consumes.
+**Independent Test:** Can be fully tested by deriving snapshots, round-tripping them and checking them
+against policies, including session inputs that try to widen.
 
 **Implementation Hints:**
-- `SessionPolicy` (frozen): `schema_version` (int, starts at 1), the origin sets, the egress denylist
-  (operator seed blocklist + request blocklist, from `EffectivePolicy`), fail-closed and threshold for
-  content that comes back through the pipeline, and the route enforcement mode (from feature-signals-only
-  if merged; otherwise `enforce`). No credentials, tokens or session handles inside — those belong to
-  T4.3's channel.
-- `derive(effective: EffectivePolicy, sets: OriginSets) -> SessionPolicy` may only narrow; a session can
-  add denied hosts or lower the threshold, never widen.
-- Serialisation: JSON with sorted keys, strict schema (unknown keys and unknown `schema_version` refused),
-  a byte cap (document it), and `parse(bytes) -> SessionPolicy` that re-validates everything (never
-  trusts the producer).
-- Property test (Hypothesis is not a dependency — use a seeded generator loop or a parametrised table;
-  adding a dependency needs owner approval).
-- Record the snapshot shape as an internal interface, not a contract surface: it is not in
-  `contract/openapi.yaml`.
+- `SessionNarrowing` (frozen): extra denied hosts, an optional lower threshold, an optional
+  `fail_closed=True`. It is the session's input to precedence (operator → request → session).
+- `SessionPolicy` (frozen): `schema_version` (int, starts at 1), `origin_sets`, `denied_hosts` (the
+  effective blocklist plus the session's extra entries), `fail_closed`, `threshold` (float in [0, 1]),
+  `ignored` (closed tokens, e.g. `threshold_not_lowered`). Its **constructor** refuses origin sets with a
+  host matched by `denied_hosts` or classified private/reserved/localhost by `url_validator`'s static
+  checks (a name that only resolves to a private address is the proxy's job at connect time, T4.3), so
+  every path — `derive` and `parse` — enforces it. No enforcement mode
+  (a browser session is not a content route; T4.4 decides which route policy rendered content uses). No
+  trust tier (sessions are untrusted; written down here). No credentials, tokens or session handles.
+- `derive(effective: EffectivePolicy, sets: OriginSets, narrowing: SessionNarrowing) -> SessionPolicy`:
+  - a narrowing threshold above the effective threshold is ignored and recorded in `ignored`
+  - `fail_closed=False` cannot be expressed
+  - extra denied hosts are normalised by `url_validator`'s domain-entry normaliser, at most
+    `MAX_SESSION_DENIED = 256` entries (more refuses)
+- `is_within(snapshot, effective) -> bool`: true only if the snapshot's threshold ≤ effective, its
+  fail-closed ≥ effective, and every normalised entry of the effective denylist appears in the snapshot's
+  `denied_hosts` ("covers"). T4.3 calls this against live
+  operator policy when it registers a snapshot, because `parse` alone cannot know the operator's policy.
+- Serialisation: JSON, UTF-8, sorted keys, no whitespace, origins and denied hosts emitted as sorted
+  arrays (deterministic bytes). The byte cap is checked on the raw bytes before decoding. `parse(bytes)` uses a strict loader that refuses
+  duplicate keys, `NaN`/`Infinity`, booleans where integers are expected and unknown keys or schema
+  versions, then re-validates everything through the US-001 constructors.
+- Byte cap: a fixed documented constant (`MAX_SNAPSHOT_BYTES`, e.g. 1 MiB). The seed blocklist has no
+  byte budget and the request budget is operator-tunable, so no derived bound holds; instead `derive` and
+  `parse` both refuse an oversize snapshot with `snapshot_oversize`.
+- Property tests: Hypothesis is not a dependency (adding one needs owner approval); use a seeded
+  generator loop or parametrised tables.
+- The snapshot is an internal interface, not part of `contract/openapi.yaml`.
 
 **Acceptance Criteria:**
-- [ ] `derive` never produces a snapshot looser than the `EffectivePolicy` it came from (fail-closed,
-      threshold, denylist), checked over a generated table of at least 200 cases
+- [ ] Over at least 200 generated cases, including narrowing inputs that try to widen (threshold above,
+      empty extra list), `derive` never produces a snapshot looser than its `EffectivePolicy`, and
+      `is_within(derive(e, s, n), e)` is true
+- [ ] `is_within` returns false for a snapshot with a higher threshold, fail-closed off where the policy has
+      it on, or a missing denylist entry
+- [ ] `derive` and `parse` both refuse origin sets with a denied host or a private/localhost origin, each
+      with a closed token (the check lives in the `SessionPolicy` constructor)
+- [ ] A narrowing threshold above the effective one is not applied and appears in `ignored`
+- [ ] More than `MAX_SESSION_DENIED` extra denied hosts is refused
 - [ ] `serialise` → `parse` round-trips exactly for every generated case
-- [ ] `parse` refuses unknown keys, a missing or unknown `schema_version`, oversize input, act ⊄ read and
-      malformed origins, each with a closed reason token
-- [ ] The snapshot type has no field that can hold a credential (review note plus a test that the
-      serialised keys are exactly the documented set)
+- [ ] `parse` refuses duplicate keys, NaN, a boolean where an integer is expected, unknown keys, a missing or
+      unknown `schema_version`, input over the byte cap, act ⊄ read and malformed origins, each with a
+      closed token
+- [ ] `derive` and `parse` refuse a snapshot over `MAX_SNAPSHOT_BYTES` with `snapshot_oversize`
+- [ ] `parse` refuses a non-number or out-of-range threshold and non-UTF-8 input
+- [ ] Serialisation is deterministic: equal snapshots give identical bytes (test)
+- [ ] The serialised keys are exactly the documented set (test)
 - [ ] Tests written/updated for new functionality
 - [ ] Full test suite passes (`uv run pytest`)
 - [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
@@ -111,24 +153,26 @@ tripping them; delivers the interface T4.3 consumes.
 
 - The same origin given twice in a set: deduplicated by canonical equality (US-001)
 - `http://example.com` and `https://example.com`: different origins (US-001)
-- Internationalised host: canonicalised to its A-label; a mixed-script host that fails UTS-46 is refused
-  (US-001)
-- A snapshot produced by a newer schema version: refused, never partially read (US-002)
+- An internationalised host: canonicalised to its A-label; one that fails UTS-46 is refused (US-001)
+- A snapshot from a newer schema version: refused, never partially read (US-002)
+- A snapshot that was within policy when created but the operator tightened policy since: `is_within`
+  against live policy returns false; T4.3 refuses it (US-002)
 
 ## Out of Scope
 
 - The registration socket, credential issuance and binding (T4.3)
-- Enforcing act sets on model actions, iframe hiding (T4.5)
+- Enforcing act sets on model actions and hiding iframes (T4.5)
 - Any route or MCP tool that creates sessions
 
 ## Assumptions
 
-- Origin sets are fixed at session creation (vision T4.5); there is no update operation
+- Origin sets are fixed at session creation; there is no update operation
 - The spike's per-session credential (Q3) is the binding; the snapshot is what it maps to
+- Sessions carry no trust tier
 
 ## Technical Considerations
 
-- Building ahead of the consumer: keep the module small and the schema versioned so T4.3/T4.5 can bump it
+- Building ahead of the consumer: keep the module small and the schema versioned so T4.3/T4.5 bump it
   rather than work around it.
 
 ## Related Documentation
@@ -143,19 +187,25 @@ tripping them; delivers the interface T4.3 consumes.
 ### Research Findings
 
 **Decision:** Schema in code here; the channel is T4.3's.
-**Rationale:** The spike proved per-session credentials over a controller/proxy-only unix socket
-(`spikes/browser_egress/RESULTS.md`, spec 2 US-002: 16/16 isolation checks); what was not pinned is the
-policy payload. Pinning the read/act schema in code is what T4.1 owns.
-**Alternatives considered:** Design doc only — rejected by the owner; build the channel too — rejected
-as building ahead of the consumer.
+**Rationale:** The spike proved per-session credentials over a controller/proxy-only unix socket (spec 2
+US-002: 16/16 isolation checks); the policy payload was not pinned.
+
+**Decision:** Own strict origin parser; IPv6 stored compressed; `is_within` for live-policy checks.
+**Rationale:** Validation round 1 (prototyped against `urlsplit` and `canonicalize_host`):
+`canonicalize_host` keeps IPv6 as written; `urlsplit` accepts empty `?`/`#`/`:` and port 0; `parse` alone
+cannot detect a snapshot looser than live operator policy.
 
 ### Scope Adjustments
+
+- Round 1: `SessionNarrowing` input added; enforcement mode dropped from the snapshot; proxy vs.
+  browser-control responsibilities written down; byte cap derived from maximum sizes.
 
 ### Decisions Made
 
 ## Clarifications
 
 ### Session 2026-12-25
-- Q: How much of "how policy travels" should T4.1 build? → A: Schema in code: the policy model, the
-  read/act origin-set schema and a versioned, serialisable per-session snapshot with tests; T4.3 builds
-  the registration socket and credential binding.
+- Q: How much of "how policy travels" should T4.1 build? → A: Schema in code: the policy model, the read/act
+  origin-set schema and a versioned, serialisable per-session snapshot with tests; T4.3 builds the
+  registration socket and credential binding.
+- Validation round 1: 3 criticals (IPv6 equality, lenient parsing, narrowing with no input) folded in.
