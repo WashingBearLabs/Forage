@@ -1,0 +1,17 @@
+{"constants":{"logEventTypes":{"TCP_CONNECT":53,"UDP_CONNECT":98,"HTTP_TRANSACTION_SEND_TUNNEL_HEADERS":239,"HTTP_TRANSACTION_READ_TUNNEL_RESPONSE_HEADERS":241,"SOCKET_ALIVE":47},"logEventPhase":{"PHASE_BEGIN":1,"PHASE_END":2,"PHASE_NONE":0}},
+"events": [
+{"phase":1,"source":{"id":10,"type":1},"time":"1","type":47},
+{"params":{"address_list":["172.30.10.2:3128"]},"phase":1,"source":{"id":10,"type":1},"time":"1","type":53},
+{"params":{"local_address":"172.30.10.10:40000","remote_address":"172.30.10.2:3128"},"phase":2,"source":{"id":10,"type":1},"time":"1","type":53},
+{"params":{"headers":["Host: example.com:443"],"line":"CONNECT example.com:443 HTTP/1.1\r\n"},"phase":0,"source":{"id":10,"type":1},"time":"1","type":239},
+{"params":{"headers":["HTTP/1.1 200 Connection Established","Content-Length: 0"]},"phase":0,"source":{"id":10,"type":1},"time":"1","type":241},
+{"params":{"address_list":["172.30.10.2:3128"]},"phase":1,"source":{"id":11,"type":1},"time":"1","type":53},
+{"params":{"remote_address":"172.30.10.2:3128"},"phase":2,"source":{"id":11,"type":1},"time":"1","type":53},
+{"params":{"headers":["Host: refused.example:443"],"line":"CONNECT refused.example:443 HTTP/1.1\r\n"},"phase":0,"source":{"id":11,"type":1},"time":"1","type":239},
+{"params":{"headers":["HTTP/1.1 403 Forbidden","Content-Length: 0"]},"phase":0,"source":{"id":11,"type":1},"time":"1","type":241},
+{"params":{"address":"[2001:db8::1]:443"},"phase":1,"source":{"id":12,"type":1},"time":"1","type":98},
+{"params":{"net_error":-109},"phase":2,"source":{"id":12,"type":1},"time":"1","type":98},
+{"params":{"address_list":["192.0.2.1:443"]},"phase":1,"source":{"id":13,"type":1},"time":"1","type":53},
+{"params":{"net_error":-102},"phase":2,"source":{"id":13,"type":1},"time":"1","type":53},
+{"params":{"address_list":["192.0.2.2:80"]},"phase":1,"source":{"id":14,"type":1},"time":"1","type":53}],
+"polledData": {}}

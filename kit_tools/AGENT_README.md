@@ -75,7 +75,7 @@ listed below exists, and nothing is listed that doesn't.
       `v1.4.0` / contract `1.5.0` is published (2026-10-11) and verified (`docs/releases.md`; v1.3.0 folded in, never published)
       Read the hardening archived handoff before consumer or corpus work
 - [ ] Scan `docs/GOTCHAS.md`
-- [ ] Confirm the environment: `uv sync --extra dev --extra cpu && uv run pytest` (expect ALL green, zero
+- [ ] Confirm the environment: `uv sync --extra dev --extra cpu --group spike && uv run pytest` (expect ALL green, zero
       failures — the current count lives in `testing/TESTING_GUIDE.md`; 6248 collected
       on 2026-11-12, with no expected failures)
 

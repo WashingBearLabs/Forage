@@ -1,0 +1,14 @@
+1700000000.000001 eth0  Out ARP, Request who-has 172.30.10.2 tell 172.30.10.10, length 28
+1700000000.000002 eth0  M   IP6 fe80::1 > ff02::16: HBH ICMP6, multicast listener report v2, 1 group record(s), length 28
+1700000000.000003 eth0  Out IP6 fe80::1 > ff02::2: ICMP6, router solicitation, length 16
+1700000000.100000 eth1  In  IP 172.30.20.30.40000 > 172.30.20.10.9222: Flags [S], seq 1, win 65495, length 0
+1700000000.100001 eth1  Out IP 172.30.20.10.9222 > 172.30.20.30.40000: Flags [S.], seq 2, ack 2, win 65408, length 0
+1700000000.200000 eth0  Out IP 172.30.10.10.50000 > 172.30.10.2.3128: Flags [S], seq 3, win 65495, length 0
+1700000000.200001 eth0  In  IP 172.30.10.2.3128 > 172.30.10.10.50000: Flags [S.], seq 4, ack 4, win 65408, length 0
+1700000000.300000 lo    In  IP 127.0.0.1.41000 > 127.0.0.11.38000: 1+ A? proxy. (23)
+1700000000.300001 lo    In  IP 127.0.0.11.38000 > 127.0.0.1.41000: 1 1/0/0 A 172.30.10.2 (44)
+1700000000.400000 eth0  Out IP 172.30.10.10.51000 > 172.30.10.1.40999: UDP, length 1
+1700000000.400001 eth0  In  IP 172.30.10.1 > 172.30.10.10: ICMP 172.30.10.1 udp port 40999 unreachable, length 37
+1700000000.500000 eth0  Out IP 172.30.10.10.52000 > 172.30.10.1.22: Flags [S], seq 5, win 65495, length 0
+1700000000.500001 eth0  In  IP 172.30.10.1.22 > 172.30.10.10.52000: Flags [R.], seq 0, ack 6, win 0, length 0
+1700000000.600000 eth1  Out IP 172.30.20.10.9222 > 172.30.20.30.40000: Flags [P.], seq 1:5, ack 1, win 512, length 4

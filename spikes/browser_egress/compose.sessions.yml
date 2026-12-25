@@ -1,0 +1,31 @@
+# Topology A with per-session proxy credentials (spec 2 US-002): an override.
+#   C="docker compose -p forage-spike -f spikes/browser_egress/compose.yml \
+#       -f spikes/browser_egress/compose.sessions.yml"
+# The proxy gains the registration socket (registry-sock/registry.sock, no TCP
+# listener) and a *background* listener on :3129 that refuses everything;
+# Chromium's launch-level --proxy-server points at it, so traffic outside any
+# session never reaches the session listener. The per-run registry key
+# (out/registry.key, mode 0400, made by run_sessions.sh and deleted at teardown)
+# is mounted read-only into the controller and the proxy and nowhere else.
+services:
+  proxy:
+    environment:
+      SPIKE_PROXY_BACKGROUND_BIND: "172.30.10.2:3129"
+      SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+
+  browser:
+    environment:
+      FORAGE_SPIKE_PROXY: "http://172.30.10.2:3129"
+
+  controller:
+    environment:
+      FORAGE_SPIKE_SESSION_PROXY: "http://172.30.10.2:3128"
+      FORAGE_SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      FORAGE_SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+      FORAGE_SPIKE_SECRET_SINK: /out/secrets.sink  # the sentinel sweep's needles
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/controller:/out

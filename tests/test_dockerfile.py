@@ -641,6 +641,21 @@ class TestRuntimeSourceIsCopied:
             "image with no build error — the failure surfaces at runtime."
         )
 
+    def test_no_copy_line_names_the_spike_directory(
+        self, instructions: list[str]
+    ) -> None:
+        """The image is protected by its enumerated COPY list, not .dockerignore.
+
+        The spike's own Dockerfiles build from the repo root and need
+        ``spikes/`` in the context, so the guard is here instead.
+        """
+        offenders = [
+            text
+            for text in _instructions_named(instructions, "COPY")
+            if "spikes" in text
+        ]
+        assert offenders == [], f"spike code must never reach the image: {offenders}"
+
     def test_the_copied_runtime_files_exist_in_the_repo(
         self, instructions: list[str]
     ) -> None:

@@ -1,0 +1,29 @@
+# Topology B with per-session proxy credentials (spec 2 US-002): an override.
+#   C="docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml \
+#       -f spikes/browser_egress/compose.sessions.none.yml"
+# As compose.sessions.yml, over unix sockets: the proxy's background listener is
+# proxy-bg.sock, which the browser-side relay (--background-relay) fronts on
+# loopback :3129 for Chromium's launch-level --proxy-server; contexts use :3128.
+# The harness sets FORAGE_SPIKE_BROWSER_ARGS="--cdp-pipe --background-relay".
+services:
+  proxy:
+    environment:
+      SPIKE_PROXY_BACKGROUND_SOCKET: /run/forage/proxy-sock/proxy-bg.sock
+      SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+
+  browser:
+    environment:
+      FORAGE_SPIKE_PROXY: "http://127.0.0.1:3129"
+
+  controller:
+    environment:
+      FORAGE_SPIKE_SESSION_PROXY: "http://127.0.0.1:3128"
+      FORAGE_SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      FORAGE_SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+      FORAGE_SPIKE_SECRET_SINK: /out/secrets.sink  # the sentinel sweep's needles
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/controller:/out

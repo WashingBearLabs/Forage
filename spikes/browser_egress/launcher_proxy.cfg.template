@@ -1,0 +1,43 @@
+# Restricted Docker socket proxy for the launcher measurement (throwaway spike).
+# Mounted over the image's /usr/local/etc/haproxy/haproxy.cfg.template: the image's
+# entrypoint substitutes ${BIND_CONFIG} and starts HAProxy on the result. The
+# stock configuration is switched by environment variables whose granularity is a
+# path prefix (CONTAINERS=1 admits everything under /containers, exec and file
+# copy included); this one names the four verbs and their methods instead:
+#   POST   /containers/create
+#   POST   /containers/<id>/start
+#   POST   /containers/<id>/stop
+#   DELETE /containers/<id>
+# It reads no request body: a create body is passed through unexamined, which is
+# what the privilege attempts measure.
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+    pidfile /run/haproxy.pid
+    maxconn 4000
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option http-server-close
+    timeout http-request 10s
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    errorfile 400 /usr/local/etc/haproxy/errors/400.http
+    errorfile 403 /usr/local/etc/haproxy/errors/403.http
+    errorfile 500 /usr/local/etc/haproxy/errors/500.http
+    errorfile 502 /usr/local/etc/haproxy/errors/502.http
+    errorfile 503 /usr/local/etc/haproxy/errors/503.http
+
+backend dockerbackend
+    server dockersocket /var/run/docker.sock
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+    http-request allow if METH_POST { path,url_dec -m reg -i ^(/v[0-9.]+)?/containers/create$ }
+    http-request allow if METH_POST { path,url_dec -m reg -i ^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+/(start|stop)$ }
+    http-request allow if METH_DELETE { path,url_dec -m reg -i ^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+$ }
+    http-request deny
+    default_backend dockerbackend
