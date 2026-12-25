@@ -305,14 +305,14 @@ and records start time, memory per process, the sandbox check per process and th
   port/profile allocation and timing aggregation.
 
 **Acceptance Criteria:**
-- [ ] N processes each render the positive-control page; start time (median of 5) and memory at 1, 5
+- [x] N processes each render the positive-control page; start time (median of 5) and memory at 1, 5
       and 10 processes are recorded
-- [ ] `sandbox_check.py` reports `ok:sandbox-on` for every process
-- [ ] The same-uid checks (environ, mem, profile dir, sibling debug ports) are run and recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sandbox_check.py` reports `ok:sandbox-on` for every process
+- [x] The same-uid checks (environ, mem, profile dir, sibling debug ports) are run and recorded
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-005: Container per session through a launcher (Docker Desktop only)
 
