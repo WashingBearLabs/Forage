@@ -132,6 +132,7 @@ a lock change nor a careless test can bite.
 below the floor; a test that forgets to inject a fake session fails loudly instead of connecting.
 
 **Implementation Hints:**
+- **Owner approved adding this dependency in this run (2026-12-25).**
 - Add `curl_cffi>=0.17.0` with an inline reason in the `idna` style: the bundled Brotli
   memory-corruption fix (curl-impersonate 2.3.1 / curl_cffi 0.17.0, 2026-10-26) and the
   redirect-SSRF fix (0.15.0). Run `uv lock` (`tests/test_dependency_lock.py`). Confirm wheels for

@@ -134,6 +134,7 @@ lock-checked, so that the decoder stories build on a verified base.
 covers, both import, pyright is clean, and the dependency-lock test passes.
 
 **Implementation Hints:**
+- **Owner approved adding these dependencies in this run (2026-12-25).**
 - Follow the `idna` precedent in `pyproject.toml`: direct dependencies, each with an inline
   reason.
   - `brotli>=1.2.1`: released 2026-10-22, and the first version validation measured
