@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: spike-browser-control
-status: active
+status: completed
 session_ready: true
 depends_on: [spike-egress-containment]
 vision_ref: "Phase 6.5 spike — T4.1 policy propagation, T4.3 session identity, T4.4 browser control and packaging"
@@ -11,7 +11,8 @@ epic: forage-browser-egress-spike
 epic_seq: 2
 epic_final: true
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
+completed: 2026-12-25
 ---
 
 # Feature Spec: Spike — Browser Control, Session Identity and Packaging (Q2–Q4)
