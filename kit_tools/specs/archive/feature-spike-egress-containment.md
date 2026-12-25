@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: spike-egress-containment
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "Phase 6.5 spike — T4.3 egress proxy, T4.4 render-and-read browser, T4.6 egress canary"
@@ -11,7 +11,8 @@ epic: forage-browser-egress-spike
 epic_seq: 1
 epic_final: false
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
+completed: 2026-12-25
 ---
 
 # Feature Spec: Spike — Egress Containment (Q1)
