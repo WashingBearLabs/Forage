@@ -1,6 +1,6 @@
 # Browser-egress spike — findings record
 
-**Status:** Proposed. The T4.1, T4.3, T4.4 and T4.6 epics adopt or overturn what is below.
+**Status:** Accepted 2026-12-25 — the owner accepted all four recommendations (`kit_tools/arch/DECISIONS.md` 2026-12-24). The T4.1, T4.3, T4.4 and T4.6 epics build on them; the open items below stay open.
 **Date:** 2026-12-24. **Specs:** `spike-egress-containment` (10 stories) and `spike-browser-control` (6).
 **Throwaway:** nothing here ships. The code is in `spikes/browser_egress/` and its tests in
 `tests/spike_browser_egress/`; the T4.4 epic deletes both (see Carry-forward).

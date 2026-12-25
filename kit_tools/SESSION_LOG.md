@@ -2,7 +2,7 @@
 # SESSION_LOG.md
 
 > Running history of development sessions. Enables continuity across sessions.
-> Last updated: 2026-12-01
+> Last updated: 2026-12-25
 
 ---
 
@@ -812,3 +812,60 @@ the implementing agent's own calls to the owner. Corrected in this PR:
 - `CLAUDE.md`'s revision-rotation narrative (~5,800 words, loaded every session) is replaced by a
   pointer to `docs/bootstrap-notes.md` and the GOTCHAS table, which already held the full record.
 
+
+---
+
+## 2026-12-23 → 2026-12-25 — Vision revised (LLM web proxy), browser egress spike planned, validated, executed and merged
+
+**Duration:** ~2.5 days wall clock (one session; the guarded run took ~37 h including a ~9 h thelab outage)
+**Focus:** the headless-browser direction; `epic-forage-browser-egress-spike`; revalidating PR #55 and the TLS plan
+
+### Accomplished
+
+- **Re-review of the previous session** (owner doubted it): PR #55's runtime code was sound, but its close-out
+  credited the agent's own calls to the owner and ticked criteria on paper. Corrections shipped as PR #56
+  (merged 2026-12-25). TLS plan re-ruled by the owner (flip before the thelab A/B, suppress h2c, add an arm64
+  CI smoke job), committed on `plan/tls-impersonation` (local, unpushed).
+- **Vision revised** (`/kit-tools:create-vision`, three reviews): Forage becomes "an LLM web proxy with a security
+  control layer". Tier 4 (policy core, MCP surface, egress proxy, render-and-read browser, interactive sessions,
+  canary, measurement) and Tier 5 (MCP/A2A traffic). DECISIONS 2026-12-23.
+- **Spike planned and validated** (`/kit-tools:plan-epic`, three `/kit-tools:validate-epic` rounds): two specs,
+  16 stories.
+- **Spike executed** (guarded, worktree): 16/16 stories, 26 attempts, 45 sessions. thelab run (US-010) with the
+  owner's per-run go-ahead; a dedicated buildx builder kept the shared BuildKit cache untouched. Merged as PR #57
+  after a docs-only conflict resolution with #56 (CI green on the merge).
+- **Findings** (`docs/spikes/browser-egress.md`): `cdp-loopback` (a page can reach the DevTools port; fixed with
+  `--remote-debugging-pipe`), mDNS leaving topology A, and on native Linux topology A's gateway answering host
+  listeners. Owner accepted all four recommendations: Q1 topology B, Q2 one long-lived Chromium with a context
+  per session and no Docker socket, Q3 per-session proxy credentials over a unix socket, Q4 three optional services
+  behind a compose profile.
+
+### Documentation Updated
+
+- [x] `kit_tools/arch/DECISIONS.md` — 2026-12-24 entry now Accepted
+- [x] `docs/spikes/browser-egress.md` — status Accepted
+- [x] `kit_tools/specs/epic-forage-browser-egress-spike.md` — completed, criteria verified, owner ruling
+- [x] `kit_tools/roadmap/MILESTONES.md`, `BACKLOG.md` — spike completed
+- [x] `kit_tools/SYNOPSIS.md` — direction paragraph, planned-next row, test count
+- [x] Test count 6248 → 6921 in `CLAUDE.md`, `AGENT_README.md`, `TESTING_GUIDE.md`, `SYNOPSIS.md`
+- [x] Local `AUDIT_FINDINGS.md` — the run's 27 findings copied in before teardown
+
+### Decisions
+
+- Spike recommendations accepted as a whole; the Docker Engine minimum (29.0.1) and the unmeasured items
+  (embedded DNS in A, IPv6, rootless Podman, gVisor, spec 2 on Linux) stay open for the T4 epics.
+- Container per session stays rejected: a path-filtering Docker socket proxy still allowed privileged and
+  `/`-bind creates (AUDIT 2026-12-24-001).
+
+### Open / Next
+
+- Rebase `plan/tls-impersonation` onto `main` (now past #56 and #57), push it, and run the TLS epic.
+- Owner: decide on cutting v1.5.0 (contracts 1.6.0–1.7.0 unreleased).
+- Plan T4.1 (policy core) next on the browser track. Re-measure Q2's topology-B timing and memory first:
+  the recorded figures came from uncommitted attempt-1 code.
+- T4.4 must revert the `--group spike` footprint in six places (AUDIT 2026-12-24-021).
+- Stage-2/HTML linearity tests fail locally under heavy machine load (load ~18 from concurrent Poppy runs);
+  CI is the authority.
+- Stale local branches safe to delete: `plan/browser-egress-spike`, `docs/vision-llm-web-proxy`,
+  `docs/close-session-2026-12-01` (all merged). `~/.kit/worktrees/Forage-55adbc9f` holds only shared run
+  artefacts.
