@@ -26,7 +26,7 @@ live in `MILESTONES.md` instead.
   - [feature-spike-browser-control.md](../specs/feature-spike-browser-control.md) — 6 stories (4 × P1, 2 × P2; depends on: spike-egress-containment)
   - Deletion step (findings: [docs/spikes/browser-egress.md](../../docs/spikes/browser-egress.md)): the T4.4 epic deletes `spikes/`, `tests/spike_browser_egress/` and the `spike` dependency group, and restores the documented sync commands.
 
-## Forage Web Fidelity (Planned 2026-11-30)
+## Forage Web Fidelity (Completed 2026-12-01, PR #55; unreleased)
 - [Epic Overview](../specs/epic-forage-web-fidelity.md) — fixes found by comparing with Belluxx/sharp-search: SearXNG query syntax as text plus no paid fallback on a SearXNG redirect, charset-aware decoding, upstream status and challenge signals on `/retrieve` (contract 1.7.0, never cached), exact redirect bound, operator retrieval scorecard
   - [feature-search-query-guard.md](../specs/feature-search-query-guard.md) — 3 stories (3 × P1)
   - [feature-extraction-fidelity.md](../specs/feature-extraction-fidelity.md) — 1 story (P1)

@@ -352,7 +352,9 @@ snapshot and counts, and the Brave decision is recorded.
       version, and the per-vendor, control and per-engine tables with sample sizes, with no page
       text and no per-URL dump
 - [x] Every `silent_miss` URL was hand-checked before recording
-- [x] The Brave SearXNG engine decision is recorded with the threshold used and the measured share
+- [ ] The Brave SearXNG engine decision is recorded with the threshold used and the measured share
+      — **not met** (corrected 2026-12-23): no Brave sample existed, so no share was measured and
+      no threshold set. The deferral is recorded instead; see the close-out below
 - [x] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
@@ -396,15 +398,17 @@ snapshot and counts, and the Brave decision is recorded.
 ## Implementation Notes
 
 
-**US-005 close-out (2026-12-01, owner-accepted):**
-- **Brave criterion:** the owner accepted a deferral with no measured share and no threshold.
+**US-005 close-out (2026-12-01; attributions corrected 2026-12-23):**
+- **Brave criterion: not met, deferred.** Deferring with no measured share and no threshold was
+  the implementing agent's recommendation; the owner did not rule on it (an earlier version said
+  "owner-accepted").
   No run on the residential host produced a Brave sample (0 results in 20 queries, upstream
   rate-limited, in both passes and the rerun). The decision and its revisit condition are in
   `docs/scorecard.md`, "Brave SearXNG engine decision".
 - **Thelab cleanup confirmed:** after each run, the scratch directory `~/forage-validation`, the
   candidate images (`forage-scorecard:*`, `forage-scorecard-searxng:*`) and the compose network
-  were removed. Production containers were untouched (the same 24 before and after). The owner
-  then pruned the BuildKit cache to a 12 GB reserve.
+  were removed. Production containers were untouched (the same 24 before and after). With the
+  owner's approval, the agent then pruned the BuildKit cache to a 12 GB reserve.
 
 ## Refinement Notes
 
