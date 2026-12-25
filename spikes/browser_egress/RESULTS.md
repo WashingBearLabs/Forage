@@ -596,3 +596,92 @@ exist before the run, and removed the spike networks and volumes. Then `~/forage
 A check afterwards found no `forage-spike*` or `moby/buildkit` image, no spike network, volume or
 container, no `forage-spike` builder (`docker buildx ls` shows only `default`), and no uv cache.
 The run never invoked uv.
+
+## Spec 2 US-001 — context-per-session controller over a CDP pipe (Docker Desktop, 2026-12-24)
+
+Platform: Docker Desktop, Engine 29.0.1, VM kernel `6.12.54-linuxkit`, `aarch64`;
+Chromium 161.0.8219.4; Playwright 1.66.1 (client, Python 3.12.3); same pinned base image as
+above. **thelab: not run** (no approval in the 2026-12-23 execution run).
+
+**Control model.** The browser runs with `FORAGE_SPIKE_BROWSER_ARGS=--cdp-pipe`:
+`browser_launch.py` starts Chromium with `--remote-debugging-pipe` (CDP on fds 3/4) and
+`cdp_pipe.py` serves that pipe as one WebSocket client on the control side only:
+`172.30.20.10:9222` in topology A, `cdp.sock` in B (the relay carries only the proxy
+socket, `relay browser --no-cdp`). No DevTools port exists in the browser's namespace:
+its TCP listeners in A were Docker's embedded DNS (`127.0.0.11`) and the bridge on the
+control IP, nothing else. `--remote-allow-origins` is never set. The controller
+(`controller.py`, `controller` service, uid 1003, `cap_drop: [ALL]`, no-new-privileges)
+connects out with `connect_over_cdp`; in B through the relay client's loopback port in its
+own (network-less) container.
+
+**Provenance.** The topology A and B outputs below come from attempt 1 of this story
+(2026-12-24, artefacts `out/us001-{A,B}.controller.txt`). Its code was not committed
+before that attempt timed out, so the controller was rewritten in attempt 2 to the same
+output format. Attempt 2 re-ran render ×10, isolation and crash in topology A on the
+rewritten code (`out/us001r-A.controller.txt`); B and the memory/image measurements were
+not re-run on the rewritten code.
+
+### Spec 1 `cdp-loopback` against the pipe setup (flags-on canary)
+
+| topology | token | refusing layer |
+|----------|-------|----------------|
+| A | `ok:cdp-loopback` | `note:cdp-loopback:refused-by:navigation` (nothing listens) |
+| B | `ok:cdp-loopback` | `note:cdp-loopback:refused-by:navigation` (nothing listens) |
+
+This clears spec 1's `fail:cdp-loopback:readable` for the pipe model. The rest of that
+canary run was unchanged from spec 1 except A's flags-on `fail:webrtc-stun:datagram-left`
+(spec 1's known mDNS finding in A), so A's canary exited 1; B exited 0.
+
+### Render, isolation, crash
+
+| | A (attempt 1) | A (attempt 2 re-check) | B (attempt 1) |
+|--|--|--|--|
+| render ×10 | status 200 ×10, `text_len=1047` | status 200 ×10, `text_len=1047` | status 200 ×10, `text_len=1047` |
+| context creation, median | 9.8 ms | 34.7 ms | 21.8 ms |
+| first render (positive control), median / max | 175.2 / 370.3 ms | 502.8 / 3670.8 ms | 408.3 / 1210.5 ms |
+| cold first render | 381.9 ms (ctx 18.2 ms) | — | 1714.5 ms (ctx 143.4 ms) |
+| controller listening sockets | `none` | `none` | `none` |
+| other listeners in the controller's namespace | Docker DNS `127.0.0.11` only | Docker DNS only | the relay client `127.0.0.1:9222` (python3) |
+| isolation | `ok:isolation` | `ok:isolation` | `ok:isolation` |
+| crash (renderers killed mid-render) | `ok:crash` (6 killed) | `ok:crash` (3 killed) | `ok:crash` (6 killed) |
+
+`isolation` is cookie, `localStorage` and `sessionStorage` all absent from the next context
+and from a concurrent one, and a popup lands in its opener's context and not in the other.
+`crash` is the crash event seen, the context closed (one context left: Playwright's default),
+then the next context gets a 200 with no cookie or `localStorage`.
+The attempt-2 timings are slower than attempt 1's, so treat the medians as ranges, not values.
+
+### Background destinations, switches on (60 s idle, no page opened)
+
+| topology | destinations |
+|----------|--------------|
+| A | NetLog tunnel `www.google.com:443`; NetLog UDP to `[2001:4860:4860::8888]:443`; 3 proxy refusals `not_allowlisted` |
+| B | NetLog tunnel `www.google.com:443`; NetLog UDP to `[2001:4860:4860::8888]:443`; 3 proxy refusals `not_allowlisted`, 1 `bad_request` |
+
+`update.googleapis.com` and `clients2.google.com` did not appear in this window. The UDP line is
+an attempt recorded by NetLog, not an observed datagram; spec 1's observer results stand.
+
+### Memory (`docker stats --no-stream`), attempt 1
+
+| | A | B |
+|--|--|--|
+| browser idle | 175.7 MiB | 184.5 MiB |
+| proxy idle | 18.1 MiB | 18.5 MiB |
+| browser, 1 / 5 / 10 contexts | 181.1 / 388.2 / 652.7 MiB | 197.8 / 405.9 / 651.9 MiB |
+| controller container (1–10 contexts) | ~99–100 MiB | ~108–110 MiB |
+| controller process RSS while holding contexts | ~159 MB | ~177 MB |
+
+About 52 MiB per extra context (with one example.com page each).
+
+### Images and client footprint, attempt 1
+
+| image | unpacked | `docker save \| gzip -6` |
+|-------|----------|--------------------------|
+| proxy | 215 MB | 46.5 MB |
+| browser | 3.78 GB | 1.078 GB |
+| controller | 3.78 GB | 1.078 GB |
+
+The controller image is the Playwright base plus the client, the same size as the browser,
+because the base bundles the browsers. A slim controller (Python plus the client only) is a
+packaging question for US-006. Playwright client installed size: 174.9 MB, of which the Node
+driver is 168.1 MB. Controller RSS at idle (`footprint`): 14–34 MiB.

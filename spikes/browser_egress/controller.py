@@ -353,6 +353,8 @@ class Controller:
         return [line, "ok:isolation" if ok else "fail:isolation"]
 
     def crash(self, wait_s: float = 60.0) -> list[str]:
+        from playwright.sync_api import Error
+
         context = self.new_context()
         page = context.new_page()
         page.goto(self.page_url, wait_until="load", timeout=NAV_TIMEOUT_MS)
@@ -364,7 +366,11 @@ class Controller:
         print("crash ready", flush=True)
         deadline = time.monotonic() + wait_s
         while not crashed and time.monotonic() < deadline:
-            page.wait_for_timeout(200)
+            try:
+                page.wait_for_timeout(200)
+            except Error:
+                # A crashed page refuses further calls; the event says why.
+                crashed.append(True)
         self.close_context(context)
         closed = context not in self.browser.contexts
         after = len(self.browser.contexts)
