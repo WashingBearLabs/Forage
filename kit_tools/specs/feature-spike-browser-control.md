@@ -405,17 +405,17 @@ the change it makes to each T4.x area.
 - Docs only: no code change in this story.
 
 **Acceptance Criteria:**
-- [ ] `docs/spikes/browser-egress.md` exists with the five sections above, every claim traced to a
+- [x] `docs/spikes/browser-egress.md` exists with the five sections above, every claim traced to a
       recorded measurement or token
-- [ ] Q1, Q2, Q3 and Q4 each have exactly one recommendation, with the alternative and why it lost;
+- [x] Q1, Q2, Q3 and Q4 each have exactly one recommendation, with the alternative and why it lost;
       any unmeasured rung is marked as such
-- [ ] The carry-forward section names concrete changes for T4.1, T4.3, T4.4 and T4.6
-- [ ] A DECISIONS entry with **Status: Proposed** (and the one-line explanation) records the Q2–Q4
+- [x] The carry-forward section names concrete changes for T4.1, T4.3, T4.4 and T4.6
+- [x] A DECISIONS entry with **Status: Proposed** (and the one-line explanation) records the Q2–Q4
       recommendations
-- [ ] The vision's "Packaging and browser control", "Minimum Docker version" and "Chromium on arm64"
+- [x] The vision's "Packaging and browser control", "Minimum Docker version" and "Chromium on arm64"
       Open Questions are annotated with links
-- [ ] The deletion step is recorded in the vision's T4.4 entry and in `kit_tools/roadmap/BACKLOG.md`
-- [ ] No captured page text and no credential appears in the findings record
+- [x] The deletion step is recorded in the vision's T4.4 entry and in `kit_tools/roadmap/BACKLOG.md`
+- [x] No captured page text and no credential appears in the findings record
 
 ## Edge Cases
 
