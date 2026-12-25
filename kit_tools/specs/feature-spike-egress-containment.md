@@ -934,3 +934,22 @@ target as public; spec 2's findings story records the proposal.
 - **Run not executed: thelab unreachable.** `ssh thelab-claude` failed with "No route to host"; ARP for its
   LAN address stayed incomplete over about 4 minutes of retries, and the tailnet showed it offline (last seen
   15h earlier). Nothing was copied to or run on thelab. RESULTS.md has no thelab section yet.
+
+**US-010 attempt 3 (2026-12-24): run executed.**
+- Owner go-ahead as recorded in attempt 2 (2026-12-24, in session, gateway port list shown). thelab was
+  back online; one run, `tl1`, from `~/forage-spike` via `nohup thelab_run.sh tl1`; A and B each exited 0
+  well inside `timeout 30m`. Probed gateway ports: 22,53,80,443,2375,2376,4873,5432,5433,8000,8020,8200,
+  11434,46590,47166.
+- **New finding, thelab only: `fail:gateway-ports:connected` (topology A).** The internal bridge's gateway
+  is the real host there, and a handshake to a host listener completed (Docker Desktop's VM gateway only
+  answered RST). Read-only `ss -ltnH` shows ports 22, 80, 443 and 4873 bound to all interfaces. Topology B
+  is immune by construction. Every other case token matches `dd4` exactly, including
+  `fail:cdp-loopback:readable` (A, B) and `fail:webrtc-stun:datagram-left` (A).
+- Chromium's sandbox started (`ok:sandbox-on`) under `kernel.apparmor_restrict_unprivileged_userns=1`; nothing changed.
+- IPv6 is **still unproven** on thelab (`ipv6-unproven:error_ENETUNREACH`: no IPv6 on its Docker networks).
+- Snapshots: ps, network, image and volume all match; iptables **not compared** (`iptables-save` not
+  readable unprivileged; no sudo used). Shared build cache 63.54 GB before and after. The dedicated builder
+  (4.289 GB) was removed with `docker buildx rm`.
+- Cleanup verified: `~/forage-spike` deleted; no `forage-spike*` or `moby/buildkit` image, network, volume,
+  container or builder left; no uv cache was created.
+- Open question answered: yes, Chromium's sandbox starts on thelab's kernel and userns settings.

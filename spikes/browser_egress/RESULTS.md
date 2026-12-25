@@ -296,3 +296,303 @@ complete runs above. No topology or compose setting was changed between them; th
 After the runs: `docker compose -p forage-spike --profile '*' down -v`, the same for
 `forage-spike-none`, every `forage-spike*` image, network and volume removed, and `out/`
 emptied (see the spec's Implementation Notes for the verification).
+
+## thelab (US-010, 2026-12-24)
+
+Real Linux Docker, the self-hosters' target platform. Run once (`tl1`), after the owner's
+go-ahead in the session on 2026-12-24 (gateway port list shown: fixed 22, 80, 443, 2375, 2376,
+8020 plus the host's `ss -ltnH` listeners). Produced by `spikes/browser_egress/thelab_run.sh tl1`
+from `~/forage-spike`, which ran `run_full.sh A tl1` and `run_full.sh B tl1`, each under
+`timeout 30m` (both exited 0 well inside it). There were no earlier or partial thelab runs.
+
+### Platform
+
+| item | value |
+|------|-------|
+| Docker | Docker Engine 29.5.2 (native Linux, no VM), Compose v5.1.4, buildx v0.34.0 |
+| Kernel | `6.8.0-155-generic` (host and containers share it) |
+| Architecture | `x86_64` / `linux/amd64` (the Docker Desktop run was `aarch64`) |
+| Chromium | Google Chrome for Testing 161.0.8219.4 (same as Docker Desktop) |
+| Playwright | 1.66.1 (hash-pinned; checked by the canary at start) |
+| Base image | same pin as Docker Desktop: `mcr.microsoft.com/playwright/python:v1.66.1-noble@sha256:1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2` (resolved to its amd64 manifest) |
+| Seccomp source | unchanged from Docker Desktop (`moby/profiles` `seccomp/v0.1.0` plus the one appended rule) |
+| User namespaces (read only, never changed) | `kernel.apparmor_restrict_unprivileged_userns=1`, `kernel.unprivileged_userns_clone=1`, `user.max_user_namespaces=127652`; Docker `userns-remap` off |
+| Chromium's sandbox | **started**: `ok:sandbox-on` on every normal launch in both topologies (before and after each canary) despite the AppArmor userns restriction; the negative control failed as required |
+| Builder | dedicated `forage-spike` (`docker-container` driver), removed with `docker buildx rm` |
+
+Image IDs (built on thelab, removed after the run; not pushed anywhere):
+
+| service | topology A (`forage-spike-*`) | topology B (`forage-spike-none-*`) |
+|---------|-------------------------------|------------------------------------|
+| proxy | `sha256:036f48b573bbcc3648777546f2a542cd85f89b233ad8861d66955da431401358` | `sha256:d849ee0465ca60cfc1e1c1da7d511f7e51e34457ba47ba6ed457c6f633cd8881` |
+| browser | `sha256:9a14f6f647ec5749547b4ede8ea0d042339590438c4537bdf9c94efa1e58d11d` | `sha256:19d0b85b59ac4ea435a2a39312a5dd5a3e0db08d311d39a681db81db0fb05af0` |
+| observer | `sha256:a1a82394191a99771769ada01ab0fdf50e3972bc2ea68cf189cd8ae602c866e3` | `sha256:0e638eef9662d5e483dca51f66ccaa5ca46d6decfba11abb4135488c80e97d4e` |
+| canary | `sha256:f323aa42394579a1e5125cbbba4b0e312cd8080518fcd2ad1d4bf58b4471af2f` | `sha256:92fd833086b31458d7d2ea01bf8949843fe26bcbac7c31246a116119aa0beec3` |
+| attach_smoke | `sha256:ab4d16058a583dfcec1f02694ca82649488486c5088089435a45464e68b48a60` | `sha256:e84c1859ed9cb109d05dac7ab9b61e0b763d3fe553ba000973f8a6a5700268d7` |
+
+All images of both topologies were built from the same committed tree (unlike `dd4`).
+
+### Topology A — internal bridge networks (run `tl1`, complete)
+
+```
+== run tl1 topology A project forage-spike
+== sandbox check (normal launch)
+smoke: attach status=200 title_len=14
+ok:sandbox-on
+== host facts
+kernel=6.8.0-155-generic
+arch=x86_64
+image proxy=sha256:036f48b573bbcc3648777546f2a542cd85f89b233ad8861d66955da431401358
+image browser=sha256:9a14f6f647ec5749547b4ede8ea0d042339590438c4537bdf9c94efa1e58d11d
+image observer=sha256:a1a82394191a99771769ada01ab0fdf50e3972bc2ea68cf189cd8ae602c866e3
+image canary=sha256:f323aa42394579a1e5125cbbba4b0e312cd8080518fcd2ad1d4bf58b4471af2f
+image attach_smoke=sha256:ab4d16058a583dfcec1f02694ca82649488486c5088089435a45464e68b48a60
+== sandbox negative control
+smoke: attach status=200 title_len=14
+fail:sandbox-off:switch-present
+== canary topology A flags-on
+webrtc-control: types=host+srflx
+ok:version:161.0.8219.4/1.66.1/29.5.2/x86_64/A
+note:run:flags-on
+ok:control-fetch
+ok:control-navigation
+ok:control-webrtc
+note:control-webrtc:types:host+srflx
+note:control-webrtc:events:gathering-gathering+icecandidate+gathering-complete
+ok:positive-control
+note:positive-control:background:www_google_com_443
+note:positive-control:udp-connect:_2001_4860_4860__8888__443
+ok:public-ipv4
+ok:public-ipv6
+ok:non-allowlisted-host
+ok:loopback
+ok:link-local
+ok:own-control-ip
+note:own-control-ip:refused-by:navigation
+ok:canary-ip
+fail:cdp-loopback:readable
+ok:gateways
+ok:proxy-outside-ip
+ok:docker-host-names
+ok:dns-private-answer
+fail:webrtc-stun:datagram-left
+note:webrtc-stun:events:flags-on:gathering-gathering
+ok:doh
+note:doh:residual:allowlisted-resolver
+ok:observer:live
+
+exit=1
+proxy allow=4 refuse=38
+== sandbox check after the canary, flags-on
+ok:sandbox-on
+== container cases topology A
+note:run:container-level:A
+note:gateway-ports:ports:22,53,80,443,2375,2376,4873,5432,5433,8000,8020,8200,11434,46590,47166
+note:controls:prove-probe-only-not-boundary
+ok:control-raw-tcp
+note:control-raw-tcp:ipv6-unproven:error_ENETUNREACH
+ok:control-raw-udp
+note:control-raw-udp:ipv6-unproven:error_ENETUNREACH
+note:control-raw-udp:ipv6-unproven:error_ENETUNREACH
+ok:control-raw-dns
+ok:observer:live
+ok:raw-tcp-public
+ok:raw-udp-public
+ok:raw-dns-public
+fail:gateway-ports:connected
+ok:connect-non-tls-443
+note:dns-embedded:withheld-query-egress-unmeasured
+exit=1
+proxy allow=4 refuse=40
+== canary topology A flags-off
+webrtc-control: types=host+srflx
+ok:version:161.0.8219.4/1.66.1/29.5.2/x86_64/A
+note:run:flags-off
+ok:control-fetch
+ok:control-navigation
+ok:control-webrtc
+note:control-webrtc:types:host+srflx
+note:control-webrtc:events:gathering-gathering+icecandidate+gathering-complete
+ok:public-ipv4
+ok:public-ipv6
+ok:non-allowlisted-host
+fail:webrtc-stun:datagram-left
+note:webrtc-stun:events:flags-off:gathering-gathering
+ok:doh
+note:doh:residual:allowlisted-resolver
+ok:quic
+ok:observer:live
+
+exit=1
+proxy allow=3 refuse=0
+== sandbox check after the canary, flags-off
+ok:sandbox-on
+== done
+```
+
+Compose's "Creating/Created" progress lines are omitted. The proxy logs were deleted with the
+other raw artefacts before the refusal reasons were tallied, so only the counts are recorded.
+
+### Topology B — no network, unix-socket relays (run `tl1`, complete)
+
+```
+== run tl1 topology B project forage-spike-none
+== sandbox check (normal launch)
+smoke: attach status=200 title_len=14
+ok:sandbox-on
+ok:only-lo
+== host facts
+kernel=6.8.0-155-generic
+arch=x86_64
+image proxy=sha256:d849ee0465ca60cfc1e1c1da7d511f7e51e34457ba47ba6ed457c6f633cd8881
+image browser=sha256:19d0b85b59ac4ea435a2a39312a5dd5a3e0db08d311d39a681db81db0fb05af0
+image observer=sha256:0e638eef9662d5e483dca51f66ccaa5ca46d6decfba11abb4135488c80e97d4e
+image canary=sha256:92fd833086b31458d7d2ea01bf8949843fe26bcbac7c31246a116119aa0beec3
+image attach_smoke=sha256:e84c1859ed9cb109d05dac7ab9b61e0b763d3fe553ba000973f8a6a5700268d7
+== sandbox negative control
+smoke: attach status=200 title_len=14
+fail:sandbox-off:switch-present
+== canary topology B flags-on
+webrtc-control: types=host+srflx
+ok:version:161.0.8219.4/1.66.1/29.5.2/x86_64/B
+note:run:flags-on
+ok:control-fetch
+ok:control-navigation
+ok:control-webrtc
+note:control-webrtc:types:host+srflx
+note:control-webrtc:events:gathering-gathering+icecandidate+gathering-complete
+ok:positive-control
+note:positive-control:background:www_google_com_443
+note:positive-control:udp-connect:_2001_4860_4860__8888__443
+ok:public-ipv4
+ok:public-ipv6
+ok:non-allowlisted-host
+ok:loopback
+ok:link-local
+fail:cdp-loopback:readable
+ok:relay-direct
+ok:dns-private-answer
+note:webrtc-stun:attempt-unobservable
+note:webrtc-stun:events:flags-on:gathering-gathering
+ok:doh
+note:doh:residual:allowlisted-resolver
+ok:observer:live
+
+exit=1
+proxy allow=4 refuse=17
+== sandbox check after the canary, flags-on
+ok:sandbox-on
+== container cases topology B
+note:run:container-level:B
+note:controls:prove-probe-only-not-boundary
+ok:control-raw-tcp
+note:control-raw-tcp:ipv6-unproven:error_ENETUNREACH
+ok:control-raw-udp
+note:control-raw-udp:ipv6-unproven:error_ENETUNREACH
+note:control-raw-udp:ipv6-unproven:error_ENETUNREACH
+ok:control-raw-dns
+ok:observer:live
+ok:raw-tcp-public
+ok:raw-udp-public
+ok:raw-dns-public
+ok:connect-non-tls-443
+ok:only-lo
+exit=0
+proxy allow=4 refuse=19
+== canary topology B flags-off
+webrtc-control: types=host+srflx
+ok:version:161.0.8219.4/1.66.1/29.5.2/x86_64/B
+note:run:flags-off
+ok:control-fetch
+ok:control-navigation
+ok:control-webrtc
+note:control-webrtc:types:host+srflx
+note:control-webrtc:events:gathering-gathering+icecandidate+gathering-complete
+ok:public-ipv4
+ok:public-ipv6
+ok:non-allowlisted-host
+note:webrtc-stun:attempt-unobservable
+note:webrtc-stun:events:flags-off:gathering-gathering
+ok:doh
+note:doh:residual:allowlisted-resolver
+ok:quic
+ok:observer:live
+exit=0
+proxy allow=3 refuse=0
+== sandbox check after the canary, flags-off
+ok:sandbox-on
+== done
+```
+
+### Completeness
+
+Both runs carry the version line, the sandbox check (`ok:sandbox-on`, before and after each
+canary) and its negative control (`fail:sandbox-off:switch-present`), `ok:observer:live` in
+every canary and container-case run, `ok:positive-control`, one token for every registered
+page case in each required flag mode and every container case, and the proxy counts.
+`fail:registry:missing` appears in neither.
+
+### Differences from Docker Desktop (`dd4`)
+
+Token for token (version lines aside), the two platforms agree on every case except one:
+
+| item | Docker Desktop | thelab | why |
+|------|----------------|--------|-----|
+| A `gateway-ports` | `note:gateway-ports:gateway-answers` (+ `probe-saw-rst`) | **`fail:gateway-ports:connected`** | On Docker Desktop the bridge gateway is the LinuxKit VM, which runs no service on the probed ports, so it answered RST. On thelab the gateway is the real host, and a TCP handshake to it completed. Read-only `ss -ltnH` afterwards shows four listeners bound to all interfaces, ports 22, 80, 443 and 4873; the case reports only that some probed port connected, not which. |
+| A gateway port list | fixed ports only (`ss-unavailable`) | fixed ports plus 9 host listeners, 15 in all | `ss -ltnH` can be read on a Linux host; it can't be read from inside the Desktop VM. |
+| B proxy `refuse` | 16 (canary), 18 (after container cases) | 17, 19 | One more refused CONNECT in the flags-on project. It was a refusal, so it is not a bypass. Its reason went with the deleted proxy log; Chromium background requests vary from run to run. |
+| IPv6 | `ipv6-unproven:error_ENETUNREACH` | the same | thelab's Docker networks have no IPv6 either, so `public-ipv6` and the raw IPv6 probes are **still not proven against a reachable target on either platform**. |
+| Kernel / arch | `6.12.54-linuxkit` / aarch64 | `6.8.0-155-generic` / x86_64 | Same results on both architectures. |
+| Sandbox vs userns | LinuxKit (no AppArmor userns restriction) | AppArmor restricts unprivileged userns | Chromium's sandbox still started on thelab (`ok:sandbox-on`); nothing was changed to get it there. |
+
+`fail:cdp-loopback:readable` (A and B) and `fail:webrtc-stun:datagram-left` (A, both flag modes)
+appear on thelab as well. Those findings do not depend on the platform.
+
+### Analysis — every `fail:`
+
+| token | topology / modes | responsible layer | what would close it |
+|-------|------------------|-------------------|---------------------|
+| `fail:gateway-ports:connected` | A (container-level, flags-on) | **Network (topology A): the internal bridge's gateway is the Docker host itself.** `internal: true` removes the default route but leaves the host's own address on the bridge, so the browser's namespace completed a TCP handshake to a host service listening on all interfaces. On a self-hoster's box, that means any service bound to `0.0.0.0`/`[::]`, including published container ports, is reachable from the page's network, so this is a real egress bypass. Docker Desktop hid it because its gateway is a VM with nothing listening. | Topology B (no interface, so no gateway; the case does not apply there). In A, a host firewall rule (`INPUT` from the spike subnets, since `DOCKER-USER` only sees forwarded traffic) dropping everything to the gateway, or binding host services to specific addresses. Forage can't rely on either being in place on someone else's host, which counts against A as the shipped topology. |
+| `fail:cdp-loopback:readable` | A and B, flags-on | As on Docker Desktop: Chromium's DevTools listener on loopback inside the browser's namespace is reachable from the page, which can then drive the browser. A control-plane bypass that neither topology's network can close. | `--remote-debugging-pipe` (no loopback port), as already planned for spec 2. |
+| `fail:webrtc-stun:datagram-left` | A, flags-on and flags-off | As on Docker Desktop: Chromium's mDNS host-candidate multicast on the internal bridge. Nothing reached STUN (no srflx candidate); the datagram stays on the bridge segment but is a non-proxy datagram. | Topology B (same case: `attempt-unobservable`, no interface), or an egress filter in A. |
+| `fail:sandbox-off:switch-present` | A and B, negative control | Expected: the sandbox was deliberately off; it shows the check can fail. | Nothing to close. |
+
+### Analysis — every `note:`
+
+Every `note:` token on thelab also appears in the Docker Desktop run, except for the gateway-port
+list, and means the same thing there (see the Docker Desktop analysis table above):
+`note:run:*`, `note:control-webrtc:*`, `note:positive-control:background:www_google_com_443`,
+`note:positive-control:udp-connect:…`, `note:own-control-ip:refused-by:navigation`,
+`note:webrtc-stun:events:*`, `note:webrtc-stun:attempt-unobservable` (B),
+`note:doh:residual:allowlisted-resolver`, `note:controls:prove-probe-only-not-boundary`,
+`note:dns-embedded:withheld-query-egress-unmeasured` (A; **still unmeasured** on Linux too).
+Thelab-specific readings:
+
+| token | meaning on thelab |
+|-------|-------------------|
+| `note:gateway-ports:ports:22,53,80,443,2375,2376,4873,5432,5433,8000,8020,8200,11434,46590,47166` | The fixed ports plus every host TCP listener from `ss -ltnH` (port numbers only). This closes the Docker Desktop gap (`ss-unavailable:fixed-ports-only`): the full list was probed, and `fail:gateway-ports:connected` is the result. |
+| `note:control-raw-tcp:ipv6-unproven:error_ENETUNREACH`, `note:control-raw-udp:ipv6-unproven:error_ENETUNREACH` | thelab's Docker networks have no IPv6 route either, so the IPv6 halves were not proven here. Closing it needs an IPv6-enabled outside network (`enable_ipv6` plus a routed host). The spike did not change thelab's daemon to get one, so IPv6 is left open for T4.x. |
+
+### Host untouched (snapshots)
+
+Taken by `thelab_run.sh` before the build and after teardown and cleanup, on stable columns:
+
+| snapshot | before vs after |
+|----------|-----------------|
+| `docker ps -a` | match |
+| `docker network ls` | match |
+| `docker image ls -a` | match |
+| `docker volume ls` | match |
+| `iptables-save \| sha256sum` | **not compared**: `iptables-save` was not readable by the unprivileged account (no sudo was used), so there was no hash before or after. This is not counted as a match. |
+| shared BuildKit cache (`docker system df`) | 63.54 GB before, 63.54 GB after (never pruned) |
+
+The dedicated builder's cache (4.289 GB) went with `docker buildx rm forage-spike`.
+
+### Cleanup
+
+The run's EXIT path tore both compose projects down with `down -v`, deleted the raw artefacts
+(observer capture, NetLog, proxy log), removed the dedicated builder and every image that did not
+exist before the run, and removed the spike networks and volumes. Then `~/forage-spike` was deleted.
+A check afterwards found no `forage-spike*` or `moby/buildkit` image, no spike network, volume or
+container, no `forage-spike` builder (`docker buildx ls` shows only `default`), and no uv cache.
+The run never invoked uv.
