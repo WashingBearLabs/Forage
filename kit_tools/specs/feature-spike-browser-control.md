@@ -342,16 +342,16 @@ the outcome of each privilege-escalation attempt against the proxy.
   builder for each attempt and timing aggregation.
 
 **Acceptance Criteria:**
-- [ ] Each privilege attempt above is run and its outcome recorded, with a conclusion on whether the
+- [x] Each privilege attempt above is run and its outcome recorded, with a conclusion on whether the
       launcher is root-equivalent
-- [ ] Cold-start-to-render (median of 5), memory per container and teardown time are recorded with
+- [x] Cold-start-to-render (median of 5), memory per container and teardown time are recorded with
       platform, architecture and versions
-- [ ] Spec 1's canary runs against one launched container and its tokens are recorded
-- [ ] Nothing in this story runs on thelab
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Spec 1's canary runs against one launched container and its tokens are recorded
+- [x] Nothing in this story runs on thelab
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-006: The findings record and the proposed decision
 
