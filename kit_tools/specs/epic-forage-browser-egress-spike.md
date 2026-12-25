@@ -7,10 +7,10 @@
 -->
 ---
 epic: forage-browser-egress-spike
-status: active
+status: completed
 vision_ref: "Phase 6.5 spike — feeds T4.1 (policy core), T4.3 (egress proxy), T4.4 (render-and-read browser)"
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Epic: Browser Egress Spike — Prove the Browser Has Exactly One Way Out
@@ -46,8 +46,8 @@ has a measured answer, whatever the answer is.
 
 | Seq | Feature Spec | Status | Dependencies |
 |-----|-------------|--------|--------------|
-| 1 | [feature-spike-egress-containment.md](feature-spike-egress-containment.md) | Planned | None |
-| 2 | [feature-spike-browser-control.md](feature-spike-browser-control.md) | Planned | feature-spike-egress-containment |
+| 1 | [feature-spike-egress-containment.md](archive/feature-spike-egress-containment.md) | Completed | None |
+| 2 | [feature-spike-browser-control.md](archive/feature-spike-browser-control.md) | Completed | feature-spike-egress-containment |
 
 Spec 1 (ten stories) builds both topologies, the proxy, the sandboxed browser and the canary, and
 records Q1 on Docker Desktop (macOS) then thelab (Linux). Spec 2 (six stories) adds the CDP
@@ -58,19 +58,19 @@ be decided once both halves exist.
 
 ## Completion Criteria
 
-- [ ] Both feature specs completed and archived
-- [ ] Every canary case has a recorded token for both topologies on thelab and on Docker Desktop
+- [x] Both feature specs completed and archived
+- [x] Every canary case has a recorded token for both topologies on thelab and on Docker Desktop
       (versions recorded); no bypass case is `ok:` without attempt evidence and a clean observation;
       every `fail:` and `note:` is analysed in the findings record
-- [ ] Chromium's own sandbox is verified on in every run by a check whose negative control fails
-- [ ] Two concurrent sessions with different policies are enforced independently by the proxy, with
+- [x] Chromium's own sandbox is verified on in every run by a check whose negative control fails
+- [x] Two concurrent sessions with different policies are enforced independently by the proxy, with
       zero cross-session allowed requests, under both identity mechanisms
-- [ ] `docs/spikes/browser-egress.md` answers Q1–Q4 with measurements and names what each answer
+- [x] `docs/spikes/browser-egress.md` answers Q1–Q4 with measurements and names what each answer
       changes in T4.1, T4.3, T4.4 and T4.6
-- [ ] A DECISIONS entry records the control-model and packaging recommendation as **proposed**, for
+- [x] A DECISIONS entry records the control-model and packaging recommendation as **proposed**, for
       the T4.x epics to adopt or overturn
-- [ ] thelab scratch artefacts are removed after every run (production containers untouched)
-- [ ] No change to the image, the contract, `sanitizer_revision`, or any runtime module
+- [x] thelab scratch artefacts are removed after every run (production containers untouched)
+- [x] No change to the image, the contract, `sanitizer_revision`, or any runtime module
 
 ## Notes
 
@@ -101,3 +101,13 @@ and `worktree.yaml`.
   `validate_url` refuses even a fake "public" target. The spike uses the real internet for its one
   positive check; the T4.6 CI canary will need a test-only seam that treats a designated fake target
   as public. The findings record must say how.
+- **Completed (2026-12-25, PR #57, merged after #56):** 16/16 stories, 26 attempts, 45 sessions, guarded
+  run with one thelab outage (~9 h) and one relaunch after the 24 h safety net tripped. Every completion
+  criterion was checked against `spikes/browser_egress/RESULTS.md` and `docs/spikes/browser-egress.md`
+  before ticking; the merge changed no runtime module, image or contract file. Spec 2 stories ran on
+  Docker Desktop only (thelab ran spec 1). Q2's topology-B timing and memory figures come from US-001
+  attempt 1, whose code was not committed — re-measure before T4.4 relies on them. Validation: 27
+  findings (6 warnings, no critical) in the local `AUDIT_FINDINGS.md`.
+- **Owner ruling (2026-12-25):** all four recommendations accepted (Q1 topology B, Q2 context per session
+  in one long-lived Chromium, Q3 per-session proxy credentials, Q4 three optional services behind a
+  compose profile). `arch/DECISIONS.md` 2026-12-24 is now Accepted.

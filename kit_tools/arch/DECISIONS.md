@@ -1394,13 +1394,13 @@ entry itself.
 **Source:** owner rulings in the 2026-12-23 session (create-vision); `kit_tools/PRODUCT_VISION.md`
 (revised 2026-12-23), Tiers 4–5, the posture box and Build Order.
 
-### 2026-12-24: Browser control model and packaging (proposed)
+### 2026-12-24: Browser control model and packaging
 
-**Status:** Proposed — the first entry in this log that is not Accepted. The T4.1, T4.3, T4.4 and T4.6 epics adopt or overturn it when they are planned; until one does, it binds nothing.
+**Status:** Accepted 2026-12-25 (owner ruling: Q1–Q4 as recommended). Proposed 2026-12-24 by the spike. Items 1–4 bind the T4.1, T4.3, T4.4 and T4.6 epics; the Docker Engine minimum and the unmeasured items under Consequences stay open for those epics to settle.
 
 **Context:** The Phase 6.5 spike (`spike-egress-containment`, `spike-browser-control`) measured the browser's containment, three isolation units, two session-identity mechanisms and the packaging. The evidence is `docs/spikes/browser-egress.md` and `spikes/browser_egress/RESULTS.md`.
 
-**Decision (proposed):**
+**Decision:**
 1. **Q1 containment:** topology B (`network_mode: none`, unix-socket relays) with CDP over `--remote-debugging-pipe`. Topology A lost: its gateway answered a TCP handshake on thelab (`fail:gateway-ports:connected`), Chromium's mDNS multicast left the namespace (`fail:webrtc-stun:datagram-left`) and embedded-DNS egress could not be measured.
 2. **Q2 control and isolation:** one long-lived Chromium, a context per session, driven by a separate controller; recycle the browser; no Docker socket. Process per session lost (same-uid siblings readable, every sibling's debug port reachable from a page, a spawner needed, ~4-5× memory); container per session lost (the launcher is root-equivalent, 3.6× memory).
 3. **Q3 identity:** per-session proxy credentials over a registration unix socket only the controller and proxy mount. Port per session lost in B (a 64-slot loopback pool, a hard session cap, forced slot reuse); it remains the better choice if A were shipped.
