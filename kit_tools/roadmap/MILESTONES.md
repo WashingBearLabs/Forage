@@ -2,7 +2,7 @@
 # Milestones
 
 > Last updated: 2026-12-25
-> Updated by: Claude (close-session: browser egress spike merged)
+> Updated by: Claude (plan-epic: forage-policy-core)
 
 **Previous release:** Forage `v1.2.1` — the hardened image (`epic-forage-hardening`, T2.2):
 `/retrieve` parity, search-text and URL audit in attacker-controlled forms, signed cache
@@ -117,6 +117,13 @@ Poppy.
       contract or revision change. Owner accepted all four recommendations 2026-12-25 (topology B; context per
       session in one long-lived Chromium; per-session proxy credentials; three optional services behind a compose
       profile). Wrapper `../specs/epic-forage-browser-egress-spike.md`.
+- [ ] **Policy core / T4.1** (`epic-forage-policy-core`, planned 2026-12-25, five specs / eighteen stories; P1, Phase 7,
+      after the TLS epic — whichever merges second takes the next contract MINOR): one operator `policy:` block and a
+      narrow-only resolver for all content routes (caller trusted/verified lists, fail-closed-off and threshold
+      raises ignored and counted), enforcing defaults, operator per-route signals-only, the optional
+      `FORAGE_API_TOKEN` bearer token (`/health` exempt), the read/act origin-set schema and per-session policy
+      snapshot T4.3 carries, and the guarantee/detection posture rewrite. Poppy handoff: trusted/verified lists move
+      to operator config. Wrapper `../specs/epic-forage-policy-core.md`.
 
 ## Exit Criteria for `v1.0.0`
 
