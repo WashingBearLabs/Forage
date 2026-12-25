@@ -2,16 +2,20 @@
 
 import gzip
 import zlib
+from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import httpx
 import pytest
 
 from pipeline.bounded_body import (
+    HTTPX_ENCODINGS,
+    IMPERSONATE_ENCODINGS,
     BodyTooLarge,
     MalformedBody,
     UnsupportedEncoding,
     read_bounded_body,
+    read_bounded_stream,
 )
 from tests.fakes import (
     ChunkStream,
@@ -400,3 +404,101 @@ async def test_no_progress_tail_cannot_spin() -> None:
 def test_exception_messages_are_fixed(error: type[Exception], token: str) -> None:
     assert str(error()) == token
     assert "attacker-header-value" not in str(error())
+
+
+def test_accepted_encoding_sets() -> None:
+    assert {"identity", "gzip", "deflate"} == HTTPX_ENCODINGS
+    assert {"identity", "gzip", "deflate", "br", "zstd"} == IMPERSONATE_ENCODINGS
+
+
+def _encode(body: bytes, encoding: str | None) -> bytes:
+    if encoding == "gzip":
+        return gzip.compress(body)
+    if encoding == "deflate":
+        return zlib.compress(body)
+    return body
+
+
+async def _read_stream(
+    raw: bytes,
+    *,
+    encoding: str | None,
+    content_length: str | None = None,
+    max_bytes: int = 100,
+    accepted: frozenset[str] = HTTPX_ENCODINGS,
+    pulled: list[bytes] | None = None,
+) -> bytes:
+    """Drive the core from a bare async generator: no httpx response involved."""
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for start in range(0, len(raw), 7):
+            chunk = raw[start : start + 7]
+            if pulled is not None:
+                pulled.append(chunk)
+            yield chunk
+
+    return await read_bounded_stream(
+        chunks(),
+        content_encoding=encoding,
+        content_length=content_length,
+        max_bytes=max_bytes,
+        accepted_encodings=accepted,
+    )
+
+
+@pytest.mark.parametrize("encoding", [None, "identity", "gzip", "deflate"])
+async def test_stream_accepts_the_exact_cap_and_refuses_one_byte_over(
+    encoding: str | None,
+) -> None:
+    body = b"x" * 100
+    assert await _read_stream(_encode(body, encoding), encoding=encoding) == body
+    with pytest.raises(BodyTooLarge):
+        await _read_stream(_encode(body + b"x", encoding), encoding=encoding)
+
+
+@pytest.mark.parametrize(
+    "encoding,length", [(None, "101"), ("gzip", "401"), ("deflate", "401")]
+)
+async def test_stream_refuses_an_announced_overflow_before_any_chunk(
+    encoding: str | None, length: str
+) -> None:
+    pulled: list[bytes] = []
+    with pytest.raises(BodyTooLarge):
+        await _read_stream(
+            _encode(b"{}", encoding),
+            encoding=encoding,
+            content_length=length,
+            pulled=pulled,
+        )
+    assert not pulled
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
+@pytest.mark.parametrize("shape", ["truncated", "trailing"])
+async def test_stream_requires_exactly_one_complete_member(
+    encoding: str, shape: str
+) -> None:
+    raw = _encode(b"{}", encoding)
+    raw = raw[:-1] if shape == "truncated" else raw + b"trailing"
+    with pytest.raises(MalformedBody):
+        await _read_stream(raw, encoding=encoding)
+
+
+@pytest.mark.parametrize(
+    "encoding,accepted",
+    [
+        ("br", HTTPX_ENCODINGS),
+        ("zstd", HTTPX_ENCODINGS),
+        ("gzip", frozenset({"identity"})),
+        ("gzip, br", HTTPX_ENCODINGS),
+        ("gzip, br", IMPERSONATE_ENCODINGS),
+        ("", HTTPX_ENCODINGS),
+    ],
+)
+async def test_stream_refuses_an_encoding_the_caller_did_not_name(
+    encoding: str, accepted: frozenset[str]
+) -> None:
+    pulled: list[bytes] = []
+    with pytest.raises(UnsupportedEncoding):
+        await _read_stream(b"{}", encoding=encoding, accepted=accepted, pulled=pulled)
+    assert not pulled

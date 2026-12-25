@@ -379,7 +379,12 @@ in-test, each get the specified verdict, with the largest single call's output a
 
 ## Implementation Notes
 
-_Filled in during execution._
+### US-001
+
+- `sanitizer_revision` is unchanged: measured `d9e4be3f…` before and after, under default,
+  `config.yaml` and `bench/config.yaml`. No hashed source moved.
+- `read_bounded_stream` has decoders for gzip and deflate only. Until US-003 and US-004 add theirs,
+  `br` or `zstd` under `IMPERSONATE_ENCODINGS` falls into the zlib path; no caller passes that set.
 
 ## Refinement Notes
 

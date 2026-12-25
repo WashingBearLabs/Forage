@@ -1,11 +1,18 @@
 """Raw and decoded byte bounds for one HTTP response, without library decoding."""
 
 import zlib
+from collections.abc import AsyncIterator, Coroutine
 from io import BytesIO
+from typing import Any
 
 import httpx
 
 _decompressobj = zlib.decompressobj
+
+# The content encodings a caller may name as acceptable. A caller gets only what
+# it passes, whatever decoding libraries happen to be installed.
+HTTPX_ENCODINGS = frozenset({"identity", "gzip", "deflate"})
+IMPERSONATE_ENCODINGS = HTTPX_ENCODINGS | {"br", "zstd"}
 
 
 class BodyTooLargeError(Exception):
@@ -76,16 +83,44 @@ class _BoundedDecoder:
             raise MalformedBody()
 
 
-async def read_bounded_body(response: httpx.Response, *, max_bytes: int) -> bytes:
-    """Bound decoded output and raw input, including deflate's replay history."""
-    encoding = response.headers.get("content-encoding", "identity").strip().lower()
-    if encoding not in {"identity", "gzip", "deflate"}:
+def read_bounded_body(
+    response: httpx.Response, *, max_bytes: int
+) -> Coroutine[Any, Any, bytes]:
+    """Read one httpx response's raw chunks through :func:`read_bounded_stream`.
+
+    Deliberately a plain ``def`` handing back the core's coroutine: a second
+    ``async`` frame would hold the decoded bytes once more on the way out.
+    """
+    return read_bounded_stream(
+        response.aiter_raw(),
+        content_encoding=response.headers.get("content-encoding"),
+        content_length=response.headers.get("content-length"),
+        max_bytes=max_bytes,
+        accepted_encodings=HTTPX_ENCODINGS,
+    )
+
+
+async def read_bounded_stream(
+    chunks: AsyncIterator[bytes],
+    *,
+    content_encoding: str | None,
+    content_length: str | None,
+    max_bytes: int,
+    accepted_encodings: frozenset[str],
+) -> bytes:
+    """Bound decoded output and raw input, including deflate's replay history.
+
+    ``chunks`` are the body as it came off the wire, still compressed. The two
+    header values are passed as received, ``None`` when the header is absent.
+    """
+    encoding = "identity" if content_encoding is None else content_encoding
+    encoding = encoding.strip().lower()
+    if encoding not in accepted_encodings:
         raise UnsupportedEncoding()
 
     compressed = encoding != "identity"
     raw_limit = 4 * max_bytes
     announced_limit = raw_limit if compressed else max_bytes
-    content_length = response.headers.get("content-length")
     if content_length is not None and (
         len(content_length) > 20
         or (content_length.isdecimal() and int(content_length) > announced_limit)
@@ -106,7 +141,7 @@ async def read_bounded_body(response: httpx.Response, *, max_bytes: int) -> byte
     wrapped_overflow = False
     raw_total = 0
     body = BytesIO()
-    async for chunk in response.aiter_raw():
+    async for chunk in chunks:
         raw_total += len(chunk)
         if raw_total > raw_limit:
             raise BodyTooLarge()
