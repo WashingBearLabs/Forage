@@ -58,6 +58,7 @@ NEGATIVE_CONTROL_SWITCH = "--no-sandbox"
 NEGATIVE_CONTROL_MODE = "--no-sandbox-negative-control"
 # spec 2 US-001: CDP on fds 3/4 instead of a loopback port (cdp_pipe.py).
 CDP_PIPE_MODE = "--cdp-pipe"
+BACKGROUND_RELAY_MODE = "--background-relay"
 
 PLAYWRIGHT_DISABLED_FEATURES: tuple[str, ...] = (
     "AvoidUnnecessaryBeforeUnloadCheckSync",
@@ -135,6 +136,7 @@ class LaunchOptions:
     force_quic_ip: str = QUIC_DEFAULT_IP
     negative_control: bool = False
     cdp_pipe: bool = False
+    background_relay: bool = False
 
 
 def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
@@ -143,9 +145,12 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
     quic_host: str | None = None
     quic_ip = QUIC_DEFAULT_IP
     cdp_pipe = False
+    background_relay = False
     for arg in argv:
         if arg == CDP_PIPE_MODE:
             cdp_pipe = True
+        elif arg == BACKGROUND_RELAY_MODE:
+            background_relay = True
         elif arg == "--flags-off":
             flags_off = True
         elif arg == NEGATIVE_CONTROL_MODE:
@@ -171,6 +176,7 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
         force_quic_ip=quic_ip,
         negative_control=negative,
         cdp_pipe=cdp_pipe,
+        background_relay=background_relay,
     )
 
 
@@ -213,7 +219,9 @@ def find_chromium() -> str:
 TOPOLOGIES = ("bridge", "none")
 
 
-def helper_command(topology: str, cdp_pipe: bool = False) -> list[str] | None:
+def helper_command(
+    topology: str, cdp_pipe: bool = False, background: bool = False
+) -> list[str] | None:
     """The child started before Chromium for one topology (``None``: no child).
 
     With ``--cdp-pipe`` the launcher itself serves CDP, so topology A needs no
@@ -225,7 +233,11 @@ def helper_command(topology: str, cdp_pipe: bool = False) -> list[str] | None:
         return [sys.executable, "-m", "spikes.browser_egress.cdp_forwarder"]
     if topology == "none":
         relay = [sys.executable, "-m", "spikes.browser_egress.relay", "browser"]
-        return [*relay, "--no-cdp"] if cdp_pipe else relay
+        if cdp_pipe:
+            relay.append("--no-cdp")
+        if background:
+            relay.append("--background")
+        return relay
     raise LaunchError("FORAGE_SPIKE_TOPOLOGY must be bridge or none")
 
 
@@ -302,7 +314,7 @@ def main() -> None:
         flags = build_flags(opts)
         chromium = find_chromium()
         topology = os.environ.get("FORAGE_SPIKE_TOPOLOGY", "bridge")
-        helper = helper_command(topology, opts.cdp_pipe)
+        helper = helper_command(topology, opts.cdp_pipe, opts.background_relay)
     except LaunchError as exc:
         print(f"browser_launch: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
@@ -310,9 +322,10 @@ def main() -> None:
     if helper is not None:
         subprocess.Popen(helper)
     if topology == "none" and opts.cdp_pipe:
-        from spikes.browser_egress.relay import PROXY_LISTEN
+        from spikes.browser_egress.relay import BACKGROUND_LISTEN, PROXY_LISTEN
 
-        if not _wait_for_port(PROXY_LISTEN):
+        waits = [PROXY_LISTEN, *([BACKGROUND_LISTEN] if opts.background_relay else [])]
+        if not all(_wait_for_port(addr) for addr in waits):
             print("browser_launch: relay did not come up", file=sys.stderr)
             raise SystemExit(1)
     elif topology == "none":

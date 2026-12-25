@@ -29,6 +29,7 @@ services:
       context: ../..
       dockerfile: spikes/browser_egress/proxy.Dockerfile
     user: "10001:10001"
+    group_add: ["3003"]  # registry-sock (spec 2 US-002)
     security_opt:
       - no-new-privileges:true
     environment:
@@ -38,6 +39,7 @@ services:
     volumes:
       - ./out/${FORAGE_SPIKE_RUN:-current}/proxy:/out
       - ./probe.py:/probe/probe.py:ro  # US-008's paired controls
+      - registry-sock:/run/forage/registry-sock
     networks:
       egress:
         ipv4_address: 172.30.10.2
@@ -117,6 +119,7 @@ services:
       context: ../..
       dockerfile: spikes/browser_egress/controller.Dockerfile
     user: "1003:1003"
+    group_add: ["3003"]  # registry-sock (spec 2 US-002)
     security_opt:
       - no-new-privileges:true
     environment:
@@ -126,6 +129,8 @@ services:
     tmpfs:
       - /tmp:uid=1003,gid=1003,mode=0700
       - /home/pwuser:uid=1003,gid=1003,mode=0700
+    volumes:
+      - registry-sock:/run/forage/registry-sock  # only the controller and the proxy
     networks:
       control:
         ipv4_address: 172.30.20.40
@@ -182,6 +187,9 @@ services:
       - ./out/${FORAGE_SPIKE_RUN:-current}/webrtc-control:/out
     networks:
       webrtc: {}
+
+volumes:
+  registry-sock: {}
 
 networks:
   egress:

@@ -18,7 +18,12 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --break-system-package
 
 COPY spikes/__init__.py /app/spikes/__init__.py
 COPY spikes/browser_egress/__init__.py spikes/browser_egress/controller.py \
-     spikes/browser_egress/relay.py /app/spikes/browser_egress/
+     spikes/browser_egress/relay.py spikes/browser_egress/sessions.py \
+     /app/spikes/browser_egress/
+
+# The registration socket's directory (spec 2 US-002): same owner/group/mode as
+# the proxy image bakes, so whichever service first mounts the volume seeds it.
+RUN install -d -o 10001 -g 3003 -m 2770 /run/forage/registry-sock
 
 USER pwuser
 ENTRYPOINT ["python3", "-m", "spikes.browser_egress.controller"]

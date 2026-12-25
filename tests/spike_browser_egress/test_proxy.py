@@ -868,11 +868,15 @@ def test_the_proxy_dockerfile_is_pinned_unprivileged_and_takes_no_arguments() ->
     assert not [line for line in lines if line.split()[0].upper() == "ARG"]
     assert "--require-hashes" in text
     copies = [line.split()[1:] for line in lines if line.upper().startswith("COPY")]
+    # sessions.py rides on the multi-line COPY of the two package __init__ files
     assert sorted(c[0] for c in copies) == [
+        "spikes/__init__.py",
+        "spikes/browser_egress/__init__.py",
         "spikes/browser_egress/proxy.py",
         "spikes/browser_egress/proxy.requirements.txt",
         "url_validator.py",
     ]
+    assert "spikes/browser_egress/sessions.py" in text
     user = [line.split()[1] for line in lines if line.upper().startswith("USER")]
     assert user and user[-1] not in ("root", "0")
 

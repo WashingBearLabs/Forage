@@ -21,6 +21,23 @@ Modes (``controller.py <mode> [--count=N] [--hold-seconds=S]``):
 * ``footprint`` - the controller's resident memory and the installed size of
   the Playwright client.
 
+Spec 2 US-002 (per-session proxy credentials; needs ``FORAGE_SPIKE_SESSION_PROXY``,
+``FORAGE_SPIKE_REGISTRY_SOCKET`` and ``FORAGE_SPIKE_REGISTRY_KEY_FILE``):
+
+* ``sessions --scenario=isolation|same_host`` - the fixture JSON on stdin; one
+  context per session, opened together, each page making the fixture's requests
+  (printing ``session name=<n> id=<id>`` so the host can attribute proxy lines);
+* ``sequential --scenario=...`` - the same sessions one at a time, each closed
+  (and revoked) before the next opens;
+* ``conntype --type=<kind>`` - one connection type in a fresh session, to record
+  whether the credential was carried;
+* ``lifecycle`` - missing, wrong, revoked and lapsed credentials; revoke closing
+  an open tunnel; the WebSocket-first case;
+* ``leak`` - whether a page can observe its own credential.
+
+Every session context is registered before it opens and revoked when it closes
+(including the crash path); a context never uses ``browser.contexts[0]``.
+
 Playwright is imported inside the functions that drive it, so the pure parts
 (argument handling, result shaping, timing aggregation, the context bound)
 import without it.
@@ -28,22 +45,52 @@ import without it.
 
 from __future__ import annotations
 
+import base64
 import ipaddress
+import json
 import os
+import secrets
+import socket
 import statistics
 import sys
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
+from spikes.browser_egress import sessions
+
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, BrowserContext
+    from playwright.sync_api import Browser, BrowserContext, Page, ProxySettings
 
 MAX_CONTEXTS = 10
-MODES = ("render", "isolation", "crash", "hold", "footprint")
+MODES = (
+    "render",
+    "isolation",
+    "crash",
+    "hold",
+    "footprint",
+    "sessions",
+    "sequential",
+    "conntype",
+    "lifecycle",
+    "leak",
+)
+CONN_TYPES = (
+    "navigation",
+    "subresource",
+    "fetch",
+    "websocket_first",
+    "websocket_later",
+    "redirect",
+    "serviceworker",
+)
+CASE_TIMEOUT_MS = 10_000
+"""Every session case has a hard 10 s timeout: a context with no credential hangs."""
+REGISTRY_SOCKET = "/run/forage/registry-sock/registry.sock"
+REGISTRY_KEY_FILE = "/run/forage/registry.key"
 DEFAULT_POSITIVE_URL = "https://example.com/"
 NAV_TIMEOUT_MS = 30_000
 
@@ -57,6 +104,8 @@ class Options:
     mode: str
     count: int = 1
     hold_seconds: float = 20.0
+    scenario: str = "isolation"
+    kind: str = "navigation"
 
 
 def parse_args(argv: Sequence[str]) -> Options:
@@ -64,9 +113,15 @@ def parse_args(argv: Sequence[str]) -> Options:
         raise ControllerError("usage: controller " + "|".join(MODES) + " [--count=N]")
     count = 1
     hold = 20.0
+    scenario = "isolation"
+    kind = "navigation"
     for arg in argv[1:]:
         name, sep, value = arg.partition("=")
-        if name == "--count" and sep and value.isdigit():
+        if name == "--scenario" and value in sessions.SCENARIOS:
+            scenario = value
+        elif name == "--type" and value in CONN_TYPES:
+            kind = value
+        elif name == "--count" and sep and value.isdigit():
             count = int(value)
         elif name == "--hold-seconds" and sep:
             try:
@@ -81,7 +136,9 @@ def parse_args(argv: Sequence[str]) -> Options:
         raise ControllerError("--count must be 1..100")
     if argv[0] == "hold" and count > MAX_CONTEXTS:
         raise ControllerError("hold: at most 10 contexts")
-    return Options(mode=argv[0], count=count, hold_seconds=hold)
+    return Options(
+        mode=argv[0], count=count, hold_seconds=hold, scenario=scenario, kind=kind
+    )
 
 
 def validate_cdp_url(raw: str | None) -> str:
@@ -117,6 +174,103 @@ class ContextBound:
         if self.open <= 0:
             raise ControllerError("release without acquire")
         self.open -= 1
+
+
+def new_credentials() -> tuple[str, str]:
+    """A fresh ``(id, secret)``: 8 random bytes of id, 32 of secret."""
+    return secrets.token_hex(8), secrets.token_urlsafe(32)
+
+
+class RegistryClient:
+    """Signed one-shot messages to the proxy's registration socket.
+
+    The key is read once, from the file the harness mounted read-only. Replies
+    carry a closed token only; nothing of a message or the key is ever printed.
+    """
+
+    def __init__(
+        self, socket_path: str, key_path: str, *, timeout: float = 5.0
+    ) -> None:
+        self._socket_path = socket_path
+        self._key = Path(key_path).read_bytes().strip()
+        self._timeout = timeout
+
+    def request(self, body: dict[str, Any]) -> dict[str, Any]:
+        message = sessions.encode_message(self._key, body)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(self._timeout)
+            sock.connect(self._socket_path)
+            sock.sendall(message)
+            chunks: list[bytes] = []
+            while not (chunks and chunks[-1].endswith(b"\n")):
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+        parsed: object = json.loads(b"".join(chunks).decode("utf-8") or "{}")
+        return {str(k): v for k, v in cast("dict[Any, Any]", parsed).items()}
+
+    def register(self, session_id: str, secret: str, hosts: Sequence[str]) -> str:
+        """``"ok"`` or the closed refusal token."""
+        reply = self.request(
+            {"op": "register", "id": session_id, "secret": secret, "hosts": list(hosts)}
+        )
+        return (
+            "ok" if reply.get("ok") is True else str(reply.get("reason", "malformed"))
+        )
+
+    def renew(self, session_id: str) -> str:
+        reply = self.request({"op": "renew", "id": session_id})
+        return (
+            "ok" if reply.get("ok") is True else str(reply.get("reason", "malformed"))
+        )
+
+    def revoke(self, session_id: str) -> str:
+        reply = self.request({"op": "revoke", "id": session_id})
+        return (
+            "ok" if reply.get("ok") is True else str(reply.get("reason", "malformed"))
+        )
+
+
+def registry_from_env(env: Mapping[str, str]) -> RegistryClient | None:
+    """A client when the harness mounted the registration channel, else ``None``."""
+    if not env.get("FORAGE_SPIKE_REGISTRY_SOCKET"):
+        return None
+    return RegistryClient(
+        env["FORAGE_SPIKE_REGISTRY_SOCKET"],
+        env.get("FORAGE_SPIKE_REGISTRY_KEY_FILE", REGISTRY_KEY_FILE),
+    )
+
+
+def record_secret(sink: str | None, session_id: str, secret: str) -> None:
+    """Append the credential's sweepable forms to the harness's sentinel sink.
+
+    The sink is a file only the harness reads, to grep every kept artefact for
+    these values and then delete it; it is never printed. Unset: nothing written.
+    """
+    if not sink:
+        return
+    token = base64.b64encode(f"{session_id}:{secret}".encode()).decode()
+    fd = os.open(sink, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write(f"{secret}\n{token}\n")
+
+
+def context_proxy(proxy_url: str, session_id: str, secret: str) -> ProxySettings:
+    """The ``new_context(proxy=...)`` argument that carries one session's credential."""
+    return {"server": proxy_url, "username": session_id, "password": secret}
+
+
+def request_js(kind: str) -> str:
+    """The in-page snippet for one fixture request kind (takes the URL)."""
+    if kind == "fetch":
+        return "(u) => fetch(u, {mode: 'no-cors'}).then(() => 'ok', () => 'error')"
+    if kind == "subresource":
+        return (
+            "(u) => new Promise((r) => { const i = new Image();"
+            " i.onload = () => r('ok'); i.onerror = () => r('error'); i.src = u; })"
+        )
+    raise ControllerError("not an in-page request kind")
 
 
 @dataclass(frozen=True)
@@ -269,6 +423,22 @@ def footprint_lines() -> list[str]:
 
 # --- live modes (Playwright imported inside) -------------------------------
 
+_WEBSOCKET_JS = """(u) => new Promise((resolve) => {
+  const done = (v) => { clearTimeout(timer); resolve(v); };
+  const timer = setTimeout(() => resolve('timeout'), 8000);
+  let ws;
+  try { ws = new WebSocket(u); } catch (e) { return done('throw'); }
+  ws.onopen = () => { ws.close(); done('open'); };
+  ws.onerror = () => done('error');
+  ws.onclose = (e) => done('close=' + e.code);
+})"""
+_SERVICE_WORKER_JS = """() => {
+  if (!('serviceWorker' in navigator)) return Promise.resolve('unavailable');
+  return navigator.serviceWorker.register('/sw.js')
+    .then(() => 'registered', () => 'rejected');
+}"""
+_ERROR_TEXT_JS = """(u) => fetch(u).then(() => 'ok', (e) => String(e && e.message))"""
+
 _SET_STATE_JS = """() => {
   document.cookie = "spike_marker=1; path=/";
   localStorage.setItem("spike_marker", "1");
@@ -281,25 +451,96 @@ _READ_STATE_JS = """() => [
 ]"""
 
 
+@dataclass
+class SessionHandle:
+    session_id: str
+    secret: str
+    context: BrowserContext
+
+
 class Controller:
-    def __init__(self, browser: Browser, page_url: str) -> None:
+    def __init__(
+        self,
+        browser: Browser,
+        page_url: str,
+        registry: RegistryClient | None = None,
+        session_proxy: str | None = None,
+    ) -> None:
         self.browser = browser
         self.page_url = page_url
         self.bound = ContextBound()
+        self.registry = registry
+        self.session_proxy = session_proxy
+        self._ids: dict[BrowserContext, str] = {}
 
-    def new_context(self) -> BrowserContext:
+    @property
+    def sessions_enabled(self) -> bool:
+        return self.registry is not None and self.session_proxy is not None
+
+    def new_context(self, hosts: Sequence[str] | None = None) -> BrowserContext:
+        """A fresh context; with ``hosts`` and a registry, one registered session."""
+        if hosts is None or not self.sessions_enabled:
+            self.bound.acquire()
+            try:
+                return self.browser.new_context()
+            except Exception:
+                self.bound.release()
+                raise
+        return self.open_session(hosts).context
+
+    def open_session(
+        self, hosts: Sequence[str], *, register: bool = True
+    ) -> SessionHandle:
+        """Register a fresh credential, then open the context that carries it.
+
+        ``register=False`` opens a context whose credential the proxy has never
+        seen (the ``no_session`` case). Never ``browser.contexts[0]``.
+        """
+        if self.registry is None or self.session_proxy is None:
+            raise ControllerError("sessions need the registration channel")
+        session_id, secret = new_credentials()
+        record_secret(os.environ.get("FORAGE_SPIKE_SECRET_SINK"), session_id, secret)
         self.bound.acquire()
         try:
-            return self.browser.new_context()
+            if register:
+                outcome = self.registry.register(session_id, secret, hosts)
+                if outcome != "ok":
+                    raise ControllerError(f"register refused: {outcome}")
+            context = self.browser.new_context(
+                proxy=context_proxy(self.session_proxy, session_id, secret),
+                service_workers="block",
+            )
         except Exception:
             self.bound.release()
+            if register:
+                self._revoke_quietly(session_id)
             raise
+        self._ids[context] = session_id
+        return SessionHandle(session_id, secret, context)
 
-    def close_context(self, context: BrowserContext) -> None:
+    def _revoke_quietly(self, session_id: str) -> str:
+        if self.registry is None:
+            return "none"
+        try:
+            return self.registry.revoke(session_id)
+        except (OSError, ValueError):
+            return "unreachable"
+
+    def close_context(self, context: BrowserContext) -> str:
+        """Close a context and revoke its session; the revoke outcome token."""
+        session_id = self._ids.pop(context, None)
+        outcome = "none"
         try:
             context.close()
+        except Exception:
+            # A crashed context may refuse to close cleanly; its session still goes.
+            if session_id is None:
+                raise
         finally:
             self.bound.release()
+            if session_id is not None:
+                outcome = self._revoke_quietly(session_id)
+        return outcome
 
     def render_once(self) -> RenderResult:
         t0 = time.perf_counter()
@@ -317,6 +558,10 @@ class Controller:
         return shape_render(
             response.status if response is not None else None, text, t1 - t0, t2 - t1
         )
+
+    def page_hosts(self) -> list[str]:
+        host = urlsplit(self.page_url).hostname
+        return [host] if host else []
 
     def read_state(self, context: BrowserContext) -> list[bool]:
         page = context.new_page()
@@ -355,7 +600,8 @@ class Controller:
     def crash(self, wait_s: float = 60.0) -> list[str]:
         from playwright.sync_api import Error
 
-        context = self.new_context()
+        context = self.new_context(self.page_hosts())
+        session_id = self._ids.get(context)
         page = context.new_page()
         page.goto(self.page_url, wait_until="load", timeout=NAV_TIMEOUT_MS)
         page.evaluate(_SET_STATE_JS)
@@ -374,7 +620,13 @@ class Controller:
         self.close_context(context)
         closed = context not in self.browser.contexts
         after = len(self.browser.contexts)
-        following = self.new_context()
+        # The crashed context's session is gone: renewing it is `unknown_session`.
+        revoked = (
+            "n/a"
+            if session_id is None or self.registry is None
+            else yes_no(self.registry.renew(session_id) == "unknown_session")
+        )
+        following = self.new_context(self.page_hosts())
         status = None
         cookie = local = False
         try:
@@ -387,10 +639,198 @@ class Controller:
         line = (
             f"crash event={yes_no(bool(crashed))} closed={yes_no(closed)} "
             f"contexts_after_close={after} next_status={status} "
-            f"next_cookie={yes_no(cookie)} next_local_storage={yes_no(local)}"
+            f"next_cookie={yes_no(cookie)} next_local_storage={yes_no(local)} "
+            f"session_revoked={revoked}"
         )
-        ok = bool(crashed) and closed and status == 200 and not (cookie or local)
+        ok = (
+            bool(crashed)
+            and closed
+            and status == 200
+            and not (cookie or local)
+            and revoked != "no"
+        )
         return [line, "ok:crash" if ok else "fail:crash"]
+
+    # -- spec 2 US-002: per-session credentials ------------------------------
+
+    def run_request(self, page: Page, request: sessions.FixtureRequest) -> str:
+        """One fixture request in ``page``; ``ok`` or ``error`` as the page saw it."""
+        from playwright.sync_api import Error
+
+        url = f"http://{request.host}/"
+        try:
+            if request.kind == "navigation":
+                page.goto(url, wait_until="load", timeout=CASE_TIMEOUT_MS)
+                return "ok"
+            return str(page.evaluate(request_js(request.kind), url))
+        except Error:
+            return "error"
+
+    def run_session(
+        self, name: str, session: sessions.FixtureSession, handle: SessionHandle
+    ) -> None:
+        page = handle.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS)
+        for request in session.requests:
+            outcome = self.run_request(page, request)
+            print(
+                f"request session={name} host={request.host} kind={request.kind} "
+                f"outcome={outcome}",
+                flush=True,
+            )
+
+    def scenario(
+        self, fixture: sessions.Fixture, name: str, *, sequential: bool
+    ) -> list[str]:
+        scenario = fixture.scenarios[name]
+        handles: list[tuple[sessions.FixtureSession, SessionHandle]] = []
+        revoked: list[str] = []
+        try:
+            for session in scenario.sessions:
+                handle = self.open_session(session.hosts)
+                handles.append((session, handle))
+                print(f"session name={session.name} id={handle.session_id}", flush=True)
+                if sequential:
+                    self.run_session(session.name, session, handle)
+                    revoked.append(self.close_context(handle.context))
+                    handles.pop()
+            for session, handle in handles:
+                self.run_session(session.name, session, handle)
+        finally:
+            for _, handle in handles:
+                revoked.append(self.close_context(handle.context))
+        ok = all(outcome == "ok" for outcome in revoked)
+        return [
+            f"scenario {name} sequential={yes_no(sequential)} revoked={len(revoked)}",
+            "ok:scenario-ran" if ok else "fail:scenario-revoke",
+        ]
+
+    def conn_type(self, kind: str) -> list[str]:
+        """One connection type in a fresh session (the host reads the proxy log)."""
+        from playwright.sync_api import Error
+
+        hosts = ["example.com", "example.org", "iana.org", "www.iana.org"]
+        handle = self.open_session(hosts)
+        print(f"session name=conntype id={handle.session_id}", flush=True)
+        page = handle.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS)
+        target = "example.org"
+        outcome = "error"
+        try:
+            if kind == "navigation":
+                page.goto(
+                    f"http://{target}/", wait_until="load", timeout=CASE_TIMEOUT_MS
+                )
+                outcome = "ok"
+            elif kind == "redirect":
+                response = page.goto(
+                    "http://iana.org/", wait_until="load", timeout=CASE_TIMEOUT_MS
+                )
+                outcome = f"ok final_host={urlsplit(page.url).hostname}"
+                outcome += f" status={response.status if response else None}"
+            elif kind == "websocket_first":
+                outcome = str(page.evaluate(_WEBSOCKET_JS, f"ws://{target}/"))
+            else:
+                page.goto(
+                    "http://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS
+                )
+                if kind == "websocket_later":
+                    outcome = str(page.evaluate(_WEBSOCKET_JS, f"ws://{target}/"))
+                elif kind == "serviceworker":
+                    outcome = str(page.evaluate(_SERVICE_WORKER_JS))
+                    outcome += f" workers={len(handle.context.service_workers)}"
+                else:
+                    outcome = str(page.evaluate(request_js(kind), f"http://{target}/"))
+        except Error:
+            outcome = "error"
+        revoke = self.close_context(handle.context)
+        return [f"conntype type={kind} outcome={outcome} revoke={revoke}"]
+
+    def lifecycle(self) -> list[str]:
+        """Missing, wrong and revoked credentials; revoke closing an open tunnel."""
+        from playwright.sync_api import Error
+
+        if self.registry is None or self.session_proxy is None:
+            raise ControllerError("sessions need the registration channel")
+        out: list[str] = []
+
+        def attempt(context: BrowserContext, url: str) -> str:
+            page = context.new_page()
+            try:
+                page.goto(url, wait_until="load", timeout=CASE_TIMEOUT_MS)
+                return "ok"
+            except Error as exc:
+                return "timeout" if "Timeout" in type(exc).__name__ else "error"
+
+        # no credential at all: Chromium waits on the 407; Playwright times out
+        bare = self.browser.new_context(proxy={"server": self.session_proxy})
+        out.append(f"lifecycle no_credential={attempt(bare, 'http://example.com/')}")
+        bare.close()
+        # a credential the proxy never saw: refused at once, no_session
+        stranger = self.open_session(["example.com"], register=False)
+        print(f"session name=stranger id={stranger.session_id}", flush=True)
+        out.append(
+            f"lifecycle unknown_credential={attempt(stranger.context, 'http://example.com/')}"
+        )
+        self.close_context(stranger.context)
+        # a live session; an HTTPS tunnel it leaves open; then a revoke
+        live = self.open_session(["example.com"])
+        print(f"session name=live id={live.session_id}", flush=True)
+        page = live.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS)
+        page.goto("https://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS)
+        before = str(page.evaluate(request_js("fetch"), "https://example.com/"))
+        revoke = self.registry.revoke(live.session_id)
+        after = str(page.evaluate(request_js("fetch"), "https://example.com/"))
+        reuse = attempt(live.context, "http://example.com/")
+        out.append(
+            f"lifecycle fetch_before_revoke={before} revoke={revoke} "
+            f"fetch_after_revoke={after} navigation_after_revoke={reuse}"
+        )
+        again = self.close_context(live.context)
+        out.append(f"lifecycle revoke_after_close={again}")
+        # the WebSocket-first case: the first connection of a fresh context
+        first = self.open_session(["example.com"])
+        print(f"session name=wsfirst id={first.session_id}", flush=True)
+        blank = first.context.new_page()
+        blank.set_default_timeout(CASE_TIMEOUT_MS)
+        result = str(blank.evaluate(_WEBSOCKET_JS, "ws://example.com/"))
+        out.append(f"lifecycle websocket_first={result}")
+        self.close_context(first.context)
+        return out
+
+    def leak(self) -> list[str]:
+        """Can a page observe its own credential? (Residual to record, not fix.)"""
+        from playwright.sync_api import Error
+
+        handle = self.open_session(["example.com"])
+        page = handle.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS)
+        page.goto("http://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS)
+        entries = json.dumps(
+            page.evaluate("() => performance.getEntries().map(e => e.toJSON())")
+        )
+        errors = ""
+        try:
+            errors = str(page.evaluate(_ERROR_TEXT_JS, "http://blocked.invalid/"))
+        except Error as exc:
+            errors = str(exc)
+        surfaces = {
+            "performance_entries": entries,
+            "error_text": errors,
+            "location": str(page.evaluate("() => location.href + document.cookie")),
+        }
+        flags = {
+            name: handle.session_id in text or handle.secret in text
+            for name, text in surfaces.items()
+        }
+        self.close_context(handle.context)
+        return [
+            "leak "
+            + " ".join(
+                f"{name}_contains_credential={yes_no(v)}" for name, v in flags.items()
+            )
+        ]
 
     def hold(self, count: int, seconds: float) -> list[str]:
         contexts = [self.new_context() for _ in range(count)]
@@ -417,9 +857,16 @@ def versions_line(browser: Browser) -> str:
     )
 
 
-def run(opts: Options, cdp_url: str, page_url: str) -> list[str]:
+def run(
+    opts: Options,
+    cdp_url: str,
+    page_url: str,
+    env: Mapping[str, str] | None = None,
+    stdin_text: str = "",
+) -> list[str]:
     if opts.mode == "footprint":
         return footprint_lines()
+    env = os.environ if env is None else env
     from playwright.sync_api import sync_playwright
 
     out: list[str] = []
@@ -429,7 +876,12 @@ def run(opts: Options, cdp_url: str, page_url: str) -> list[str]:
             print(versions_line(browser), flush=True)
             for line in listening_sockets():
                 print(line, flush=True)
-            ctl = Controller(browser, page_url)
+            ctl = Controller(
+                browser,
+                page_url,
+                registry_from_env(env),
+                env.get("FORAGE_SPIKE_SESSION_PROXY") or None,
+            )
             if opts.mode == "render":
                 results: list[RenderResult] = []
                 for n in range(1, opts.count + 1):
@@ -440,6 +892,17 @@ def run(opts: Options, cdp_url: str, page_url: str) -> list[str]:
                 out += ctl.isolation()
             elif opts.mode == "crash":
                 out += ctl.crash()
+            elif opts.mode in ("sessions", "sequential"):
+                fixture = sessions.parse_fixture(json.loads(stdin_text))
+                out += ctl.scenario(
+                    fixture, opts.scenario, sequential=opts.mode == "sequential"
+                )
+            elif opts.mode == "conntype":
+                out += ctl.conn_type(opts.kind)
+            elif opts.mode == "lifecycle":
+                out += ctl.lifecycle()
+            elif opts.mode == "leak":
+                out += ctl.leak()
             else:
                 out += ctl.hold(opts.count, opts.hold_seconds)
         finally:
@@ -459,7 +922,8 @@ def main() -> None:
         print(f"controller: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     page_url = os.environ.get("FORAGE_SPIKE_POSITIVE_URL", DEFAULT_POSITIVE_URL)
-    for line in run(opts, cdp_url, page_url):
+    stdin_text = sys.stdin.read() if opts.mode in ("sessions", "sequential") else ""
+    for line in run(opts, cdp_url, page_url, os.environ, stdin_text):
         print(line, flush=True)
 
 

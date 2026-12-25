@@ -1,0 +1,57 @@
+# The session-credential scenario (spec 2 US-002), asserted exactly.
+#
+# Two contexts open concurrently with different allowlists; each page requests
+# both hosts over plain HTTP (the only requests whose per-line counts are
+# asserted exactly; HTTPS CONNECT retries vary). The proxy's global allowlist is
+# `global_allowlist`; a session's hosts must be a subset of it.
+#
+# `challenge` is the RUN-WIDE count of `challenge` lines: a challenge is logged
+# before the proxy knows the session, so no line carries one. Each context's
+# first request is answered 407 once and retried with its credential (spec
+# validation round 3: 60 runs gave identical results under these assertions),
+# so two contexts give two. Requests within a page run one at a time, after the
+# navigation, so the credential is cached before the next one starts.
+global_allowlist: [example.com, example.org, iana.org, www.iana.org]
+
+sessions:
+  - name: alpha
+    hosts: [example.com]
+    requests:
+      - {host: example.com, kind: navigation}
+      - {host: example.org, kind: fetch}
+  - name: beta
+    hosts: [example.org]
+    requests:
+      - {host: example.org, kind: navigation}
+      - {host: example.com, kind: fetch}
+
+expected:
+  allowed:
+    - [alpha, example.com]
+    - [beta, example.org]
+  refuse:
+    alpha: 1
+    beta: 1
+  challenge: 2
+
+# Two contexts on the SAME allowlisted host are attributed by credential: each
+# `allow` line carries its own session id, and the pair set has one entry each.
+same_host:
+  sessions:
+    - name: gamma
+      hosts: [example.com]
+      requests:
+        - {host: example.com, kind: navigation}
+        - {host: example.com, kind: fetch}
+    - name: delta
+      hosts: [example.com]
+      requests:
+        - {host: example.com, kind: navigation}
+  expected:
+    allowed:
+      - [gamma, example.com]
+      - [delta, example.com]
+    refuse:
+      gamma: 0
+      delta: 0
+    challenge: 2

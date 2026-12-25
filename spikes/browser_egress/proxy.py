@@ -24,6 +24,23 @@ logged or returned. The log vocabulary is closed: ``allow host= ip= port=`` and
 background listener adds ``host=``). A tunnel ended by a bound logs its
 ``refuse`` line after its ``allow`` line.
 
+**Sessions (spec 2 US-002).** With a registry socket configured, the main listener
+requires a per-session ``Proxy-Authorization: Basic`` credential and applies that
+session's allowlist (a subset of the global one) on top of every check above:
+
+* no credential -> ``407`` with ``Proxy-Authenticate``, logged ``challenge``
+  (no session is known yet, so the line carries none);
+* an unknown credential -> ``403`` without the header, ``refuse reason=no_session``;
+* a revoked or lapsed one -> ``403`` without the header, ``reason=session_closed``.
+
+A ``407`` *with* the header makes Chromium retry once and double-log, so only the
+missing-credential case carries it. ``allow`` and ``refuse`` lines for a known
+session carry ``session=<id>``; the id is not secret, the secret, the registry
+key and the header are never logged. Revoke or lease lapse closes the session's
+open tunnels, and an ``allow`` is only logged after a synchronous liveness check,
+so none follows an acknowledged revoke. Without a registry socket the proxy is
+exactly the session-less proxy of spec 1.
+
 Runs as a script inside the proxy image (``python /app/proxy.py``), where
 ``url_validator.py`` sits beside it, and imports as
 ``spikes.browser_egress.proxy`` in the hermetic tests.
@@ -32,6 +49,8 @@ Runs as a script inside the proxy image (``python /app/proxy.py``), where
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import ipaddress
 import logging
@@ -42,9 +61,11 @@ import stat
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import url_validator
+from spikes.browser_egress import sessions
 
 logger = logging.getLogger("egress_proxy")
 _LOG_FORMAT = "%(asctime)s %(message)s"
@@ -68,10 +89,22 @@ REFUSE_REASONS: frozenset[str] = frozenset(
         "not_allowlisted",
         "not_tls",
         "private_ip",
+        "registration_widens",
         "request_too_large",
+        "session_closed",
+        "session_exists",
+        "no_session",
     }
 )
-"""The closed set of ``refuse reason=`` tokens (spec 2 extends this one constant)."""
+"""The closed set of ``refuse reason=`` tokens (spec 2 extends this one constant).
+
+``registration_widens`` and ``session_exists`` are logged on ``registry`` lines;
+the other registry tokens live in ``sessions.REGISTRY_REASONS``.
+"""
+
+CHALLENGE_LINE = "challenge"
+"""The one non-``allow``/``refuse`` line: a missing credential, before any session."""
+REALM = "forage-spike"
 
 ALLOWED_PORTS: frozenset[int] = frozenset({80, 443})
 TLS_HANDSHAKE_BYTE = 0x16
@@ -95,6 +128,7 @@ _STATUS: dict[str, int] = {
 _PHRASES: dict[int, str] = {
     400: "Bad Request",
     403: "Forbidden",
+    407: "Proxy Authentication Required",
     408: "Request Timeout",
     431: "Request Header Fields Too Large",
     500: "Internal Server Error",
@@ -147,11 +181,23 @@ class ConfigError(Exception):
 class Refusal(Exception):  # noqa: N818 - a control-flow signal, not an error
     """A request refused with a closed token, never built from exception text."""
 
-    def __init__(self, reason: str, *, respond: bool = True, host: str | None = None):
+    def __init__(
+        self,
+        reason: str,
+        *,
+        respond: bool = True,
+        host: str | None = None,
+        session: str | None = None,
+    ):
         super().__init__(reason)
         self.reason = reason if reason in REFUSE_REASONS else "internal_error"
         self.respond = respond
         self.host = host
+        self.session = session
+
+
+class Challenge(Exception):  # noqa: N818 - a control-flow signal, not an error
+    """No credential on a session listener: answer ``407``, log ``challenge``."""
 
 
 class Writer(Protocol):
@@ -239,9 +285,13 @@ class Listeners:
     unix: str | None = None
     background_tcp: tuple[str, int] | None = None
     background_unix: str | None = None
+    registry_unix: str | None = None
 
     def any(self) -> bool:
         return any((self.tcp, self.unix, self.background_tcp, self.background_unix))
+
+    def sessions_enabled(self) -> bool:
+        return self.registry_unix is not None
 
 
 def _optional(env: Mapping[str, str], name: str) -> str | None:
@@ -255,6 +305,7 @@ def listeners_from_env(env: Mapping[str, str]) -> Listeners:
     return Listeners(
         tcp=parse_bind(bind) if bind else None,
         unix=_optional(env, "SPIKE_PROXY_SOCKET"),
+        registry_unix=_optional(env, "SPIKE_REGISTRY_SOCKET"),
         background_tcp=parse_bind(background_bind) if background_bind else None,
         background_unix=_optional(env, "SPIKE_PROXY_BACKGROUND_SOCKET"),
     )
@@ -331,11 +382,45 @@ def _background_host(method: str, target: str) -> str | None:
     return url_validator.canonical_host(host)
 
 
-def _log_refusal(reason: str, host: str | None = None) -> None:
-    if host is None:
+def _log_refusal(
+    reason: str, host: str | None = None, session: str | None = None
+) -> None:
+    if session is not None:
+        logger.info("refuse reason=%s session=%s", reason, session)
+    elif host is None:
         logger.info("refuse reason=%s", reason)
     else:
         logger.info("refuse reason=%s host=%s", reason, host)
+
+
+def _challenge_response() -> bytes:
+    return (
+        "HTTP/1.1 407 Proxy Authentication Required\r\n"
+        f'Proxy-Authenticate: Basic realm="{REALM}"\r\n'
+        "Content-Length: 0\r\nConnection: close\r\n\r\n"
+    ).encode("ascii")
+
+
+def parse_basic_credential(headers: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """``(id, secret)`` from the first ``Proxy-Authorization``, else ``None``.
+
+    Raises ``Challenge`` when the header is absent. Any other shape (a different
+    scheme, bad base64, no colon) is an unknown credential: ``None``.
+    """
+    value = next((v for k, v in headers if k.lower() == "proxy-authorization"), None)
+    if value is None:
+        raise Challenge
+    scheme, _, token = value.partition(" ")
+    if scheme.lower() != "basic":
+        return None
+    try:
+        decoded = base64.b64decode(token.strip(), validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return None
+    session_id, sep, secret = decoded.partition(":")
+    if not sep or not session_id or not secret:
+        return None
+    return session_id, secret
 
 
 def _refusal_response(reason: str) -> bytes:
@@ -367,11 +452,21 @@ class _TunnelState:
 class EgressProxy:
     """One handler for every listener; ``background`` selects the refuse-all one."""
 
-    def __init__(self, config: ProxyConfig, connect: Connector = open_upstream) -> None:
+    def __init__(
+        self,
+        config: ProxyConfig,
+        connect: Connector = open_upstream,
+        *,
+        table: sessions.SessionTable | None = None,
+        registry_key: bytes | None = None,
+    ) -> None:
         self._config = config
         self._bounds = config.bounds
         self._connect = connect
         self._active = 0
+        self._table = table
+        self._registry_key = registry_key
+        self._tunnels: dict[str, set[tuple[Writer, Writer]]] = {}
 
     @property
     def active_connections(self) -> int:
@@ -396,8 +491,13 @@ class EgressProxy:
         self._active += 1
         try:
             await self._run(reader, writer, background=background)
+        except Challenge:
+            logger.info(CHALLENGE_LINE)
+            with contextlib.suppress(Exception):
+                writer.write(_challenge_response())
+                await writer.drain()
         except Refusal as refusal:
-            _log_refusal(refusal.reason, refusal.host)
+            _log_refusal(refusal.reason, refusal.host, refusal.session)
             if refusal.respond:
                 await self._respond(writer, refusal.reason)
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -470,7 +570,9 @@ class EgressProxy:
                 raise Refusal("bad_request")
             headers.append((name, value.strip()))
 
-    async def _authorize(self, host: str, port: int) -> tuple[str, str]:
+    async def _authorize(
+        self, host: str, port: int, session: sessions.Session | None = None
+    ) -> tuple[str, str]:
         """Return ``(pinned_ip, canonical_host)`` or raise the matching ``Refusal``."""
         allowlist = self._config.allowlist
         if allowlist is None:
@@ -484,6 +586,8 @@ class EgressProxy:
             url_validator.hostname_matches(canonical.host, entry, allow_suffix=False)
             for entry in allowlist
         ):
+            raise Refusal("not_allowlisted")
+        if session is not None and canonical.host not in session.hosts:
             raise Refusal("not_allowlisted")
         # Path-free by construction: no request path or query ever reaches validate_url.
         scheme = "https" if port == 443 else "http"
@@ -531,16 +635,146 @@ class EgressProxy:
             raise Refusal("background", host=_background_host(method, target))
         method, target = await self._read_request_line(reader)
         headers = await self._read_headers(reader)
-        if method == "CONNECT":
-            await self._connect_tunnel(reader, writer, target)
+        session = self._authenticate(headers)
+        try:
+            if method == "CONNECT":
+                await self._connect_tunnel(reader, writer, target, session)
+            else:
+                await self._forward_plain(
+                    reader, writer, method, target, headers, session
+                )
+        except Refusal as refusal:
+            if session is not None and refusal.session is None:
+                refusal.session = session.session_id
+            raise
+
+    def _authenticate(self, headers: list[tuple[str, str]]) -> sessions.Session | None:
+        """The caller's session on a session listener, else ``None`` (no sessions)."""
+        if self._table is None:
+            return None
+        credential = parse_basic_credential(headers)  # raises Challenge if absent
+        if credential is None:
+            raise Refusal("no_session")
+        result = self._table.authenticate(*credential)
+        if result.kind == "ok" and result.session is not None:
+            return result.session
+        raise Refusal("session_closed" if result.kind == "closed" else "no_session")
+
+    # -- session bookkeeping ------------------------------------------------
+
+    def _admit(
+        self,
+        session: sessions.Session | None,
+        pair: tuple[Writer, Writer],
+        *,
+        respond: bool,
+    ) -> None:
+        """Log ``allow`` and register the tunnel, with no ``await`` in between.
+
+        The liveness check and the registration are one synchronous step, so a
+        revoke that was acknowledged before this runs is seen here, and one that
+        runs later finds the tunnel registered and closes it.
+        """
+        if session is None or self._table is None:
+            return
+        if not self._table.is_live(session.session_id):
+            raise Refusal("session_closed", respond=respond, session=session.session_id)
+        self._tunnels.setdefault(session.session_id, set()).add(pair)
+
+    def _forget(
+        self, session: sessions.Session | None, pair: tuple[Writer, Writer]
+    ) -> None:
+        if session is None:
+            return
+        bucket = self._tunnels.get(session.session_id)
+        if bucket is not None:
+            bucket.discard(pair)
+            if not bucket:
+                del self._tunnels[session.session_id]
+
+    @staticmethod
+    def _log_allow(
+        session: sessions.Session | None, name: str, ip: str, port: int
+    ) -> None:
+        if session is None:
+            logger.info("allow host=%s ip=%s port=%d", name, ip, port)
         else:
-            await self._forward_plain(reader, writer, method, target, headers)
+            logger.info(
+                "allow session=%s host=%s ip=%s port=%d",
+                session.session_id,
+                name,
+                ip,
+                port,
+            )
+
+    def close_session(self, session_id: str) -> int:
+        """Close every open tunnel of a session; return how many there were."""
+        pairs = self._tunnels.pop(session_id, set())
+        for cwriter, uwriter in pairs:
+            _log_refusal("session_closed", session=session_id)
+            with contextlib.suppress(Exception):
+                cwriter.close()
+            with contextlib.suppress(Exception):
+                uwriter.close()
+        return len(pairs)
+
+    def expire_sessions(self) -> list[str]:
+        """Lapse overdue leases and close their tunnels (the reaper's one step)."""
+        if self._table is None:
+            return []
+        lapsed = self._table.expire()
+        for session_id in lapsed:
+            self.close_session(session_id)
+        return lapsed
+
+    # -- registration channel -----------------------------------------------
+
+    async def handle_registry(
+        self, reader: asyncio.StreamReader, writer: Writer
+    ) -> None:
+        """One signed JSON message per connection; one JSON line back."""
+        error: sessions.RegistryError | None = None
+        try:
+            try:
+                line = await asyncio.wait_for(reader.readline(), 5.0)
+            except ValueError:  # longer than the stream limit
+                raise sessions.RegistryError("oversize") from None
+            except TimeoutError:
+                return
+            if self._table is None or self._registry_key is None:
+                raise sessions.RegistryError("bad_mac")
+            applied = sessions.apply_message(
+                self._table, self._registry_key, line.rstrip(b"\r\n"), _canonical_entry
+            )
+            if applied.op == "revoke":
+                self.close_session(applied.session_id)  # before the ack is sent
+            logger.info("registry ok op=%s session=%s", applied.op, applied.session_id)
+        except sessions.RegistryError as exc:
+            error = exc
+            if exc.session_id is None:
+                logger.info("registry refuse reason=%s", exc.reason)
+            else:
+                logger.info(
+                    "registry refuse reason=%s session=%s", exc.reason, exc.session_id
+                )
+        except Exception:
+            error = sessions.RegistryError("malformed")
+            logger.info("registry refuse reason=%s", error.reason)
+        finally:
+            with contextlib.suppress(Exception):
+                writer.write(sessions.reply(error))
+                await writer.drain()
+            await _close(writer)
 
     async def _connect_tunnel(
-        self, reader: asyncio.StreamReader, writer: Writer, target: str
+        self,
+        reader: asyncio.StreamReader,
+        writer: Writer,
+        target: str,
+        session: sessions.Session | None = None,
     ) -> None:
         host, port = split_authority(target, default_port=None)
-        ip, name = await self._authorize(host, port)
+        ip, name = await self._authorize(host, port, session)
         first = b""
         if port == 443:
             # Reply first, read the client's first byte, and only then open the
@@ -560,15 +794,21 @@ class EgressProxy:
             ureader, uwriter = await self._open(ip, port, respond=False)
         else:
             ureader, uwriter = await self._open(ip, port, respond=True)
-            writer.write(_ESTABLISHED)
-            await writer.drain()
+        pair = (writer, uwriter)
         try:
-            logger.info("allow host=%s ip=%s port=%d", name, ip, port)
+            self._admit(session, pair, respond=port != 443)
+            self._log_allow(session, name, ip, port)
+            if port != 443:
+                writer.write(_ESTABLISHED)
+                await writer.drain()
             if first:
                 uwriter.write(first)
                 await uwriter.drain()
-            await self._finish_tunnel(reader, writer, ureader, uwriter, sent=len(first))
+            await self._finish_tunnel(
+                reader, writer, ureader, uwriter, sent=len(first), session=session
+            )
         finally:
+            self._forget(session, pair)
             await _close(uwriter)
 
     async def _forward_plain(
@@ -578,14 +818,17 @@ class EgressProxy:
         method: str,
         target: str,
         headers: list[tuple[str, str]],
+        session: sessions.Session | None = None,
     ) -> None:
         host, port, path = parse_absolute_form(target)
         if port != 80:  # plaintext HTTP: 443 is for CONNECT, and TLS-first-byte checked
             raise Refusal("bad_port")
-        ip, name = await self._authorize(host, port)
+        ip, name = await self._authorize(host, port, session)
         ureader, uwriter = await self._open(ip, port, respond=True)
+        pair = (writer, uwriter)
         try:
-            logger.info("allow host=%s ip=%s port=%d", name, ip, port)
+            self._admit(session, pair, respond=True)
+            self._log_allow(session, name, ip, port)
             head = [f"{method} {path} HTTP/1.1", f"Host: {_bracket(name)}"]
             head += [
                 f"{key}: {value}"
@@ -595,8 +838,11 @@ class EgressProxy:
             head.append("Connection: close")
             uwriter.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1", "replace"))
             await uwriter.drain()
-            await self._finish_tunnel(reader, writer, ureader, uwriter, sent=0)
+            await self._finish_tunnel(
+                reader, writer, ureader, uwriter, sent=0, session=session
+            )
         finally:
+            self._forget(session, pair)
             await _close(uwriter)
 
     async def _finish_tunnel(
@@ -607,10 +853,13 @@ class EgressProxy:
         uwriter: Writer,
         *,
         sent: int,
+        session: sessions.Session | None = None,
     ) -> None:
         reason = await self._tunnel(reader, writer, ureader, uwriter, sent=sent)
         if reason is not None:
-            _log_refusal(reason)
+            _log_refusal(
+                reason, session=None if session is None else session.session_id
+            )
 
     async def _tunnel(
         self,
@@ -718,6 +967,10 @@ async def start_listeners(
         )
     if listeners.unix:
         servers.append(await _start_unix(proxy.handle, listeners.unix))
+    if listeners.registry_unix:
+        servers.append(
+            await _start_unix(proxy.handle_registry, listeners.registry_unix)
+        )
     if listeners.background_tcp:
         host, port = listeners.background_tcp
         servers.append(
@@ -739,8 +992,39 @@ async def _serve_forever(env: Mapping[str, str]) -> None:
         raise ConfigError("no listener")
     if config.allowlist is None:
         logger.warning("startup allowlist_invalid: every request will be refused")
-    servers = await start_listeners(EgressProxy(config), listeners)
-    await asyncio.gather(*(server.serve_forever() for server in servers))
+    if not listeners.sessions_enabled():
+        servers = await start_listeners(EgressProxy(config), listeners)
+        await asyncio.gather(*(server.serve_forever() for server in servers))
+        return
+    key = read_registry_key(_optional(env, "SPIKE_REGISTRY_KEY_FILE"))
+    table = sessions.SessionTable(config.allowlist or ())
+    proxy = EgressProxy(config, table=table, registry_key=key)
+    servers = await start_listeners(proxy, listeners)
+    await asyncio.gather(
+        _reap_forever(proxy), *(server.serve_forever() for server in servers)
+    )
+
+
+REAP_INTERVAL = 1.0
+
+
+async def _reap_forever(proxy: EgressProxy) -> None:
+    while True:
+        await asyncio.sleep(REAP_INTERVAL)
+        proxy.expire_sessions()
+
+
+def read_registry_key(path: str | None) -> bytes:
+    """The per-run registry key. Missing, unreadable or short: refuse to start."""
+    if path is None:
+        raise ConfigError("registry key")
+    try:
+        key = Path(path).read_bytes().strip()
+    except OSError:
+        raise ConfigError("registry key") from None
+    if len(key) < sessions.MIN_KEY_BYTES:
+        raise ConfigError("registry key")
+    return key
 
 
 def add_log_file(path: str) -> None:

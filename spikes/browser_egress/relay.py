@@ -42,6 +42,8 @@ PROXY_SOCKET = "/run/forage/proxy-sock/proxy.sock"
 CDP_SOCKET = "/run/forage/cdp-sock/cdp.sock"
 PROXY_LISTEN = ("127.0.0.1", 3128)
 CDP_UPSTREAM = ("127.0.0.1", 9222)
+BACKGROUND_SOCKET = "/run/forage/proxy-sock/proxy-bg.sock"
+BACKGROUND_LISTEN = ("127.0.0.1", 3129)
 SOCKET_MODE = 0o660
 _CHUNK = 65536
 
@@ -195,16 +197,18 @@ async def _serve(servers: list[asyncio.Server]) -> None:
     await asyncio.gather(*(s.serve_forever() for s in servers))
 
 
-async def run_browser_side(with_cdp: bool = True) -> None:
+async def run_browser_side(with_cdp: bool = True, background: bool = False) -> None:
     # TCP side first: once cdp.sock exists, both listeners are up
     # (browser_launch waits for that path before exec'ing Chromium).
     # ``--no-cdp`` (spec 2 US-001): the launcher serves cdp.sock from the pipe.
-    proxy = await tcp_to_unix(PROXY_LISTEN, PROXY_SOCKET)
-    if not with_cdp:
-        await _serve([proxy])
-        return
-    cdp = await unix_to_tcp(CDP_SOCKET, CDP_UPSTREAM)
-    await _serve([proxy, cdp])
+    # ``--background`` (spec 2 US-002): a second loopback port in front of the
+    # proxy's background listener, which the launch-level --proxy-server uses.
+    servers = [await tcp_to_unix(PROXY_LISTEN, PROXY_SOCKET)]
+    if background:
+        servers.append(await tcp_to_unix(BACKGROUND_LISTEN, BACKGROUND_SOCKET))
+    if with_cdp:
+        servers.append(await unix_to_tcp(CDP_SOCKET, CDP_UPSTREAM))
+    await _serve(servers)
 
 
 async def run_client_side(listen: tuple[str, int], path: str) -> None:
@@ -223,8 +227,12 @@ def wait_for_port(addr: tuple[str, int], timeout: float = 10.0) -> bool:
 def main(argv: Sequence[str] | None = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        if args in (["browser"], ["browser", "--no-cdp"]):
-            asyncio.run(run_browser_side(with_cdp=len(args) == 1))
+        if args[:1] == ["browser"] and set(args[1:]) <= {"--no-cdp", "--background"}:
+            asyncio.run(
+                run_browser_side(
+                    with_cdp="--no-cdp" not in args, background="--background" in args
+                )
+            )
             return
         if not args or args[0] != "client":
             raise RelayError("usage: relay browser | relay client --listen ...")

@@ -11,6 +11,9 @@ RUN pip install --no-cache-dir --require-hashes -r /app/proxy.requirements.txt
 
 COPY url_validator.py /app/url_validator.py
 COPY spikes/browser_egress/proxy.py /app/proxy.py
+COPY spikes/__init__.py /app/spikes/__init__.py
+COPY spikes/browser_egress/__init__.py spikes/browser_egress/sessions.py \
+     /app/spikes/browser_egress/
 
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin egress \
  && install -d -o 10001 -g 3001 -m 2770 /run/forage/proxy-sock \
