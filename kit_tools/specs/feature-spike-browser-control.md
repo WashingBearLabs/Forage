@@ -259,18 +259,18 @@ allowed (session, host) set with zero `challenge` lines, and the WebSocket-first
   confirm in both topologies.
 
 **Acceptance Criteria:**
-- [ ] The `sessions.yaml` run with a port per session produces the expected allowed (session, host) set
+- [x] The `sessions.yaml` run with a port per session produces the expected allowed (session, host) set
       and no `challenge` lines
-- [ ] WebSocket-first, background traffic and every connection type from US-002 are recorded for this
+- [x] WebSocket-first, background traffic and every connection type from US-002 are recorded for this
       mechanism
-- [ ] The cross-port and range-sweep cases are run and recorded in both topologies
-- [ ] Listener count and memory at 10 and 64 sessions, the port-selection range and the no-reuse rule
+- [x] The cross-port and range-sweep cases are run and recorded in both topologies
+- [x] Listener count and memory at 10 and 64 sessions, the port-selection range and the no-reuse rule
       are recorded
-- [ ] Tests written/updated for new functionality (listener lifecycle, port allocation, revoke closes
+- [x] Tests written/updated for new functionality (listener lifecycle, port allocation, revoke closes
       tunnels, lease)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: Process per session (the middle rung)
 
