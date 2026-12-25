@@ -179,9 +179,9 @@ def crossport_report(
     """Spec 2 US-003: what A's cross-port and sweep requests did, by the proxy log.
 
     ``beta`` never opens a page, so any ``allow`` or ``refuse`` line carrying its
-    id (its own ``registry`` lines aside) means a page in ``alpha`` reached beta's listener. ``alpha``'s refusals
-    are counted by reason; session-less refusals (a listener with no session,
-    the background listener) are counted apart.
+    id (its own ``registry`` lines aside) means a page in ``alpha`` reached
+    beta's listener. ``alpha``'s refusals are counted by reason; session-less
+    refusals (the background listener) are counted apart.
     """
     ids = session_ids(controller_lines)
     alpha, beta = ids.get("alpha", "-"), ids.get("beta", "-")

@@ -771,3 +771,104 @@ context.
 the proxy log, controller outputs, compose logs, Chromium stderr and the NetLog (default capture
 mode) under each run's `out/` directory. `DEBUG=pw:*` was never enabled. The hermetic sentinel test
 asserts the same for every proxy log line, reply and response.
+
+## Spec 2 US-003 — a proxy port per session, measured beside credentials (Docker Desktop, 2026-12-24)
+
+Run with `spikes/browser_egress/run_session_ports.sh A|B ports1` (overrides
+`compose.ports.yml` / `compose.ports.none.yml`). Same platform as US-002 (Docker Desktop 29.0.1,
+arm64, Chromium 161, Playwright 1.66.1). thelab not run. Tokens copied from
+`out/ports1-{A,B}.summary.txt` (gitignored). **Caveat for A:** the harness file was edited while A
+was executing, so bash failed at the very end of A (`syntax error near unexpected token done`,
+after the 64-session sample); A's run-wide `challenge` count (0) and registry refusals were
+read from the kept `out/ports1-A/proxy/proxy.log` instead, and A's registry-key sentinel sweep
+did **not** run (the key was deleted by the trap). B ran start to finish with the final script.
+A's cross-port token was re-computed with the fixed `session_check crossport` from the kept slice
+(the first version counted beta's own `registry ok` lines as traffic).
+
+### Wiring
+
+* **A:** a `register` carries **no secret** (one is refused `malformed` in port mode). The proxy
+  draws a port at random (`SystemRandom`) from `SPIKE_SESSION_PORT_RANGE=40000-40999` on its
+  egress address `172.30.10.2`, opens a listener bound to that session and replies `{"ok": true,
+  "port": P}`; the context uses `proxy={"server": "http://172.30.10.2:P"}`. **No reuse:** a port
+  handed out (or burnt by a failed bind) is never drawn again in the run; exhaustion is
+  `registry refuse reason=no_port`. 1000 ports ≈ 1000 sessions per proxy process lifetime.
+* **B:** Chromium's proxy setting cannot name a unix socket, so the browser-side relay
+  (`--session-pool`) pre-opens 64 loopback ports `127.0.0.1:3200+N` → `proxy-sock/sess-N.sock`;
+  `register` binds a free slot N (`sess-N.sock`, 0660) and replies `{"slot": N}`; the context uses
+  `http://127.0.0.1:3200+N`. A closed slot **must** be reused (64 is the whole pool), so the
+  no-reuse rule cannot hold in B; a slot is reusable only after its session's listener is closed
+  and its socket unlinked.
+* Same bounds, lease and tunnel closure as US-002: revoke or lapse closes the listener first, then
+  the session's open tunnels, before the ack; the synchronous `_admit` liveness check is unchanged.
+  The launch-level proxy is still the refuse-all background listener.
+
+### Fixture (`sessions.yaml`), port per session, both topologies
+
+Both scenarios, concurrent and sequential: `ok:allowed-set`, `ok:refuse-counts`,
+`ok:challenge-total` (expected **0**, `--expect-challenge=0`), `ok:no-unattributed-allow` — 16/16
+in A and 16/16 in B. **Zero `challenge` lines in the whole run** in both topologies.
+
+### Connection types (A and B identical)
+
+| Type | Session identified | Notes |
+|---|---|---|
+| navigation | yes | no challenge round |
+| subresource | yes | page saw `error` (example.org is not an image), but the `allow` is attributed |
+| `fetch` | yes | |
+| WebSocket **first** | **yes** | `allow session=<id> host=example.org port=80`, 0 challenges (credentials: fails closed) |
+| WebSocket later | yes | |
+| cross-host redirect | yes | both hops attributed |
+| service worker | n/a | `unavailable`, `workers=0` (plain-HTTP page, as US-002) |
+| background | n/a | 6 (A) / 3 (B) `refuse reason=background`; never on a session port |
+
+### Lifecycle
+
+`fetch_before_revoke=ok revoke=ok fetch_after_revoke=ok navigation_after_revoke=error
+port_listening_after_revoke=no` in both. The proxy logged `refuse reason=session_closed
+session=<id>` for the open HTTPS tunnel the revoke closed and **no** line at all afterwards: the
+listener was gone, so nothing reached the proxy. `fetch_after_revoke=ok` therefore did not touch the
+network — it re-fetched the same URL and was answered from Chromium's HTTP cache (differs from
+US-002's `error`, where the 403 came back from a live listener). B: `sess` sockets left after revoke
+= 0. A second revoke is `unknown_session`. WebSocket first: proxy `allow`, page `error` (the
+upstream does not upgrade).
+
+### Port as capability (cross-port and range sweep)
+
+A page in session alpha addressed session beta's port (by IP and by `localhost`) and swept 64
+ports (A `40000-40063`; B `3200-3263`, which **includes** beta's slot).
+
+| | A | B |
+|---|---|---|
+| fetch / navigation to beta's port | `ok` (opaque no-cors) / `error` | `ok` / `error` |
+| sweep outcome | 64 × `ok` (opaque) | 64 × `ok` (opaque) |
+| proxy | alpha: 68 × `refuse reason=bad_port session=<alpha>` | same, 68 × `bad_port` |
+| beta reached | `ok:crossport-beta-unreached` (0 lines) | `ok:crossport-beta-unreached` |
+
+Every request went through **alpha's own** proxy port (Playwright does not bypass the context proxy
+for loopback or the proxy's IP) and was refused there, as `bad_port` (non-80/443 is checked before
+the address; a `:80`/`:443` target would be `not_allowlisted`/`private_ip`, pinned hermetically).
+So a port is a capability only for something that can open a raw socket to it; a page cannot. The
+opaque `ok` is a no-cors artefact and says nothing about reachability.
+
+### Listener count and memory
+
+| Sessions | A proxy TCP listeners | A proxy mem | B proxy `sess-*.sock` | B browser TCP listeners | B proxy mem |
+|---|---|---|---|---|---|
+| 0 | 3 | 19.91 MiB | 0 | 66 | 20.13 MiB |
+| 10 (10 contexts) | 13 | 19.94 MiB | 10 | 66 | 20.17 MiB |
+| 64 (10 contexts + 54 registered) | 67 | 20.15 MiB | 64 | 66 | 20.38 MiB |
+| after revoking all | 3 | 19.91 MiB | 0 | 66 | 20.14 MiB |
+
+One listener per live session; ≈ 4 KiB of proxy memory per listener; all released on revoke.
+Browser memory (≈ 680–690 MiB with 10 contexts) is the contexts, not the mechanism. 64 sessions
+registered in 4.8 s (A) / 4.0 s (B), including 10 renders. B's pool is 66 permanent loopback
+listeners in the browser namespace (3128, 3129, 3200–3263) whether or not sessions exist.
+`proxy_rss_kib` in A's summary is PID 1 only (an init shim); B's sums every process.
+
+### Is the B pool practical?
+
+It works (all cases above), costs nothing measurable, but: it caps live sessions at the pool size,
+forces slot reuse (so a stale slot can name a later session), and puts 64 more listeners on loopback
+beside the page. A page still cannot use them (requests go through its own proxy), but anything in
+the browser namespace that can open a raw socket can reach every live session's slot.

@@ -488,6 +488,21 @@ the change it makes to each T4.x area.
   `reportPrivateUsage` relaxation already covers private access); the Linux `0400` key mount is
   unreadable by the container uids.
 
+### US-003 (2026-12-24)
+
+* Port mode is opt-in (`SPIKE_SESSION_PORT_RANGE` + `SPIKE_SESSION_PORT_HOST` in A,
+  `SPIKE_SESSION_SOCKET_DIR` in B) on top of session mode; a port-mode `register` must carry no
+  secret. Overrides `compose.ports*.yml`, harness `run_session_ports.sh`, relay/launcher flag
+  `--session-pool`. Results in `RESULTS.md`, "Spec 2 US-003".
+* Live A and B: 16/16 fixture tokens with zero `challenge` lines; WebSocket-first is attributed;
+  cross-port and 64-port sweeps all refused by the page's *own* port as `bad_port`, beta never
+  reached; one listener per session, ~4 KiB proxy memory each, all released on revoke.
+* After a revoke `fetch` of an already-fetched URL returned `ok` from Chromium's HTTP cache (no
+  proxy line at all, the listener was closed); navigation failed.
+* Gotchas: never edit a bash harness while it runs (bash reads it incrementally; A's tail broke and
+  its key sweep did not run). `session_check crossport` must ignore the session's own `registry`
+  lines. B's fixed pool forces slot reuse, so the no-reuse rule holds only in A.
+
 ## Refinement Notes
 
 ### Research Findings
