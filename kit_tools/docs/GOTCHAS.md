@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-10-05
+> Last updated: 2026-12-01
 > Updated by: close-session (corpus epic leg 2, v1.2.2)
 
 ## Overview
@@ -15,6 +15,18 @@ live in, and losing them in the move was an identified risk.
 ---
 
 ## Active Gotchas
+
+### SearXNG's upstream engines refuse the lab host's IP; search can fall back to paid Brave silently
+
+Measured 2026-12-01 (`docs/scorecard.md`): fresh SearXNG instances on thelab, built from both
+`main`'s and the web-fidelity branch's `searxng/`, were refused by duckduckgo (CAPTCHA), brave
+(429), mojeek (access denied) and usually startpage on every query, from the first one. With a
+`searxng,brave` chain, SearXNG then answers empty-with-unresponsive-engines, the chain advances,
+and **every search is a paid Brave call** while the user sees normal results. The production
+counters after one Poppy search read `requests 1, fallback_fired 1, paid_calls 1`. Check
+`/metrics.search.fallback_fired` against `requests` before trusting that SearXNG serves; Poppy
+PR #183 orders the chain `brave,searxng`. The SearXNG probe (`scripts/searxng_url_probe.py`)
+shows the per-engine refusals.
 
 ### Lists in an overlay replace, they never append
 

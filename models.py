@@ -170,7 +170,10 @@ class RetrievedContent(BaseModel):
         description=(
             "Precise evidence that the fetched page is a bot challenge rather "
             "than content (challenge_header, challenge_marker). Empty when "
-            "none was found, and always empty for a PDF."
+            "none was found, and always empty for a PDF. New members may be "
+            "added in a MINOR release: treat an unrecognised member as "
+            "evidence of a challenge, never as an error. An empty list is "
+            "not assurance that the page is content."
         ),
     )
 

@@ -1,7 +1,7 @@
 <!-- Template Version: 2.1.0 -->
 ---
 epic: forage-web-fidelity
-status: active
+status: completed
 vision_ref: "T2.2 — Forage hardening (fetch and search fidelity, honest outcomes)"
 created: 2026-11-30
 updated: 2026-11-30
@@ -81,22 +81,25 @@ more than once. Every rotation is measured and recorded the usual way.
 
 ## Completion Criteria
 
-- [ ] All four feature specs completed and archived
-- [ ] A `/search` query containing `<1`, `!!`, `!!w` or `!ahmia` reaches SearXNG with no token any
+- [x] All four feature specs completed and archived
+- [x] A `/search` query containing `<1`, `!!`, `!!w` or `!ahmia` reaches SearXNG with no token any
       SearXNG parser treats as control syntax. A SearXNG redirect never reaches a later
       provider. The companion loads exactly Forage's four engines. Pinned by tests and the
       blocking smoke check.
-- [ ] A Windows-1252, a Shift-JIS and a UTF-16 (BOM) page each produce byte-identical
+- [x] A Windows-1252, a Shift-JIS and a UTF-16 (BOM) page each produce byte-identical
       `main_content` on the in-process and worker paths, and contain the expected non-ASCII text
-- [ ] `/retrieve` of a 403 page returns 200 with `upstream_status: 403`, and is never cached.
+- [x] `/retrieve` of a 403 page returns 200 with `upstream_status: 403`, and is never cached.
       A fixture Cloudflare challenge returns `["challenge_header", "challenge_marker"]`.
-- [ ] Contract `1.7.0` frozen: `contract/openapi.yaml` and its anchor regenerated, a new golden
+- [x] Contract `1.7.0` frozen: `contract/openapi.yaml` and its anchor regenerated, a new golden
       added (the seven older ones untouched), the GOVERNANCE classification recorded, a Poppy consumer
       note written
-- [ ] Both corpus cassettes byte-unchanged and `tests/corpus/baseline.json` unchanged, or every
+- [x] Both corpus cassettes byte-unchanged and `tests/corpus/baseline.json` unchanged, or every
       moved entry explained in the spec's Implementation Notes
 - [ ] The scorecard baseline is recorded (counts only, no captured page text) and the Brave
-      SearXNG engine decision is made from it
+      SearXNG engine decision is made from it — **partly met** (checked 2026-12-23): the baseline
+      is recorded, but no Brave sample existed, so the engine decision was deferred rather than
+      made from it, on the agent's recommendation (`docs/scorecard.md`). Criteria above were
+      ticked on 2026-12-23 after checking the merged tests, golden and corpus diff of PR #55
 
 ## Notes
 
