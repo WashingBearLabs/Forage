@@ -673,14 +673,14 @@ the before/after snapshots match.
   networks, volumes and any uv cache the run created.
 
 **Acceptance Criteria:**
-- [ ] The owner's go-ahead (including the port list) is recorded in the Implementation Notes before
+- [x] The owner's go-ahead (including the port list) is recorded in the Implementation Notes before
       each run
-- [ ] `RESULTS.md` contains a complete run (as defined in US-009) per topology from thelab with Docker, kernel,
+- [x] `RESULTS.md` contains a complete run (as defined in US-009) per topology from thelab with Docker, kernel,
       architecture, Chromium, Playwright, digests and the userns setting
-- [ ] Every `fail:` and `note:` has an analysis entry, including how thelab differs from Docker Desktop
-- [ ] Container, network, image and volume snapshots match before and after; the iptables hash
+- [x] Every `fail:` and `note:` has an analysis entry, including how thelab differs from Docker Desktop
+- [x] Container, network, image and volume snapshots match before and after; the iptables hash
       matches or is recorded as "not compared"; all spike artefacts are removed
-- [ ] No page text, credential, raw capture, service name or LAN address appears in `RESULTS.md`
+- [x] No page text, credential, raw capture, service name or LAN address appears in `RESULTS.md`
 
 ## Edge Cases
 
