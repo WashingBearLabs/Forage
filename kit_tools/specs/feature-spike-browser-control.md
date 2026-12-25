@@ -557,6 +557,23 @@ cutting long sessions while bounding a crashed controller
 
 - The DECISIONS entry this spec writes is **Proposed**; the T4.x epics adopt or overturn it.
 
+### US-004 (2026-12-24)
+
+* `browser_launch.py --session=N` (1-99): profile `/tmp/profile-N`, debug port `9222+N`, NetLog
+  `/out/netlog-N.json`, no helper child, per-process proxy from that process's own
+  `FORAGE_SPIKE_PROXY`; refuses combination with the pipe, pool and relay modes. The harness
+  `measure_processes.py` runs inside the browser container (`compose.processes.yml` replaces the
+  entrypoint, raises mem/pids limits) via `run_processes.sh`. Results: `RESULTS.md`, "Spec 2 US-004".
+* Live on Docker Desktop (two runs): median start to first render 1.1-1.5 s; PSS ≈ 446 MiB for one
+  session, ≈ 220-260 MiB per session at 5 and 10; `ok:sandbox-on` per process 1/1, 5/5, 10/10.
+  Same-uid: environ, `/proc/<pid>/mem` (no Yama) and profile dir all readable by a sibling, and a
+  page of A opened the WebSocket of every sibling's debug port on loopback.
+* Gotchas: summed RSS counts shared pages per process (13 processes each) and is useless; use PSS.
+  `sandbox_check` is container-wide, so it is scoped per launcher tree here. A docstring that
+  spells the sandbox-off switch trips `test_the_sandbox_off_switch_appears_only_in_...`.
+  The harness is not a renderer; the table says what a same-uid browser process can do.
+  thelab not run.
+
 ## Clarifications
 
 ### Session 2026-12-23

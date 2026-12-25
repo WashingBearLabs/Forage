@@ -22,6 +22,12 @@ Modes (argv, plus ``FORAGE_SPIKE_BROWSER_ARGS`` split with :mod:`shlex`):
   ``--origin-to-force-quic-on=<host>:443`` and a ``--host-resolver-rules``
   mapping of the host to ``--force-quic-ip`` (default ``QUIC_DEFAULT_IP``), so
   the QUIC attempt needs no DNS (US-007);
+* ``--session=<N>`` (spec 2 US-004, process per session): one of several
+  Chromium processes in this container. Profile ``/tmp/profile-N``, loopback
+  debug port ``9222+N`` (1 <= N <= 99), NetLog ``/out/netlog-N.json``, and no
+  helper child: the harness exposes the port. The proxy is whatever
+  ``FORAGE_SPIKE_PROXY`` holds for *this* process, so each process may carry its
+  own ``--proxy-server``. Not combinable with the pipe, pool or relay modes;
 * ``--no-sandbox-negative-control`` - add the sandbox-off switch. Used only by the
   sandbox negative control, which must make ``sandbox_check`` fail.
 
@@ -60,6 +66,29 @@ NEGATIVE_CONTROL_MODE = "--no-sandbox-negative-control"
 CDP_PIPE_MODE = "--cdp-pipe"
 BACKGROUND_RELAY_MODE = "--background-relay"
 SESSION_POOL_MODE = "--session-pool"
+SESSION_MODE = "--session="
+SESSION_MIN = 1
+SESSION_MAX = 99
+
+
+def session_profile_dir(n: int) -> str:
+    return f"{USER_DATA_DIR}-{_checked_session(n)}"
+
+
+def session_debug_port(n: int) -> int:
+    return CDP_PORT + _checked_session(n)
+
+
+def session_netlog_path(n: int) -> str:
+    stem, _, ext = NETLOG_PATH.rpartition(".")
+    return f"{stem}-{_checked_session(n)}.{ext}"
+
+
+def _checked_session(n: int) -> int:
+    if not SESSION_MIN <= n <= SESSION_MAX:
+        raise LaunchError("session out of range")
+    return n
+
 
 PLAYWRIGHT_DISABLED_FEATURES: tuple[str, ...] = (
     "AvoidUnnecessaryBeforeUnloadCheckSync",
@@ -139,6 +168,7 @@ class LaunchOptions:
     cdp_pipe: bool = False
     background_relay: bool = False
     session_pool: bool = False
+    session: int | None = None
 
 
 def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
@@ -149,8 +179,14 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
     cdp_pipe = False
     background_relay = False
     session_pool = False
+    session: int | None = None
     for arg in argv:
-        if arg == CDP_PIPE_MODE:
+        if arg.startswith(SESSION_MODE):
+            number = arg[len(SESSION_MODE) :]
+            if not (number.isascii() and number.isdigit()):
+                raise LaunchError("bad --session")
+            session = _checked_session(int(number))
+        elif arg == CDP_PIPE_MODE:
             cdp_pipe = True
         elif arg == SESSION_POOL_MODE:
             session_pool = True
@@ -171,6 +207,8 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
             raise LaunchError("--force-quic requires --flags-off")
         if not quic_host or any(c in quic_host for c in ":/ ,;"):
             raise LaunchError("bad --force-quic host")
+    if session is not None and (cdp_pipe or session_pool or background_relay):
+        raise LaunchError("--session excludes the pipe, pool and relay modes")
     proxy = env.get("FORAGE_SPIKE_PROXY", "").strip() or None
     if not flags_off and proxy is None:
         raise LaunchError("FORAGE_SPIKE_PROXY is required unless --flags-off")
@@ -183,17 +221,24 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
         cdp_pipe=cdp_pipe,
         background_relay=background_relay,
         session_pool=session_pool,
+        session=session,
     )
 
 
 def build_flags(opts: LaunchOptions) -> list[str]:
     """The full Chromium argument list (without argv[0]) for one mode."""
+    if opts.session is None:
+        profile, port, netlog = USER_DATA_DIR, CDP_PORT, NETLOG_PATH
+    else:
+        profile = session_profile_dir(opts.session)
+        port = session_debug_port(opts.session)
+        netlog = session_netlog_path(opts.session)
     flags = [
         "--headless=new",
-        f"--user-data-dir={USER_DATA_DIR}",
+        f"--user-data-dir={profile}",
         "--remote-debugging-pipe"
         if opts.cdp_pipe
-        else f"--remote-debugging-port={CDP_PORT}",
+        else f"--remote-debugging-port={port}",
     ]
     if not opts.flags_off:
         if opts.proxy is None:
@@ -208,7 +253,7 @@ def build_flags(opts: LaunchOptions) -> list[str]:
             f"--origin-to-force-quic-on={opts.force_quic_host}:443",
             f"--host-resolver-rules=MAP {opts.force_quic_host} {opts.force_quic_ip}",
         ]
-    flags.append(f"--log-net-log={NETLOG_PATH}")
+    flags.append(f"--log-net-log={netlog}")
     flags += PLAYWRIGHT_DEFAULT_SWITCHES
     if opts.negative_control:
         flags.append(NEGATIVE_CONTROL_SWITCH)
@@ -325,8 +370,12 @@ def main() -> None:
         flags = build_flags(opts)
         chromium = find_chromium()
         topology = os.environ.get("FORAGE_SPIKE_TOPOLOGY", "bridge")
-        helper = helper_command(
-            topology, opts.cdp_pipe, opts.background_relay, opts.session_pool
+        helper = (
+            None
+            if opts.session is not None
+            else helper_command(
+                topology, opts.cdp_pipe, opts.background_relay, opts.session_pool
+            )
         )
     except LaunchError as exc:
         print(f"browser_launch: {exc}", file=sys.stderr)
@@ -349,7 +398,7 @@ def main() -> None:
         if not all(_wait_for_port(addr) for addr in waits):
             print("browser_launch: relay did not come up", file=sys.stderr)
             raise SystemExit(1)
-    elif topology == "none":
+    elif topology == "none" and opts.session is None:
         from spikes.browser_egress.relay import CDP_SOCKET
 
         if not _wait_for_path(CDP_SOCKET):

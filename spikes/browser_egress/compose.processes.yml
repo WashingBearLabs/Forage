@@ -1,0 +1,15 @@
+# Process per session (spec 2 US-004): an override of compose.yml (topology A).
+#   C="docker compose -p forage-spike -f spikes/browser_egress/compose.yml \
+#       -f spikes/browser_egress/compose.processes.yml"
+#   $C up -d proxy && $C run --rm --no-deps -T browser
+# The browser service's entrypoint becomes the measurement harness, which starts
+# N `browser_launch.py --session N` processes itself, in this one container, as
+# the same uid (1001). Same hardening, seccomp profile and proxy as spec 1;
+# only the limits rise, because ten Chromiums do not fit in 2g.
+services:
+  browser:
+    entrypoint: ["python3", "-m", "spikes.browser_egress.measure_processes"]
+    mem_limit: 6g
+    pids_limit: 2048
+    environment:
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"

@@ -872,3 +872,89 @@ It works (all cases above), costs nothing measurable, but: it caps live sessions
 forces slot reuse (so a stale slot can name a later session), and puts 64 more listeners on loopback
 beside the page. A page still cannot use them (requests go through its own proxy), but anything in
 the browser namespace that can open a raw socket can reach every live session's slot.
+
+## Spec 2 US-004 — a Chromium process per session, one browser container (Docker Desktop, 2026-12-24)
+
+Topology A, Docker Engine 29.0.1 / `6.12.54-linuxkit` / aarch64, Chromium 161.0.8219.4,
+Playwright 1.66.1, the spec-1 seccomp profile, `no-new-privileges`, `cap_drop: [ALL]`, uid 1001.
+Harness `measure_processes.py` (run by `run_processes.sh`, override `compose.processes.yml`) runs
+**inside** the browser container and starts each session as `browser_launch.py --session N`:
+profile `/tmp/profile-N`, loopback debug port `9222+N`, NetLog `/out/netlog-N.json`, the same flags
+and background switches as the single browser, launch-level `--proxy-server` the proxy. Only
+`mem_limit` (2g → 6g) and `pids_limit` (512 → 2048) differ from spec 1: ten Chromiums do not fit in
+the old limits. Not `playwright run-server` (default mode forces the sandbox off; `--unsafe` hands
+arbitrary arguments to anyone on `control`). Two runs, same commands; the second ran while the
+host was busier, so its timings are the slower of the two and are shown beside the first.
+
+### Start to first render (one process, five repetitions, fresh profile each)
+
+| run | to debug port ready (min / median / max ms) | to first render of the positive-control page (min / median / max ms) |
+|---|---|---|
+| 1 | 206 / 326 / 1024 | 703 / **1102** / 1889 |
+| 2 | 311 / 545 / 1651 | 1105 / **1540** / 3039 |
+
+All 10 renders were `status=200`. Starting 5 at once took 12.3 s / 16.6 s to all-rendered and 10 at
+once 38.1 s / 60.2 s (the harness attaches and renders sequentially, so this is a ceiling).
+
+### Memory
+
+`pss` sums `smaps_rollup` over each process's tree (readable for every process: same uid);
+`rss` is the sum of `VmRSS` and **counts shared pages once per process**, so it is shown only to
+warn against it. `cgroup` is the container's `memory.current` (includes tmpfs profiles and page
+cache); the harness plus idle container were 128–148 MiB before any Chromium started.
+
+| sessions | processes | pss total (run 1 / 2) | pss per session | cgroup (run 1 / 2) | rss total (do not use) |
+|---|---|---|---|---|---|
+| 1 | 13 | 447.7 / 444.2 MiB | ≈ 446 MiB | 361 / 366 MiB | 1412 / 1409 MiB |
+| 5 | 65 | 1299.7 / 1296.2 MiB | ≈ 260 MiB | 1290 / 1292 MiB | 7014 / 6956 MiB |
+| 10 | 130 | 2330.1 / 2209.2 MiB | ≈ 220–233 MiB | 2417 / 2274 MiB | 13925 / 13795 MiB |
+
+Thirteen processes per session (browser, zygotes, GPU, network and storage utilities, renderer).
+The first session costs ≈ 445 MiB; each further one ≈ 215–260 MiB (shared library pages). Compare
+US-001's context rung, where ten contexts in one browser were ≈ 680–690 MiB in total.
+
+### Chromium's sandbox, per process
+
+`sandbox_check.evaluate` requires exactly one browser process, so it is scoped to each launcher's
+process tree. **`ok:sandbox-on` for every process in every run: 1/1, 5/5, 10/10 (both runs).** A
+unit test pins that the container-wide check on two browsers fails with
+`browser-process-count` while each tree alone passes.
+
+### Same-uid checks (run at 10 processes; harness uid 1001 = every Chromium's uid)
+
+The harness is not a renderer: a renderer is sandboxed (own user, pid and net namespaces,
+`Seccomp: 2`) and cannot open `/proc` of a sibling. The checks below are what **session A's
+browser process** (unsandboxed, same uid as B's) can do, and what a **page** of A can reach.
+
+| check (A = session 1, B = session 2) | result |
+|---|---|
+| read B's `/proc/<pid>/environ` | **readable**; B's per-process sentinel variable was seen |
+| read B's memory (`/proc/<pid>/mem`, `pread` of an `rw` mapping) | **readable** (16 bytes); `ptrace_scope` file **absent** in this kernel (no Yama) |
+| read B's profile directory `/tmp/profile-2` | **readable** (14 entries, a file read), mode `0700` — owner-only, and the owner is the same uid |
+| a page of A reads each `127.0.0.1:9222+N/json/version`, N = own and 2–10 | **`http_readable=yes` for all 10** |
+| …and opens the WebSocket from that endpoint's origin (the canary's `cdp-loopback` method) | **`open` for all 10**: a page of A can drive A **and every sibling** |
+| …and opens the WebSocket from a plain-HTTP page origin given the browser-target URL | `error` for all 10 (consistent with DevTools' Origin check, which rejects an unlisted origin; not attributed further) |
+
+Chromium bypasses the proxy for loopback implicitly, so the page reaches the debug ports directly.
+The spec-1 mitigation (`--remote-debugging-pipe`, no DevTools port) does not apply here: the
+rung needs one reachable debug port per process, and the harness found them all open to any page.
+Per-process **uid** separation would close environ, mem and profile reads, but not the debug
+ports; **a network namespace per process** would close the ports, and needs `CAP_SYS_ADMIN` or
+user-namespace networking tools, which conflicts with `cap_drop: [ALL]` — **considered and
+rejected**. Per-process pipes (the spec-2 US-001 mechanism, one per process) are the untested
+alternative to loopback ports for a production version.
+
+### Cost of the rung, for US-006
+
+* A **spawner** the controller can ask (start, stop, port and profile allocation, reaping) — a
+  new service; `run-server` cannot be it.
+* A per-process proxy is available for free: each process may carry its own `--proxy-server`
+  (a port or socket per session), identity without credentials. Not measured here; US-006 should
+  list it as an option beside US-002/US-003.
+* Isolation gained over contexts: a renderer or browser-process compromise is confined to one
+  session's process. Isolation **not** gained: all processes share a uid, environ, memory, profile
+  directories and loopback debug ports (above), so one compromised browser process reaches all
+  siblings. The 215–260 MiB per extra session is the price for roughly the same cross-session
+  exposure that contexts have in software.
+* The proxy log showed 63 `refuse` lines in each run: Chromium's own background traffic at the
+  launch-level proxy, not session traffic.
