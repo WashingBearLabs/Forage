@@ -586,6 +586,23 @@ cutting long sessions while bounding a crashed controller
   round 1)
 - Q: Where may the launcher run? → A: Docker Desktop only (owner, after validation round 1)
 
+### US-005 (2026-12-24)
+
+* Docker Desktop only (`run_launcher.sh` refuses any other engine); thelab not run; rootless Podman
+  not run. The launcher is the host driver behind a **path-and-method** HAProxy allowlist
+  (`launcher_proxy.cfg.template`, digest-pinned `tecnativa/docker-socket-proxy`): the image's own env
+  switches are path prefixes and cannot name the four verbs.
+* Every privilege attempt (privileged, `/` bind, host network, `CapAdd`, other image, plus
+  `seccomp=unconfined`) was **allowed**; foreign stop/remove allowed; a chained body read the engine's
+  root with all 41 capabilities. Conclusion in `RESULTS.md`: root-equivalent; a body-validating shim
+  is described there, not built.
+* Timings differ ~5x between two runs (to first render 3.9 s then 0.8 s median); both are recorded
+  and the cause of the slow one was not isolated. Memory ~190 MiB per container (`docker stats`).
+* Spec 1's canary against one launched container: tokens identical to topology A flags-on.
+* Gotchas: bash `&&` chains hide a failed `sed`; started attempt containers must be stopped before
+  `DELETE` (409 otherwise); Compose creates only the networks of services it starts, so an `anchor`
+  service holds `control` open for containers the launcher attaches to it.
+
 ## Open Questions
 
 - [ ] Does Playwright answer proxy-auth challenges the same way over the compose forwarder and the

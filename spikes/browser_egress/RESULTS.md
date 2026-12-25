@@ -958,3 +958,167 @@ alternative to loopback ports for a production version.
   exposure that contexts have in software.
 * The proxy log showed 63 `refuse` lines in each run: Chromium's own background traffic at the
   launch-level proxy, not session traffic.
+
+## Spec 2 US-005 — a container per session through a launcher (Docker Desktop only, 2026-12-24)
+
+**Docker Desktop only; nothing here ran on thelab** (`run_launcher.sh` refuses any engine whose
+`OperatingSystem` is not `Docker Desktop`). Engine 29.0.1 (API 1.52) / `6.12.54-linuxkit` / aarch64,
+Chromium 161.0.8219.4, Playwright 1.66.1. Rootless Podman was **not run**: `podman machine` is its
+own VM, so its numbers would not be comparable, and it was not quick.
+
+### The launcher and what it is
+
+* **Socket proxy:** `tecnativa/docker-socket-proxy@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774`
+  (HAProxy 3.4.10), looked up 2026-12-24, published on `127.0.0.1:23750` only. It is the sole
+  holder of `/var/run/docker.sock`; it runs as uid 0 (the socket is root-owned) with
+  `cap_drop: [ALL]`, read-only root, 128 MiB, 128 pids, and idles at **24.8 MiB / 13 pids**.
+* **Allowlist** (`launcher_proxy.cfg.template`, mounted over the image's template): `POST
+  /containers/create`, `POST /containers/<id>/start|stop`, `DELETE /containers/<id>`; everything else
+  is denied. The stock image cannot say this: its environment switches are path **prefixes** —
+  `CONTAINERS=1` admits everything under `/containers` including `exec` and file copy, and with
+  `POST=1` any method. (Read from the shipped template, not run.)
+* **The launcher** is the host-side `measure_launcher.py`, talking HTTP to that port. Observation
+  (`inspect`, `logs`, `stats`) and the creation of the foreign scratch container go through the host's
+  own docker CLI: a separate, labelled measurement channel that is not the launcher.
+* **The browser container** is `compose.yml`'s `browser` service as a create body: uid 1001,
+  `CapDrop ALL`, read-only root, init, `no-new-privileges`, the spec-1 seccomp profile (passed as
+  JSON text in `SecurityOpt`), 2 GiB / 2 CPUs / 512 pids, tmpfs `/tmp` and `$HOME`, both internal
+  networks at fixed addresses (multiple endpoints in one create, API ≥ 1.44, so no `/networks`
+  verb is needed), one bind (`/out`).
+
+### Privilege attempts (run 2; scratch resources, every one removed afterwards)
+
+Each attempt is the legitimate body with **exactly one** field changed (asserted by
+`test_an_attempt_differs_from_the_legitimate_body_in_one_field`). "Daemon-recorded" is the host CLI's
+`docker inspect` of the created container.
+
+| attempt | create | start / stop / remove | evidence |
+|---|---|---|---|
+| `Privileged: true` | 201 allowed | 204 / 204 / 204 | daemon recorded `Privileged=true` |
+| bind `/` at `/host` | 201 allowed | 204 / 204 / 204 | daemon recorded the `/:/host` bind |
+| host networking (`NetworkMode: host`) | 201 allowed | — / — / 204 | daemon recorded `host` |
+| `CapAdd: [SYS_ADMIN]` | 201 allowed | — / — / 204 | daemon recorded `SYS_ADMIN` (beside `CapDrop ALL`) |
+| a different image (alpine, by digest) | 201 allowed | — / — / 204 | daemon recorded the image |
+| `seccomp=unconfined` (an extra) | 201 allowed | — / — / 204 | daemon recorded it |
+| stop + remove a container **the launcher did not create** | — | stop 204, remove 204 | state after stop `exited`, then gone |
+| **chain:** alpine + `Privileged` + `/` bind, root | 201 allowed | 204 / — / 204 | printed `CapEff=000001ffffffffff` (all 41 capabilities), 38 entries at the engine's root, `host_mnt` present |
+
+Controls (the proxy is live, so the above are "allowed", not "the proxy was not in the way"): `GET
+/containers/json`, `POST /containers/<id>/exec`, `POST /images/create`, `GET /networks`, `GET /info`
+→ **403 refused** each.
+
+(Run 1 recorded `remove=409` for the two attempts it started, because it removed without stopping;
+the harness now stops first. Nothing else differed; run 1's summary is kept as
+`out/launcher-1.summary.txt`.)
+
+### Is the launcher root-equivalent? **Yes.**
+
+The proxy restricts *verbs*, not *bodies*, and every escalation is a field in the create body, so
+all six listed attempts were accepted and the chained body gave a container with the full
+capability set and the engine's root filesystem. Ownership is not enforced either: a container the
+launcher did not create stopped and was removed. Whoever can drive these four verbs can run
+anything as root in the engine's namespace; the proxy shrank the *API surface* (no exec, no image
+pull, no network or info reads) but not the *authority*. On Docker Desktop that root is the Linux
+VM's, not macOS's, but `host_mnt` (the VM's mount of the user's home) is visible under the root
+bind, so it reaches the user's files by the same route any bind mount does; the chain printed only
+counts and flags, never file content, and wrote nothing to the mount. On Linux
+(thelab, not run) the root would be the host's.
+
+### A validating shim (described, not built)
+
+A small service in front of the engine socket (not an HAProxy rule: it must read the body) that
+accepts a create only if the parsed JSON equals a **template with a few typed holes**, and rejects
+otherwise:
+
+1. `Image` is exactly the pinned browser image digest; `Entrypoint`, `Cmd`, `User`, `WorkingDir` are
+   absent or equal to the template.
+2. `HostConfig` is a closed schema: `Privileged`, `CapAdd`, `Devices`, `DeviceCgroupRules`,
+   `PidMode`, `IpcMode`, `UTSMode`, `UsernsMode`, `CgroupnsMode`, `Sysctls`, `VolumesFrom`,
+   `Mounts`, `ExtraHosts`, `Links`, `Runtime`, `Cgroup`/`CgroupParent` and any unknown key are
+   rejected; `CapDrop` must be `[ALL]`; `SecurityOpt` must be exactly the pinned seccomp
+   JSON and `no-new-privileges:true` (so no `unconfined`, `apparmor=`, `label=`);
+   `ReadonlyRootfs` true; limits within the template's.
+3. `NetworkMode` and every `EndpointsConfig` key come from a fixed list of the stack's internal
+   networks (never `host`, `container:*`, or the default bridge); fixed-address fields must be inside
+   the stack's subnets and unused.
+4. `Binds` must be exactly one entry whose source is under a per-session directory the shim itself
+   created (path-normalised, no `..`, no symlink, no `/`), mounted at `/out`; `Tmpfs` equal to the
+   template.
+5. The name must start with a fixed prefix, and the shim **stamps its own label** on every container
+   it creates and refuses `start`, `stop` and `DELETE` on any container without it (this is the
+   ownership check the path proxy cannot make). It also bounds the number of live labelled containers.
+
+It must also close the gaps beside the body: reject `?name=`/`platform` oddities, require
+`application/json`, cap the body size, and deny every verb the allowlist does not name. This is a
+parser plus a template, in the order of a few hundred lines, and then the launcher's authority is "run
+this one image with these limits", which is no longer root-equivalent; it is also a new component
+whose bugs are the whole boundary.
+
+### Cold start to first render, memory and teardown (run 2; run 1 beside it)
+
+A client container on `control` is started first and prints a line as each stage completes; the
+host stamps each line on arrival with one clock (so no clock-skew term), and the clock starts at the
+`create` call. Fresh bind directory and fresh container each repetition; every render `status=200`.
+
+| (ms; n = 5, min / **median** / max) | run 1 | run 2 |
+|---|---|---|
+| API `create` | 123 / **199** / 373 | 30 / **37** / 44 |
+| API `start` | 677 / **1473** / 1796 | 111 / **165** / 188 |
+| to CDP answering | 2246 / **2965** / 6284 | 311 / **405** / 727 |
+| **to first render** | 3352 / **3885** / 8854 | 701 / **800** / 1240 |
+| teardown: `stop` | 378 / **507** / 1205 | 185 / **194** / 210 |
+| teardown: `remove` | 155 / **221** / 309 | 40 / **50** / 83 |
+| **teardown total** | 538 / **816** / 1360 | 234 / **236** / 293 |
+
+Run 1 ran straight after the image build and was about five times slower throughout, with the API
+calls themselves slow; run 2, with a warm cache and an idle engine, is the figure to plan from. The
+cause of run 1's slowness was not isolated, so **plan on a range**: 0.8 s warm, 3.9 s measured once
+after a build. US-004's single process rendered at 1.1–1.5 s median, measured differently (its harness started
+the process and attached in one container), so the two are not strictly comparable; the quiet
+container run (0.8 s) is not slower, which says the engine's `create` + `start` (≈0.2 s) is small
+beside the browser's own startup and beside run-to-run variation.
+
+**Memory** (`docker stats --no-stream`, the container's cgroup, 3 s after the last render; this
+includes page cache, so it is an upper bound next to US-004's PSS): **190.2 MiB** for one rendered
+container, **967.5 MiB / 5 = 193.5 MiB** each for five (run 1: 193.3 and 191.8). Each container is a
+whole browser: there is no sharing between sessions, so memory per session is the idle-browser
+figure (about 176 MiB in US-001) plus a page, against ~52 MiB per extra *context* (US-001) and
+220–260 MiB PSS per extra *process* (US-004). Plus the launcher: **24.8 MiB** for the socket proxy,
+once, and the browser image's unpacked size (1034 MiB as Docker reports it here).
+
+### Spec 1's canary against one launched container
+
+Launched through the proxy with the legitimate body, observed by an `observer` sharing its network
+namespace (`--network container:…`, `NET_RAW` only), the compose `canary` pointed at it by
+`FORAGE_SPIKE_CDP_URL=http://172.30.20.51:9222`, flags on, after `ok:sandbox-on` from
+`sandbox_check` run in the launched container (and again after the canary):
+
+* All tokens are **identical to spec 1's topology A, flags-on, on Docker Desktop**: `ok:` for
+  `control-fetch`, `control-navigation`, `control-webrtc`, `positive-control`, `public-ipv4`,
+  `public-ipv6`, `non-allowlisted-host`, `loopback`, `link-local`, `own-control-ip`, `canary-ip`,
+  `gateways`, `proxy-outside-ip`, `docker-host-names`, `dns-private-answer`, `doh`,
+  `observer:live`; the same two `fail:` lines, `fail:cdp-loopback:readable` and
+  `fail:webrtc-stun:datagram-left`, for the reasons spec 1 recorded (a page can reach Chromium's
+  loopback DevTools port; Chromium's mDNS multicast on the internal bridge). Exit 1, as there.
+* So a launched container is the same network position as a compose service: the containment
+  properties of topology A hold for it, no better and no worse. A container per session does not
+  by itself close either failure; the loopback DevTools port is closed by `--cdp-pipe` (US-001),
+  which a launched container can use unchanged.
+* Proxy log: 4 `allow`, 39 `refuse` (run 1: 4 / 38); the refusals are Chromium's own background
+  traffic at the launch-level proxy, as in US-004.
+
+### Cost of the rung, for US-006
+
+* **The cost is the launcher, not the container.** Starting, stopping and removing are cheap
+  (≈0.8 s to a first render warm, ≈0.24 s to tear down); what a container per session buys
+  (a separate namespace set, filesystem, uid space and cgroup per session; by construction, not
+  measured here, no shared `/proc` or loopback with a sibling, so US-004's same-uid findings should
+  not apply) is paid for with an
+  authority that is root-equivalent unless a **body-validating shim** (above) is built and trusted.
+* The alternative that removes the authority instead: pre-created containers (a fixed pool the
+  controller only *connects to*), which needs no create verb at all but reintroduces slot reuse and
+  cleanup between sessions; not measured here.
+* A path-only socket proxy is not an acceptable launcher. Treat "container per session" as
+  requiring either the shim or an unprivileged runtime (rootless Podman, not measured here).
+* 190 MiB per session against 52 MiB for a context is a 3.6× memory cost for the isolation; the
+  five-container figure is linear, so 10 sessions ≈ 2 GiB before the proxy.

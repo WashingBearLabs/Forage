@@ -1,0 +1,41 @@
+# Container per session through a launcher (spec 2 US-005): an override of
+# compose.yml (topology A). Docker Desktop only; never on thelab.
+#   C="docker compose -p forage-spike -f spikes/browser_egress/compose.yml \
+#       -f spikes/browser_egress/compose.launcher.yml"
+#   $C up -d proxy socket_proxy anchor
+# The standing `browser` service is never started: the launcher creates browser
+# containers (measure_launcher.py) on the stack's own `egress` and `control`
+# networks, which `anchor` keeps alive. The socket proxy is the only holder of the
+# engine socket; it is reachable from the host's loopback only.
+services:
+  socket_proxy:
+    # tecnativa/docker-socket-proxy (HAProxy 3.4), looked up 2026-12-24.
+    image: tecnativa/docker-socket-proxy@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
+    # Root inside, because the engine socket is root-owned; nothing else.
+    user: "0:0"
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 128m
+    tmpfs: [/tmp, /run, /var/lib/haproxy]
+    environment:
+      LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:23750:2375"
+    volumes:
+      - ./launcher_proxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  anchor:
+    # Any image the stack already builds: it only holds `control` open.
+    image: forage-spike-observer:latest
+    entrypoint: ["sleep", "infinity"]
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 16
+    mem_limit: 32m
+    networks:
+      control:
+        ipv4_address: 172.30.20.99
