@@ -28,7 +28,7 @@ _COMPOSE = _SPIKE / "compose.none.yml"
 
 _VOLUMES = {
     "proxy-sock": {"browser", "proxy"},
-    "cdp-sock": {"browser", "attach_smoke", "canary"},
+    "cdp-sock": {"browser", "attach_smoke", "canary", "controller"},
     "registry-sock": {"controller", "proxy"},
 }
 _GROUPS = {"proxy-sock": "3001", "cdp-sock": "3002", "registry-sock": "3003"}
@@ -145,9 +145,9 @@ def test_browser_launch_picks_the_helper_by_topology() -> None:
     assert browser_launch.helper_command("none") == [
         sys.executable, "-m", "spikes.browser_egress.relay", "browser",
     ]  # fmt: skip
-    assert browser_launch.helper_command("bridge")[-1] == (
-        "spikes.browser_egress.cdp_forwarder"
-    )
+    bridge = browser_launch.helper_command("bridge")
+    assert bridge is not None
+    assert bridge[-1] == "spikes.browser_egress.cdp_forwarder"
     with pytest.raises(browser_launch.LaunchError):
         browser_launch.helper_command("host")
 

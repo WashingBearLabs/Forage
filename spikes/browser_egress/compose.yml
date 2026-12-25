@@ -106,6 +106,31 @@ services:
         ipv4_address: 172.30.20.20
     depends_on: [browser]
 
+  # The controller (spec 2 US-001): connects out to the browser's CDP; binds no
+  # listening socket. Pair with FORAGE_SPIKE_BROWSER_ARGS=--cdp-pipe so the
+  # browser serves CDP from a pipe rather than a loopback DevTools port.
+  #   $C run --rm controller render --count=10
+  controller:
+    <<: *hardening
+    profiles: [controller]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/controller.Dockerfile
+    user: "1003:1003"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_CDP_URL: "http://172.30.20.10:9222"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+    tmpfs:
+      - /tmp:uid=1003,gid=1003,mode=0700
+      - /home/pwuser:uid=1003,gid=1003,mode=0700
+    networks:
+      control:
+        ipv4_address: 172.30.20.40
+    depends_on: [browser]
+
   # The canary (US-005, US-007): a CDP client that reads the run's artefacts
   # read-only. Same uid as the browser, whose NetLog is mode 0600.
   #   $C run --rm canary

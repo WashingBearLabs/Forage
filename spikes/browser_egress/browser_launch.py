@@ -36,6 +36,7 @@ installed package, so a Playwright bump that changes the list fails the suite.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import shlex
@@ -55,6 +56,8 @@ QUIC_DEFAULT_IP = "9.9.9.9"
 # negative control, and by sandbox_check to recognise it in a live cmdline.
 NEGATIVE_CONTROL_SWITCH = "--no-sandbox"
 NEGATIVE_CONTROL_MODE = "--no-sandbox-negative-control"
+# spec 2 US-001: CDP on fds 3/4 instead of a loopback port (cdp_pipe.py).
+CDP_PIPE_MODE = "--cdp-pipe"
 
 PLAYWRIGHT_DISABLED_FEATURES: tuple[str, ...] = (
     "AvoidUnnecessaryBeforeUnloadCheckSync",
@@ -131,6 +134,7 @@ class LaunchOptions:
     force_quic_host: str | None = None
     force_quic_ip: str = QUIC_DEFAULT_IP
     negative_control: bool = False
+    cdp_pipe: bool = False
 
 
 def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
@@ -138,8 +142,11 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
     negative = False
     quic_host: str | None = None
     quic_ip = QUIC_DEFAULT_IP
+    cdp_pipe = False
     for arg in argv:
-        if arg == "--flags-off":
+        if arg == CDP_PIPE_MODE:
+            cdp_pipe = True
+        elif arg == "--flags-off":
             flags_off = True
         elif arg == NEGATIVE_CONTROL_MODE:
             negative = True
@@ -163,6 +170,7 @@ def parse_args(argv: Sequence[str], env: Mapping[str, str]) -> LaunchOptions:
         force_quic_host=quic_host,
         force_quic_ip=quic_ip,
         negative_control=negative,
+        cdp_pipe=cdp_pipe,
     )
 
 
@@ -171,7 +179,9 @@ def build_flags(opts: LaunchOptions) -> list[str]:
     flags = [
         "--headless=new",
         f"--user-data-dir={USER_DATA_DIR}",
-        f"--remote-debugging-port={CDP_PORT}",
+        "--remote-debugging-pipe"
+        if opts.cdp_pipe
+        else f"--remote-debugging-port={CDP_PORT}",
     ]
     if not opts.flags_off:
         if opts.proxy is None:
@@ -203,19 +213,83 @@ def find_chromium() -> str:
 TOPOLOGIES = ("bridge", "none")
 
 
-def helper_command(topology: str) -> list[str]:
-    """The child started before Chromium for one topology."""
+def helper_command(topology: str, cdp_pipe: bool = False) -> list[str] | None:
+    """The child started before Chromium for one topology (``None``: no child).
+
+    With ``--cdp-pipe`` the launcher itself serves CDP, so topology A needs no
+    forwarder and topology B's relay carries only the proxy socket.
+    """
     if topology == "bridge":
+        if cdp_pipe:
+            return None
         return [sys.executable, "-m", "spikes.browser_egress.cdp_forwarder"]
     if topology == "none":
-        return [sys.executable, "-m", "spikes.browser_egress.relay", "browser"]
+        relay = [sys.executable, "-m", "spikes.browser_egress.relay", "browser"]
+        return [*relay, "--no-cdp"] if cdp_pipe else relay
     raise LaunchError("FORAGE_SPIKE_TOPOLOGY must be bridge or none")
+
+
+def _child_fds(cmd_read: int, out_write: int) -> None:
+    """In the child: Chromium reads CDP on fd 3 and writes on fd 4."""
+    import fcntl
+
+    high_in = fcntl.fcntl(cmd_read, fcntl.F_DUPFD, 10)
+    high_out = fcntl.fcntl(out_write, fcntl.F_DUPFD, 10)
+    os.dup2(high_in, 3)
+    os.dup2(high_out, 4)
+
+
+def run_with_pipe(chromium: str, flags: list[str], topology: str) -> int:
+    """Run Chromium as a child on a CDP pipe and serve it on the control side."""
+    import asyncio
+
+    from spikes.browser_egress.cdp_forwarder import validate_bind
+    from spikes.browser_egress.cdp_pipe import PipeBridge
+    from spikes.browser_egress.relay import CDP_SOCKET, SOCKET_MODE
+
+    cmd_r, cmd_w = os.pipe()
+    out_r, out_w = os.pipe()
+    child = subprocess.Popen(
+        [chromium, *flags],
+        pass_fds=(3, 4),
+        preexec_fn=lambda: _child_fds(cmd_r, out_w),
+    )
+    os.close(cmd_r)
+    os.close(out_w)
+
+    async def serve() -> None:
+        bridge = PipeBridge(cmd_w, out_r)
+        bridge.start_reader()
+        if topology == "none":
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(CDP_SOCKET)
+            server = await asyncio.start_unix_server(bridge.handle, path=CDP_SOCKET)
+            os.chmod(CDP_SOCKET, SOCKET_MODE)
+        else:
+            host, port = validate_bind(os.environ.get("FORAGE_SPIKE_CDP_BIND"))
+            server = await asyncio.start_server(bridge.handle, host, port)
+        async with server:
+            await bridge.browser_gone.wait()
+
+    asyncio.run(serve())
+    return child.wait()
 
 
 def _wait_for_path(path: str, timeout: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if os.path.exists(path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _wait_for_port(addr: tuple[str, int], timeout: float = 10.0) -> bool:
+    import socket
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with contextlib.suppress(OSError), socket.create_connection(addr, 0.5):
             return True
         time.sleep(0.05)
     return False
@@ -228,18 +302,27 @@ def main() -> None:
         flags = build_flags(opts)
         chromium = find_chromium()
         topology = os.environ.get("FORAGE_SPIKE_TOPOLOGY", "bridge")
-        helper = helper_command(topology)
+        helper = helper_command(topology, opts.cdp_pipe)
     except LaunchError as exc:
         print(f"browser_launch: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     # The helper outlives the exec: it stays a child of the Chromium process.
-    subprocess.Popen(helper)
-    if topology == "none":
+    if helper is not None:
+        subprocess.Popen(helper)
+    if topology == "none" and opts.cdp_pipe:
+        from spikes.browser_egress.relay import PROXY_LISTEN
+
+        if not _wait_for_port(PROXY_LISTEN):
+            print("browser_launch: relay did not come up", file=sys.stderr)
+            raise SystemExit(1)
+    elif topology == "none":
         from spikes.browser_egress.relay import CDP_SOCKET
 
         if not _wait_for_path(CDP_SOCKET):
             print("browser_launch: relay did not come up", file=sys.stderr)
             raise SystemExit(1)
+    if opts.cdp_pipe:
+        raise SystemExit(run_with_pipe(chromium, flags, topology))
     os.execv(chromium, [chromium, *flags])
 
 

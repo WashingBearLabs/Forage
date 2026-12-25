@@ -195,10 +195,14 @@ async def _serve(servers: list[asyncio.Server]) -> None:
     await asyncio.gather(*(s.serve_forever() for s in servers))
 
 
-async def run_browser_side() -> None:
+async def run_browser_side(with_cdp: bool = True) -> None:
     # TCP side first: once cdp.sock exists, both listeners are up
     # (browser_launch waits for that path before exec'ing Chromium).
+    # ``--no-cdp`` (spec 2 US-001): the launcher serves cdp.sock from the pipe.
     proxy = await tcp_to_unix(PROXY_LISTEN, PROXY_SOCKET)
+    if not with_cdp:
+        await _serve([proxy])
+        return
     cdp = await unix_to_tcp(CDP_SOCKET, CDP_UPSTREAM)
     await _serve([proxy, cdp])
 
@@ -219,8 +223,8 @@ def wait_for_port(addr: tuple[str, int], timeout: float = 10.0) -> bool:
 def main(argv: Sequence[str] | None = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        if args == ["browser"]:
-            asyncio.run(run_browser_side())
+        if args in (["browser"], ["browser", "--no-cdp"]):
+            asyncio.run(run_browser_side(with_cdp=len(args) == 1))
             return
         if not args or args[0] != "client":
             raise RelayError("usage: relay browser | relay client --listen ...")

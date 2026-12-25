@@ -121,6 +121,44 @@ services:
       - cdp-sock:/run/forage/cdp-sock
     depends_on: [browser]
 
+  # The controller (spec 2 US-001): no network; its relay client puts a
+  # loopback port in front of cdp.sock (the controller itself binds nothing).
+  # Pair with FORAGE_SPIKE_BROWSER_ARGS=--cdp-pipe.
+  #   $C run --rm --no-deps -T controller render --count=10
+  controller:
+    <<: *hardening
+    profiles: [controller]
+    build:
+      context: ../..
+      dockerfile: spikes/browser_egress/controller.Dockerfile
+    user: "1003:3002"
+    group_add: ["3003"]
+    network_mode: none
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - python3
+      - -m
+      - spikes.browser_egress.relay
+      - client
+      - --listen
+      - 127.0.0.1:9222
+      - --
+      - python3
+      - -m
+      - spikes.browser_egress.controller
+    environment:
+      HOME: /home/pwuser
+      FORAGE_SPIKE_CDP_URL: "http://127.0.0.1:9222"
+      FORAGE_SPIKE_POSITIVE_URL: "https://example.com/"
+    tmpfs:
+      - /tmp:uid=1003,gid=3002,mode=0700
+      - /home/pwuser:uid=1003,gid=3002,mode=0700
+    volumes:
+      - cdp-sock:/run/forage/cdp-sock
+      - registry-sock:/run/forage/registry-sock  # spec 2 US-002
+    depends_on: [browser]
+
   # The canary (US-007): no network; its own relay client carries CDP over
   # cdp-sock. uid 1001 reads the browser's 0600 NetLog; group 3002 the socket.
   #   $C run --rm --no-deps -T canary
@@ -161,20 +199,6 @@ services:
       - ./out/${FORAGE_SPIKE_RUN:-current}/observer:/run-out/observer:ro
       - ./out/${FORAGE_SPIKE_RUN:-current}/webrtc-control:/run-out/webrtc-control:ro
     depends_on: [browser]
-
-  controller:
-    <<: *hardening
-    profiles: [controller]
-    build:
-      context: ../..
-      dockerfile: spikes/browser_egress/proxy.Dockerfile
-    user: "10002:3003"
-    security_opt:
-      - no-new-privileges:true
-    network_mode: none
-    entrypoint: ["python", "-c", "import time; time.sleep(1e9)"]
-    volumes:
-      - registry-sock:/run/forage/registry-sock
 
 volumes:
   proxy-sock: {}

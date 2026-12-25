@@ -36,13 +36,21 @@ _SERVICES = (
     "browser",
     "attach_smoke",
     "canary",
+    "controller",
     "observer",
     "webrtc_control",
 )
-_NETWORKED = ("proxy", "browser", "attach_smoke", "canary", "webrtc_control")
+_NETWORKED = (
+    "proxy",
+    "browser",
+    "attach_smoke",
+    "canary",
+    "controller",
+    "webrtc_control",
+)
 _MEMBERSHIP = {
     "egress": {"browser", "proxy"},
-    "control": {"browser", "attach_smoke", "canary"},
+    "control": {"browser", "attach_smoke", "canary", "controller"},
     "outside": {"proxy"},
     "webrtc": {"webrtc_control"},
 }
