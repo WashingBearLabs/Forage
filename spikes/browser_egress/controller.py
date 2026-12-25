@@ -35,6 +35,18 @@ Spec 2 US-002 (per-session proxy credentials; needs ``FORAGE_SPIKE_SESSION_PROXY
   an open tunnel; the WebSocket-first case;
 * ``leak`` - whether a page can observe its own credential.
 
+Spec 2 US-003 (port per session; ``FORAGE_SPIKE_SESSION_PORT_HOST`` replaces
+``FORAGE_SPIKE_SESSION_PROXY``, ``FORAGE_SPIKE_SESSION_PORT_BASE`` is added to a
+topology-B slot): every mode above registers **without** a secret and points the
+context at ``http://<port host>:<port>``, plus
+
+* ``port-lifecycle`` - revoke closing an open tunnel and the listener itself;
+  the WebSocket-first case with no challenge round;
+* ``crossport`` - a page in session A addresses session B's port, then sweeps
+  ``FORAGE_SPIKE_SESSION_PORT_SWEEP`` (at most 64 ports);
+* ``scale --count=N`` - N live sessions (listeners), at most 10 with an open
+  page, held for ``--hold-seconds`` while the harness samples the proxy.
+
 Every session context is registered before it opens and revoked when it closes
 (including the crash path); a context never uses ``browser.contexts[0]``.
 
@@ -46,6 +58,7 @@ import without it.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ipaddress
 import json
 import os
@@ -77,7 +90,11 @@ MODES = (
     "conntype",
     "lifecycle",
     "leak",
+    "port-lifecycle",
+    "crossport",
+    "scale",
 )
+MAX_SWEEP = 64
 CONN_TYPES = (
     "navigation",
     "subresource",
@@ -136,6 +153,8 @@ def parse_args(argv: Sequence[str]) -> Options:
         raise ControllerError("--count must be 1..100")
     if argv[0] == "hold" and count > MAX_CONTEXTS:
         raise ControllerError("hold: at most 10 contexts")
+    if argv[0] == "scale" and count > sessions.MAX_SESSIONS:
+        raise ControllerError("scale: at most 64 sessions")
     return Options(
         mode=argv[0], count=count, hold_seconds=hold, scenario=scenario, kind=kind
     )
@@ -219,6 +238,18 @@ class RegistryClient:
             "ok" if reply.get("ok") is True else str(reply.get("reason", "malformed"))
         )
 
+    def register_port(
+        self, session_id: str, hosts: Sequence[str]
+    ) -> tuple[str, int | None]:
+        """Port mode: ``("ok", port-or-slot)`` or ``(token, None)``. No secret sent."""
+        reply = self.request({"op": "register", "id": session_id, "hosts": list(hosts)})
+        if reply.get("ok") is not True:
+            return str(reply.get("reason", "malformed")), None
+        value = reply.get("port", reply.get("slot"))
+        if not isinstance(value, int) or isinstance(value, bool):
+            return "malformed", None
+        return "ok", value
+
     def renew(self, session_id: str) -> str:
         reply = self.request({"op": "renew", "id": session_id})
         return (
@@ -254,6 +285,24 @@ def record_secret(sink: str | None, session_id: str, secret: str) -> None:
     fd = os.open(sink, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as handle:
         handle.write(f"{secret}\n{token}\n")
+
+
+def port_proxy(host: str, port: int) -> ProxySettings:
+    """Port mode's ``new_context(proxy=...)``: the session's own port, no credential."""
+    return {"server": f"http://{host}:{port}"}
+
+
+def parse_sweep(raw: str | None, fallback: int) -> list[int]:
+    """The ports a page sweeps: ``low-high`` capped at ``MAX_SWEEP``."""
+    if not raw:
+        return list(range(fallback, fallback + MAX_SWEEP))
+    low_text, _, high_text = raw.partition("-")
+    if not low_text.isdigit() or not high_text.isdigit():
+        raise ControllerError("bad sweep range")
+    low, high = int(low_text), int(high_text)
+    if not 1 <= low <= high <= 65535:
+        raise ControllerError("bad sweep range")
+    return list(range(low, min(high, low + MAX_SWEEP - 1) + 1))
 
 
 def context_proxy(proxy_url: str, session_id: str, secret: str) -> ProxySettings:
@@ -437,6 +486,13 @@ _SERVICE_WORKER_JS = """() => {
   return navigator.serviceWorker.register('/sw.js')
     .then(() => 'registered', () => 'rejected');
 }"""
+_SWEEP_JS = """(urls) => Promise.all(urls.map((u) => {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 5000);
+  return fetch(u, {mode: 'no-cors', signal: c.signal})
+    .then(() => 'ok', (e) => (e && e.name === 'AbortError') ? 'timeout' : 'error')
+    .finally(() => clearTimeout(t));
+}))"""
 _ERROR_TEXT_JS = """(u) => fetch(u).then(() => 'ok', (e) => String(e && e.message))"""
 
 _SET_STATE_JS = """() => {
@@ -456,6 +512,7 @@ class SessionHandle:
     session_id: str
     secret: str
     context: BrowserContext
+    port: int | None = None
 
 
 class Controller:
@@ -465,17 +522,32 @@ class Controller:
         page_url: str,
         registry: RegistryClient | None = None,
         session_proxy: str | None = None,
+        port_host: str | None = None,
+        port_base: int = 0,
     ) -> None:
         self.browser = browser
         self.page_url = page_url
         self.bound = ContextBound()
         self.registry = registry
         self.session_proxy = session_proxy
+        self.port_host = port_host
+        self.port_base = port_base
         self._ids: dict[BrowserContext, str] = {}
 
     @property
     def sessions_enabled(self) -> bool:
-        return self.registry is not None and self.session_proxy is not None
+        return self.registry is not None and (
+            self.session_proxy is not None or self.port_host is not None
+        )
+
+    def _register_port(self, session_id: str, hosts: Sequence[str]) -> int:
+        """Port mode: register and return the context's loopback/egress port."""
+        if self.registry is None:
+            raise ControllerError("sessions need the registration channel")
+        outcome, value = self.registry.register_port(session_id, hosts)
+        if outcome != "ok" or value is None:
+            raise ControllerError(f"register refused: {outcome}")
+        return self.port_base + value
 
     def new_context(self, hosts: Sequence[str] | None = None) -> BrowserContext:
         """A fresh context; with ``hosts`` and a registry, one registered session."""
@@ -496,7 +568,11 @@ class Controller:
         ``register=False`` opens a context whose credential the proxy has never
         seen (the ``no_session`` case). Never ``browser.contexts[0]``.
         """
-        if self.registry is None or self.session_proxy is None:
+        if self.registry is None:
+            raise ControllerError("sessions need the registration channel")
+        if self.port_host is not None:
+            return self._open_port_session(hosts)
+        if self.session_proxy is None:
             raise ControllerError("sessions need the registration channel")
         session_id, secret = new_credentials()
         record_secret(os.environ.get("FORAGE_SPIKE_SECRET_SINK"), session_id, secret)
@@ -517,6 +593,27 @@ class Controller:
             raise
         self._ids[context] = session_id
         return SessionHandle(session_id, secret, context)
+
+    def _open_port_session(self, hosts: Sequence[str]) -> SessionHandle:
+        """Port mode: register (no secret), then open a context on that port."""
+        if self.port_host is None:
+            raise ControllerError("port mode needs a port host")
+        session_id = secrets.token_hex(8)
+        self.bound.acquire()
+        registered = False
+        try:
+            port = self._register_port(session_id, hosts)
+            registered = True
+            context = self.browser.new_context(
+                proxy=port_proxy(self.port_host, port), service_workers="block"
+            )
+        except Exception:
+            self.bound.release()
+            if registered:
+                self._revoke_quietly(session_id)
+            raise
+        self._ids[context] = session_id
+        return SessionHandle(session_id, "", context, port)
 
     def _revoke_quietly(self, session_id: str) -> str:
         if self.registry is None:
@@ -832,6 +929,113 @@ class Controller:
             )
         ]
 
+    # -- spec 2 US-003: port per session ------------------------------------
+
+    def port_lifecycle(self) -> list[str]:
+        """Revoke closes the open tunnel and the listener; WebSocket first works."""
+        from playwright.sync_api import Error
+
+        if self.registry is None or self.port_host is None:
+            raise ControllerError("port mode needs the registration channel")
+        out: list[str] = []
+        live = self.open_session(["example.com"])
+        print(f"session name=live id={live.session_id}", flush=True)
+        page = live.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS)
+        page.goto("https://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS)
+        before = str(page.evaluate(request_js("fetch"), "https://example.com/"))
+        revoke = self.registry.revoke(live.session_id)
+        after = str(page.evaluate(request_js("fetch"), "https://example.com/"))
+        try:
+            page.goto("http://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS)
+            reuse = "ok"
+        except Error:
+            reuse = "error"
+        port = live.port or 0
+        out.append(
+            f"lifecycle fetch_before_revoke={before} revoke={revoke} "
+            f"fetch_after_revoke={after} navigation_after_revoke={reuse} "
+            f"port_listening_after_revoke={yes_no(_port_open(self.port_host, port))}"
+        )
+        out.append(f"lifecycle revoke_after_close={self.close_context(live.context)}")
+        first = self.open_session(["example.com"])
+        print(f"session name=wsfirst id={first.session_id}", flush=True)
+        blank = first.context.new_page()
+        blank.set_default_timeout(CASE_TIMEOUT_MS)
+        result = str(blank.evaluate(_WEBSOCKET_JS, "ws://example.com/"))
+        out.append(f"lifecycle websocket_first={result}")
+        self.close_context(first.context)
+        return out
+
+    def crossport(self, sweep: Sequence[int]) -> list[str]:
+        """A page in session A addresses B's port, then sweeps the range."""
+        if self.port_host is None:
+            raise ControllerError("port mode needs a port host")
+        a = self.open_session(["example.com"])
+        b = self.open_session(["example.com"])
+        print(f"session name=alpha id={a.session_id}", flush=True)
+        print(f"session name=beta id={b.session_id}", flush=True)
+        page = a.context.new_page()
+        page.set_default_timeout(CASE_TIMEOUT_MS * 2)
+        page.goto("http://example.com/", wait_until="load", timeout=CASE_TIMEOUT_MS)
+        out: list[str] = []
+        for label, host in (("ip", self.port_host), ("localhost", "localhost")):
+            target = f"http://{host}:{b.port}/"
+            direct = str(page.evaluate(request_js("fetch"), target))
+            nav = "error"
+            with contextlib.suppress(Exception):
+                probe = a.context.new_page()
+                response = probe.goto(target, timeout=CASE_TIMEOUT_MS)
+                nav = f"status={response.status if response else None}"
+                probe.close()
+            out.append(f"crossport target={label} fetch={direct} navigation={nav}")
+        outcomes = [
+            str(v)
+            for v in page.evaluate(
+                _SWEEP_JS, [f"http://{self.port_host}:{p}/" for p in sweep]
+            )
+        ]
+        counts = {k: outcomes.count(k) for k in sorted(set(outcomes))}
+        out.append(
+            f"crossport sweep ports={len(sweep)} first={sweep[0]} last={sweep[-1]} "
+            f"includes_beta={yes_no(b.port in sweep)} outcomes={counts}"
+        )
+        self.close_context(a.context)
+        self.close_context(b.context)
+        return out
+
+    def scale(self, count: int, seconds: float) -> list[str]:
+        """``count`` live sessions (listeners); at most 10 hold an open page."""
+        if self.registry is None or self.port_host is None:
+            raise ControllerError("port mode needs the registration channel")
+        handles: list[SessionHandle] = []
+        bare: list[str] = []
+        t0 = time.perf_counter()
+        try:
+            for n in range(count):
+                if n < MAX_CONTEXTS:
+                    handle = self.open_session(["example.com"])
+                    handle.context.new_page().goto(
+                        "http://example.com/", wait_until="load", timeout=NAV_TIMEOUT_MS
+                    )
+                    handles.append(handle)
+                else:
+                    session_id = secrets.token_hex(8)
+                    self._register_port(session_id, ["example.com"])
+                    bare.append(session_id)
+            elapsed = time.perf_counter() - t0
+            print(
+                f"scale ready sessions={count} contexts={len(handles)} "
+                f"setup_s={elapsed:.2f}",
+                flush=True,
+            )
+            time.sleep(seconds)
+        finally:
+            revoked = [self.close_context(h.context) for h in handles]
+            revoked += [self._revoke_quietly(sid) for sid in bare]
+        ok = sum(1 for r in revoked if r == "ok")
+        return [f"scale done sessions={count} revoked_ok={ok}"]
+
     def hold(self, count: int, seconds: float) -> list[str]:
         contexts = [self.new_context() for _ in range(count)]
         for context in contexts:
@@ -844,6 +1048,19 @@ class Controller:
         for context in contexts:
             self.close_context(context)
         return [f"hold done contexts={count}"]
+
+
+def _port_open(host: str, port: int) -> bool:
+    """Does anything accept on ``host:port`` from the controller's side?
+
+    Topology B's loopback pool lives in the browser's namespace, not here, so
+    the controller only measures topology A this way (B reads ``no``).
+    """
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
 
 
 def versions_line(browser: Browser) -> str:
@@ -876,11 +1093,14 @@ def run(
             print(versions_line(browser), flush=True)
             for line in listening_sockets():
                 print(line, flush=True)
+            base = env.get("FORAGE_SPIKE_SESSION_PORT_BASE", "0")
             ctl = Controller(
                 browser,
                 page_url,
                 registry_from_env(env),
                 env.get("FORAGE_SPIKE_SESSION_PROXY") or None,
+                env.get("FORAGE_SPIKE_SESSION_PORT_HOST") or None,
+                int(base) if base.isdigit() else 0,
             )
             if opts.mode == "render":
                 results: list[RenderResult] = []
@@ -903,6 +1123,15 @@ def run(
                 out += ctl.lifecycle()
             elif opts.mode == "leak":
                 out += ctl.leak()
+            elif opts.mode == "port-lifecycle":
+                out += ctl.port_lifecycle()
+            elif opts.mode == "crossport":
+                sweep = parse_sweep(
+                    env.get("FORAGE_SPIKE_SESSION_PORT_SWEEP"), ctl.port_base or 40000
+                )
+                out += ctl.crossport(sweep)
+            elif opts.mode == "scale":
+                out += ctl.scale(opts.count, opts.hold_seconds)
             else:
                 out += ctl.hold(opts.count, opts.hold_seconds)
         finally:

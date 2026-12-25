@@ -1,0 +1,32 @@
+# Topology B with a proxy port per session (spec 2 US-003): an override.
+#   C="docker compose -p forage-spike-none -f spikes/browser_egress/compose.none.yml \
+#       -f spikes/browser_egress/compose.ports.none.yml"
+# Chromium's proxy setting cannot name a unix socket, so the browser-side relay
+# (--session-pool) pre-opens 64 loopback ports, 127.0.0.1:3200+N ->
+# proxy-sock/sess-N.sock; `register` binds a free slot N to sess-N.sock on the
+# proxy and returns N; the context uses http://127.0.0.1:3200+N. The harness sets
+# FORAGE_SPIKE_BROWSER_ARGS="--cdp-pipe --background-relay --session-pool".
+services:
+  proxy:
+    environment:
+      SPIKE_PROXY_BACKGROUND_SOCKET: /run/forage/proxy-sock/proxy-bg.sock
+      SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+      SPIKE_SESSION_SOCKET_DIR: /run/forage/proxy-sock
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+
+  browser:
+    environment:
+      FORAGE_SPIKE_PROXY: "http://127.0.0.1:3129"
+
+  controller:
+    environment:
+      FORAGE_SPIKE_SESSION_PORT_HOST: "127.0.0.1"
+      FORAGE_SPIKE_SESSION_PORT_BASE: "3200"
+      FORAGE_SPIKE_SESSION_PORT_SWEEP: "3200-3263"
+      FORAGE_SPIKE_REGISTRY_SOCKET: /run/forage/registry-sock/registry.sock
+      FORAGE_SPIKE_REGISTRY_KEY_FILE: /run/forage/registry.key
+    volumes:
+      - ./out/registry.key:/run/forage/registry.key:ro
+      - ./out/${FORAGE_SPIKE_RUN:-current}/controller:/out

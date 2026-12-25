@@ -41,6 +41,14 @@ open tunnels, and an ``allow`` is only logged after a synchronous liveness check
 so none follows an acknowledged revoke. Without a registry socket the proxy is
 exactly the session-less proxy of spec 1.
 
+**Port per session (spec 2 US-003).** With ``SPIKE_SESSION_PORT_RANGE`` (topology
+A, TCP on ``SPIKE_SESSION_PORT_HOST``) or ``SPIKE_SESSION_SOCKET_DIR`` (topology B,
+``sess-N.sock`` for the relay's pool) a ``register`` carries no secret: the proxy
+opens a listener bound to that session and replies with its ``port`` / ``slot``.
+Requests on it need no credential (no ``challenge`` round) and are attributed to
+the listener's session. Revoke or lapse closes the listener as well as the
+tunnels; the same bounds and the same synchronous liveness check apply.
+
 Runs as a script inside the proxy image (``python /app/proxy.py``), where
 ``url_validator.py`` sits beside it, and imports as
 ``spikes.browser_egress.proxy`` in the hermetic tests.
@@ -52,6 +60,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import functools
 import ipaddress
 import logging
 import os
@@ -311,6 +320,42 @@ def listeners_from_env(env: Mapping[str, str]) -> Listeners:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SessionPorts:
+    """Port per session: TCP ports on ``host`` (A), pool slots in ``socket_dir`` (B)."""
+
+    host: str | None = None
+    ports: range | None = None
+    socket_dir: str | None = None
+    slots: int = sessions.PORT_POOL_SIZE
+
+    def allocator(self) -> sessions.PortAllocator:
+        if self.ports is not None:
+            return sessions.PortAllocator(self.ports, reuse=False)
+        return sessions.PortAllocator(range(self.slots), reuse=True)
+
+    def slot_path(self, slot: int) -> str:
+        return os.path.join(self.socket_dir or "", f"sess-{slot}.sock")
+
+
+def session_ports_from_env(env: Mapping[str, str]) -> SessionPorts | None:
+    """Port mode from the environment, or ``None`` (credential mode)."""
+    port_range = _optional(env, "SPIKE_SESSION_PORT_RANGE")
+    socket_dir = _optional(env, "SPIKE_SESSION_SOCKET_DIR")
+    if port_range is not None and socket_dir is not None:
+        raise ConfigError("session ports")
+    if socket_dir is not None:
+        return SessionPorts(socket_dir=socket_dir)
+    if port_range is None:
+        return None
+    host, _ = parse_bind(f"{_optional(env, 'SPIKE_SESSION_PORT_HOST') or ''}:1")
+    try:
+        ports = sessions.parse_port_range(port_range)
+    except ValueError:
+        raise ConfigError("session ports") from None
+    return SessionPorts(host=host, ports=ports)
+
+
 def config_from_env(env: Mapping[str, str]) -> ProxyConfig:
     return ProxyConfig(
         allowlist=parse_allowlist(env.get("SPIKE_ALLOWLIST")),
@@ -459,6 +504,7 @@ class EgressProxy:
         *,
         table: sessions.SessionTable | None = None,
         registry_key: bytes | None = None,
+        session_ports: SessionPorts | None = None,
     ) -> None:
         self._config = config
         self._bounds = config.bounds
@@ -467,6 +513,14 @@ class EgressProxy:
         self._table = table
         self._registry_key = registry_key
         self._tunnels: dict[str, set[tuple[Writer, Writer]]] = {}
+        self._session_ports = session_ports
+        self._allocator = None if session_ports is None else session_ports.allocator()
+        self._listeners: dict[str, tuple[asyncio.Server, int]] = {}
+
+    @property
+    def session_listeners(self) -> dict[str, int]:
+        """Live session id -> its port (A) or slot (B)."""
+        return {sid: value for sid, (_, value) in self._listeners.items()}
 
     @property
     def active_connections(self) -> int:
@@ -480,8 +534,19 @@ class EgressProxy:
     ) -> None:
         await self._serve(reader, writer, background=True)
 
+    async def handle_bound(
+        self, session_id: str, reader: asyncio.StreamReader, writer: Writer
+    ) -> None:
+        """A session's own listener (port mode): the listener is the identity."""
+        await self._serve(reader, writer, background=False, bound=session_id)
+
     async def _serve(
-        self, reader: asyncio.StreamReader, writer: Writer, *, background: bool
+        self,
+        reader: asyncio.StreamReader,
+        writer: Writer,
+        *,
+        background: bool,
+        bound: str | None = None,
     ) -> None:
         if self._active >= self._bounds.max_connections:
             _log_refusal("busy")
@@ -490,7 +555,7 @@ class EgressProxy:
             return
         self._active += 1
         try:
-            await self._run(reader, writer, background=background)
+            await self._run(reader, writer, background=background, bound=bound)
         except Challenge:
             logger.info(CHALLENGE_LINE)
             with contextlib.suppress(Exception):
@@ -621,7 +686,12 @@ class EgressProxy:
             raise Refusal("connect_failed", respond=respond) from None
 
     async def _run(
-        self, reader: asyncio.StreamReader, writer: Writer, *, background: bool
+        self,
+        reader: asyncio.StreamReader,
+        writer: Writer,
+        *,
+        background: bool,
+        bound: str | None = None,
     ) -> None:
         if not background and self._config.allowlist is None:
             raise Refusal("allowlist_invalid")
@@ -635,7 +705,12 @@ class EgressProxy:
             raise Refusal("background", host=_background_host(method, target))
         method, target = await self._read_request_line(reader)
         headers = await self._read_headers(reader)
-        session = self._authenticate(headers)
+        if bound is not None:
+            session = None if self._table is None else self._table.live(bound)
+            if session is None:
+                raise Refusal("session_closed", session=bound)
+        else:
+            session = self._authenticate(headers)
         try:
             if method == "CONNECT":
                 await self._connect_tunnel(reader, writer, target, session)
@@ -708,7 +783,13 @@ class EgressProxy:
             )
 
     def close_session(self, session_id: str) -> int:
-        """Close every open tunnel of a session; return how many there were."""
+        """Close a session's listener (port mode) and every open tunnel of it.
+
+        Returns how many tunnels there were. The listener closes first, so no
+        new connection is accepted on it; one accepted earlier but not yet
+        admitted meets ``_admit``'s liveness check.
+        """
+        self._close_listener(session_id)
         pairs = self._tunnels.pop(session_id, set())
         for cwriter, uwriter in pairs:
             _log_refusal("session_closed", session=session_id)
@@ -717,6 +798,43 @@ class EgressProxy:
             with contextlib.suppress(Exception):
                 uwriter.close()
         return len(pairs)
+
+    # -- port per session (spec 2 US-003) -----------------------------------
+
+    async def _open_listener(self, session_id: str) -> dict[str, int]:
+        """Open the session's own listener; the reply's ``port`` or ``slot``."""
+        ports = self._session_ports
+        allocator = self._allocator
+        if ports is None or allocator is None:
+            raise sessions.RegistryError("malformed", session_id)
+        handler = functools.partial(self.handle_bound, session_id)
+        for _ in range(8):  # a port taken by something else is burnt, not retried
+            value = allocator.allocate()
+            try:
+                if ports.ports is not None:
+                    server = await asyncio.start_server(
+                        handler, host=ports.host, port=value, limit=_STREAM_LIMIT
+                    )
+                else:
+                    server = await _start_unix(handler, ports.slot_path(value))
+            except (OSError, ConfigError):
+                allocator.release(value)
+                continue
+            self._listeners[session_id] = (server, value)
+            return {"port": value} if ports.ports is not None else {"slot": value}
+        raise sessions.RegistryError("no_port", session_id)
+
+    def _close_listener(self, session_id: str) -> None:
+        entry = self._listeners.pop(session_id, None)
+        if entry is None:
+            return
+        server, value = entry
+        server.close()
+        if self._session_ports is not None and self._session_ports.ports is None:
+            with contextlib.suppress(OSError):
+                os.unlink(self._session_ports.slot_path(value))
+        if self._allocator is not None:
+            self._allocator.release(value)
 
     def expire_sessions(self) -> list[str]:
         """Lapse overdue leases and close their tunnels (the reaper's one step)."""
@@ -734,6 +852,7 @@ class EgressProxy:
     ) -> None:
         """One signed JSON message per connection; one JSON line back."""
         error: sessions.RegistryError | None = None
+        extra: dict[str, int] | None = None
         try:
             try:
                 line = await asyncio.wait_for(reader.readline(), 5.0)
@@ -743,11 +862,26 @@ class EgressProxy:
                 return
             if self._table is None or self._registry_key is None:
                 raise sessions.RegistryError("bad_mac")
+            port_mode = self._session_ports is not None
             applied = sessions.apply_message(
-                self._table, self._registry_key, line.rstrip(b"\r\n"), _canonical_entry
+                self._table,
+                self._registry_key,
+                line.rstrip(b"\r\n"),
+                _canonical_entry,
+                port_mode=port_mode,
             )
             if applied.op == "revoke":
                 self.close_session(applied.session_id)  # before the ack is sent
+            elif applied.op == "register" and port_mode:
+                try:
+                    extra = await self._open_listener(applied.session_id)
+                except sessions.RegistryError:
+                    self._table.revoke(applied.session_id)
+                    raise
+                if not self._table.is_live(applied.session_id):
+                    # revoked while the listener was opening: close it again
+                    self.close_session(applied.session_id)
+                    raise sessions.RegistryError("unknown_session", applied.session_id)
             logger.info("registry ok op=%s session=%s", applied.op, applied.session_id)
         except sessions.RegistryError as exc:
             error = exc
@@ -762,7 +896,7 @@ class EgressProxy:
             logger.info("registry refuse reason=%s", error.reason)
         finally:
             with contextlib.suppress(Exception):
-                writer.write(sessions.reply(error))
+                writer.write(sessions.reply(error, None if error else extra))
                 await writer.drain()
             await _close(writer)
 
@@ -993,12 +1127,19 @@ async def _serve_forever(env: Mapping[str, str]) -> None:
     if config.allowlist is None:
         logger.warning("startup allowlist_invalid: every request will be refused")
     if not listeners.sessions_enabled():
+        if session_ports_from_env(env) is not None:
+            raise ConfigError("session ports need the registry socket")
         servers = await start_listeners(EgressProxy(config), listeners)
         await asyncio.gather(*(server.serve_forever() for server in servers))
         return
     key = read_registry_key(_optional(env, "SPIKE_REGISTRY_KEY_FILE"))
     table = sessions.SessionTable(config.allowlist or ())
-    proxy = EgressProxy(config, table=table, registry_key=key)
+    proxy = EgressProxy(
+        config,
+        table=table,
+        registry_key=key,
+        session_ports=session_ports_from_env(env),
+    )
     servers = await start_listeners(proxy, listeners)
     await asyncio.gather(
         _reap_forever(proxy), *(server.serve_forever() for server in servers)

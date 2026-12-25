@@ -10,7 +10,11 @@ are reported separately rather than failing the run.
 
     python -m spikes.browser_egress.session_check <fixture.json> <scenario> \
         <controller.out> <proxy.log>
+    python -m spikes.browser_egress.session_check <fixture.json> <scenario> \
+        <controller.out> <proxy.log> --expect-challenge=0   # port per session
     python -m spikes.browser_egress.session_check conntype <controller.out> \
+        <proxy.slice>
+    python -m spikes.browser_egress.session_check crossport <controller.out> \
         <proxy.slice>
     python -m spikes.browser_egress.session_check sweep <needles-file> <artefact>...
 
@@ -85,8 +89,12 @@ def check(
     scenario: sessions.Scenario,
     ids: Mapping[str, str],
     proxy_lines: Sequence[str],
+    *,
+    expect_challenge: int | None = None,
 ) -> list[str]:
+    """``expect_challenge`` overrides the fixture's count (port mode expects 0)."""
     seen = observe(ids, proxy_lines)
+    challenge = scenario.challenge if expect_challenge is None else expect_challenge
     tokens = [
         "ok:allowed-set"
         if seen.allowed == scenario.allowed
@@ -95,7 +103,7 @@ def check(
         if seen.refused == scenario.refuse
         else f"fail:refuse-counts:{seen.refused}",
         "ok:challenge-total"
-        if seen.challenges == scenario.challenge
+        if seen.challenges == challenge
         else f"fail:challenge-total:{seen.challenges}",
         "ok:no-unattributed-allow"
         if seen.unattributed_allows == 0
@@ -162,6 +170,44 @@ def conntype_report(controller_lines: Sequence[str], proxy_lines: Sequence[str])
     )
 
 
+_ANY_REFUSE = re.compile(r"\brefuse reason=(\w+)(?: session=([0-9a-f]{16}))?")
+
+
+def crossport_report(
+    controller_lines: Sequence[str], proxy_lines: Sequence[str]
+) -> list[str]:
+    """Spec 2 US-003: what A's cross-port and sweep requests did, by the proxy log.
+
+    ``beta`` never opens a page, so any ``allow`` or ``refuse`` line carrying its
+    id (its own ``registry`` lines aside) means a page in ``alpha`` reached beta's listener. ``alpha``'s refusals
+    are counted by reason; session-less refusals (a listener with no session,
+    the background listener) are counted apart.
+    """
+    ids = session_ids(controller_lines)
+    alpha, beta = ids.get("alpha", "-"), ids.get("beta", "-")
+    reasons: dict[str, int] = {}
+    unattributed: dict[str, int] = {}
+    beta_lines = 0
+    for line in proxy_lines:
+        if f"session={beta}" in line and " registry " not in f" {line}":
+            beta_lines += 1  # beta's own registration lines are not traffic
+        match = _ANY_REFUSE.search(line)
+        if match is None:
+            continue
+        if match.group(2) == alpha:
+            reasons[match.group(1)] = reasons.get(match.group(1), 0) + 1
+        elif match.group(2) is None:
+            unattributed[match.group(1)] = unattributed.get(match.group(1), 0) + 1
+    return [
+        f"crossport proxy alpha_refusals={dict(sorted(reasons.items()))} "
+        f"sessionless_refusals={dict(sorted(unattributed.items()))} "
+        f"beta_lines={beta_lines}",
+        "ok:crossport-beta-unreached"
+        if beta_lines == 0
+        else f"fail:crossport-beta-reached:{beta_lines}",
+    ]
+
+
 def main(argv: Sequence[str]) -> int:
     if argv[:1] == ["conntype"] and len(argv) == 3:
         print(
@@ -171,6 +217,13 @@ def main(argv: Sequence[str]) -> int:
             )
         )
         return 0
+    if argv[:1] == ["crossport"] and len(argv) == 3:
+        tokens = crossport_report(
+            Path(argv[1]).read_text().splitlines(),
+            Path(argv[2]).read_text().splitlines(),
+        )
+        print("\n".join(tokens))
+        return 1 if any(t.startswith("fail:") for t in tokens) else 0
     if argv[:1] == ["sweep"] and len(argv) >= 3:
         needles = Path(argv[1]).read_text().split()
         hits = sweep(needles, [Path(p) for p in argv[2:]])
@@ -178,6 +231,11 @@ def main(argv: Sequence[str]) -> int:
             "ok:sentinel-sweep" if not hits else f"fail:sentinel-sweep:{sorted(hits)}"
         )
         return 1 if hits else 0
+    expect: int | None = None
+    if len(argv) == 5 and argv[4].startswith("--expect-challenge="):
+        value = argv[4].partition("=")[2]
+        expect = int(value) if value.isdigit() else None
+        argv = argv[:4]
     if len(argv) != 4 or argv[1] not in sessions.SCENARIOS:
         print(
             "usage: session_check <fixture.json> <scenario> "
@@ -187,7 +245,7 @@ def main(argv: Sequence[str]) -> int:
     fixture = sessions.parse_fixture(json.loads(Path(argv[0]).read_text()))
     ids = session_ids(Path(argv[2]).read_text().splitlines())
     lines = Path(argv[3]).read_text().splitlines()
-    tokens = check(fixture.scenarios[argv[1]], ids, lines)
+    tokens = check(fixture.scenarios[argv[1]], ids, lines, expect_challenge=expect)
     print("\n".join(tokens))
     return 1 if any(t.startswith("fail:") for t in tokens) else 0
 

@@ -19,6 +19,13 @@ Registration messages are one JSON object, at most ``MAX_MESSAGE`` bytes, each
 authenticated by ``mac`` = HMAC-SHA256 over the other fields with a per-run key.
 There is no replay protection (the socket is reachable only by the controller
 and the proxy); that is a recorded residual, not a gap.
+
+**Port per session (spec 2 US-003).** In port mode a ``register`` carries no
+secret (one is refused as ``malformed``): the session's identity is the listener
+the proxy opens for it. ``PortAllocator`` draws that listener's port (topology A,
+from a configured range, never reused within a run) or pool slot (topology B,
+``sess-N.sock`` behind the relay's ``3200+N``; the fixed pool forces a closed
+slot to be reused) at random, and ``reply`` returns it.
 """
 
 from __future__ import annotations
@@ -26,7 +33,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import random
 import re
+import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -39,11 +48,16 @@ MAX_MESSAGE = 16 * 1024
 LEASE_SECONDS = 15 * 60.0
 MAX_TOMBSTONES = 1024
 MIN_KEY_BYTES = 16
+PORT_POOL_BASE = 3200
+"""Topology B: the relay's loopback port for slot N is ``PORT_POOL_BASE + N``."""
+PORT_POOL_SIZE = 64
+MAX_PORT_RANGE = 4096
 
 REGISTRY_REASONS: frozenset[str] = frozenset(
     {
         "bad_mac",
         "malformed",
+        "no_port",
         "oversize",
         "registration_widens",
         "session_exists",
@@ -163,8 +177,14 @@ class SessionTable:
 
     def is_live(self, session_id: str) -> bool:
         """True while the session exists and its lease has not lapsed."""
+        return self.live(session_id) is not None
+
+    def live(self, session_id: str) -> Session | None:
+        """The session while it exists and its lease has not lapsed, else ``None``."""
         session = self._live.get(session_id)
-        return session is not None and session.expires > self._clock()
+        if session is None or session.expires <= self._clock():
+            return None
+        return session
 
     def authenticate(self, session_id: str, secret: str) -> AuthResult:
         """Classify a presented credential. A wrong secret is ``unknown``."""
@@ -234,11 +254,15 @@ def apply_message(
     key: bytes,
     raw: bytes,
     canonical: Callable[[str], str | None],
+    *,
+    port_mode: bool = False,
 ) -> Applied:
     """Verify, validate and apply one message; raise ``RegistryError`` otherwise.
 
     The MAC is checked before any field is interpreted. Nothing in the message
-    (secret included) reaches an exception.
+    (secret included) reaches an exception. With ``port_mode`` a ``register``
+    must carry **no** secret; the table holds the digest of a throwaway one, so
+    no credential can ever authenticate a port-mode session.
     """
     message = _verified_body(key, raw)
     op = message.get("op")
@@ -257,6 +281,10 @@ def apply_message(
     else:
         secret = message.get("secret")
         hosts_raw: object = message.get("hosts")
+        if port_mode:
+            if "secret" in message:
+                raise RegistryError("malformed", session_id)
+            secret = secrets.token_urlsafe(32)
         if (
             not isinstance(secret, str)
             or not _SECRET_RE.fullmatch(secret)
@@ -276,12 +304,77 @@ def apply_message(
     return Applied(op, session_id)
 
 
-def reply(error: RegistryError | None) -> bytes:
-    """The one-line reply: ``{"ok": true}`` or ``{"ok": false, "reason": token}``."""
-    body: dict[str, Any] = {"ok": True}
+def reply(error: RegistryError | None, extra: dict[str, int] | None = None) -> bytes:
+    """The one-line reply: ``{"ok": true}`` or ``{"ok": false, "reason": token}``.
+
+    ``extra`` (port mode) adds the session's ``port`` or ``slot`` to a success.
+    """
+    body: dict[str, Any] = {"ok": True, **(extra or {})}
     if error is not None:
         body = {"ok": False, "reason": error.reason}
     return json.dumps(body).encode("utf-8") + b"\n"
+
+
+# ---------------------------------------------------------------------------
+# Port per session (spec 2 US-003)
+# ---------------------------------------------------------------------------
+
+
+def parse_port_range(raw: str) -> range:
+    """``low-high`` inclusive, unprivileged, at most ``MAX_PORT_RANGE`` ports."""
+    low_text, sep, high_text = raw.strip().partition("-")
+    if not sep or not low_text.isdigit() or not high_text.isdigit():
+        raise ValueError("port range")
+    low, high = int(low_text), int(high_text)
+    if not 1024 <= low <= high <= 65535 or high - low + 1 > MAX_PORT_RANGE:
+        raise ValueError("port range")
+    return range(low, high + 1)
+
+
+class PortAllocator:
+    """Draw session ports (or pool slots) at random from a fixed candidate set.
+
+    ``reuse=False`` (topology A): a value is handed out at most once per run,
+    even after its session closes, so a stale port can never name a new
+    session. ``reuse=True`` (topology B's fixed pool): a released slot may be
+    drawn again. Exhaustion is ``no_port``. The draw uses ``SystemRandom`` by
+    default, so the next port is not predictable from earlier ones.
+    """
+
+    def __init__(
+        self,
+        candidates: Sequence[int],
+        *,
+        reuse: bool,
+        rng: random.Random | None = None,
+    ) -> None:
+        self._candidates = tuple(dict.fromkeys(candidates))
+        self._reuse = reuse
+        self._rng = rng or random.SystemRandom()
+        self._in_use: set[int] = set()
+        self._spent: set[int] = set()
+
+    @property
+    def in_use(self) -> frozenset[int]:
+        return frozenset(self._in_use)
+
+    @property
+    def spent(self) -> frozenset[int]:
+        """Every value ever handed out (or burnt by a failed bind)."""
+        return frozenset(self._spent)
+
+    def allocate(self) -> int:
+        blocked = self._in_use if self._reuse else self._in_use | self._spent
+        free = [c for c in self._candidates if c not in blocked]
+        if not free:
+            raise RegistryError("no_port")
+        value = self._rng.choice(free)
+        self._in_use.add(value)
+        self._spent.add(value)
+        return value
+
+    def release(self, value: int) -> None:
+        self._in_use.discard(value)
 
 
 # ---------------------------------------------------------------------------

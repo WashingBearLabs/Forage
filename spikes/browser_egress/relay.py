@@ -45,6 +45,9 @@ CDP_UPSTREAM = ("127.0.0.1", 9222)
 BACKGROUND_SOCKET = "/run/forage/proxy-sock/proxy-bg.sock"
 BACKGROUND_LISTEN = ("127.0.0.1", 3129)
 SOCKET_MODE = 0o660
+SESSION_POOL_BASE = 3200
+SESSION_POOL_SIZE = 64
+SESSION_SOCKET_DIR = "/run/forage/proxy-sock"
 _CHUNK = 65536
 
 
@@ -193,11 +196,29 @@ async def unix_to_tcp(path: str, target: tuple[str, int]) -> asyncio.Server:
     return server
 
 
+def session_pool(
+    base: int = SESSION_POOL_BASE,
+    size: int = SESSION_POOL_SIZE,
+    socket_dir: str = SESSION_SOCKET_DIR,
+) -> list[tuple[tuple[str, int], str]]:
+    """Spec 2 US-003, topology B: loopback ``base+N`` -> ``sess-N.sock``.
+
+    Chromium's proxy setting cannot name a unix socket, so the pool is opened
+    up front; a slot whose socket the proxy has not bound (no live session)
+    accepts and closes at once.
+    """
+    return [
+        (("127.0.0.1", base + n), f"{socket_dir}/sess-{n}.sock") for n in range(size)
+    ]
+
+
 async def _serve(servers: list[asyncio.Server]) -> None:
     await asyncio.gather(*(s.serve_forever() for s in servers))
 
 
-async def run_browser_side(with_cdp: bool = True, background: bool = False) -> None:
+async def run_browser_side(
+    with_cdp: bool = True, background: bool = False, pool: bool = False
+) -> None:
     # TCP side first: once cdp.sock exists, both listeners are up
     # (browser_launch waits for that path before exec'ing Chromium).
     # ``--no-cdp`` (spec 2 US-001): the launcher serves cdp.sock from the pipe.
@@ -206,6 +227,9 @@ async def run_browser_side(with_cdp: bool = True, background: bool = False) -> N
     servers = [await tcp_to_unix(PROXY_LISTEN, PROXY_SOCKET)]
     if background:
         servers.append(await tcp_to_unix(BACKGROUND_LISTEN, BACKGROUND_SOCKET))
+    if pool:  # spec 2 US-003: port per session over the fixed pool
+        for listen, path in session_pool():
+            servers.append(await tcp_to_unix(listen, path))
     if with_cdp:
         servers.append(await unix_to_tcp(CDP_SOCKET, CDP_UPSTREAM))
     await _serve(servers)
@@ -227,10 +251,16 @@ def wait_for_port(addr: tuple[str, int], timeout: float = 10.0) -> bool:
 def main(argv: Sequence[str] | None = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        if args[:1] == ["browser"] and set(args[1:]) <= {"--no-cdp", "--background"}:
+        if args[:1] == ["browser"] and set(args[1:]) <= {
+            "--no-cdp",
+            "--background",
+            "--session-pool",
+        }:
             asyncio.run(
                 run_browser_side(
-                    with_cdp="--no-cdp" not in args, background="--background" in args
+                    with_cdp="--no-cdp" not in args,
+                    background="--background" in args,
+                    pool="--session-pool" in args,
                 )
             )
             return
