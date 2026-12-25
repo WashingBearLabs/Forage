@@ -2,7 +2,7 @@
 # BACKLOG.md
 
 > Last updated: 2026-12-25
-> Updated by: Claude (close-session: browser egress spike merged)
+> Updated by: Claude (plan-epic: forage-policy-core)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
 live in `MILESTONES.md` instead.
@@ -19,6 +19,14 @@ live in `MILESTONES.md` instead.
 | P2 | Automated container smoke (`docker build` + `docker run` + `/health`) — manual today | Tech Debt | `feature-forage-ci-and-image` | Done |
 
 ---
+
+## Forage Policy Core — T4.1 (Planned 2026-12-25)
+- [Epic Overview](../specs/epic-forage-policy-core.md) — operator-owned policy with narrow-only caller overrides, enforcing defaults, per-route signals-only, optional bearer token, read/act session schema, posture rewrite; foundation for T4.2/T4.3
+  - [feature-policy-core.md](../specs/feature-policy-core.md) — 6 stories (5 × P1, 1 × P2)
+  - [feature-signals-only.md](../specs/feature-signals-only.md) — 4 stories (3 × P1, 1 × P2; depends on: policy-core)
+  - [feature-api-token.md](../specs/feature-api-token.md) — 3 stories (2 × P1, 1 × P2; depends on: policy-core)
+  - [feature-session-policy-schema.md](../specs/feature-session-policy-schema.md) — 2 stories (2 × P1; depends on: policy-core)
+  - [feature-posture-rewrite.md](../specs/feature-posture-rewrite.md) — 3 stories (3 × P1; depends on: signals-only, api-token, session-policy-schema)
 
 ## Forage Browser Egress Spike (Completed 2026-12-25, PR #57; recommendations accepted)
 - [Epic Overview](../specs/epic-forage-browser-egress-spike.md) — Phase 6.5 throwaway prototype proving the browser has exactly one way out (two topologies — internal networks and `network_mode: none` — a `url_validator`-based proxy, sandboxed Chromium, an attempt-proving egress canary), then browser control without the Docker socket, an isolation ladder, per-session proxy identity (credentials vs port) and packaging; findings feed T4.1/T4.3/T4.4/T4.6
