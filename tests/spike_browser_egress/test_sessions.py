@@ -124,7 +124,7 @@ class World:
 
     def use(self, upstream: Upstream) -> None:
         self.upstream = upstream
-        self.egress._connect = upstream  # pyright: ignore[reportPrivateUsage]
+        self.egress._connect = upstream
 
     def add(self, session_id: str, secret: str, hosts: list[str]) -> None:
         self.table.register(session_id, secret, hosts)
@@ -539,7 +539,7 @@ async def _open_tunnel(
     writer = LinkedWriter(reader)
     task = asyncio.create_task(world.egress.handle(reader, writer))
     for _ in range(200):
-        if world.egress._tunnels:  # pyright: ignore[reportPrivateUsage]
+        if world.egress._tunnels:
             break
         await asyncio.sleep(0.005)
     return task, writer, reader
@@ -627,7 +627,7 @@ async def test_no_allow_follows_an_acknowledged_revoke(
             return await upstream(ip, port)
 
         world = World(upstream)
-        world.egress._connect = gated_dial  # pyright: ignore[reportPrivateUsage]
+        world.egress._connect = gated_dial
     world.add(_ID_A, _SECRET_A, ["example.com"])
     reader = asyncio.StreamReader()
     reader.feed_data(_connect(target, _basic(_ID_A, _SECRET_A)))
@@ -977,7 +977,7 @@ def test_credentials_are_random_and_shaped_as_specified() -> None:
     for session_id, secret in (first, second):
         assert re.fullmatch(r"[0-9a-f]{16}", session_id)
         assert len(secret) >= 43
-        assert sessions._SECRET_RE.fullmatch(secret)  # pyright: ignore[reportPrivateUsage]
+        assert sessions._SECRET_RE.fullmatch(secret)
 
 
 def test_the_context_proxy_carries_id_and_secret_as_username_and_password() -> None:

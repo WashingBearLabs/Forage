@@ -473,6 +473,21 @@ the change it makes to each T4.x area.
 
 ## Implementation Notes
 
+### US-002 (2026-12-25)
+
+* Session mode is opt-in (`SPIKE_REGISTRY_SOCKET`); the base compose files only gain the
+  `registry-sock` volume. The key mount, the background listener and the launch-level proxy switch
+  live in `compose.sessions.yml` / `compose.sessions.none.yml`, driven by `run_sessions.sh`.
+* Topology B needed a second relay port (`--background`, `127.0.0.1:3129` -> `proxy-bg.sock`),
+  enabled by `--background-relay` in the launcher.
+* A and B ran live on Docker Desktop with identical tokens (see `RESULTS.md`, "Spec 2 US-002").
+  thelab not run. Measured differences from the spec's validation: a context with no credential
+  failed inside the 10 s timeout rather than hanging; `navigator.serviceWorker` is absent on a
+  plain-HTTP page, so service-worker fetches cannot start there.
+* Gotchas: `tests/test_pyright_policy.py` forbids `# pyright: ignore` even in `tests/` (the
+  `reportPrivateUsage` relaxation already covers private access); the Linux `0400` key mount is
+  unreadable by the container uids.
+
 ## Refinement Notes
 
 ### Research Findings

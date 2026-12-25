@@ -685,3 +685,89 @@ The controller image is the Playwright base plus the client, the same size as th
 because the base bundles the browsers. A slim controller (Python plus the client only) is a
 packaging question for US-006. Playwright client installed size: 174.9 MB, of which the Node
 driver is 168.1 MB. Controller RSS at idle (`footprint`): 14–34 MiB.
+
+## Spec 2 US-002 — per-session proxy credentials and the registration channel (Docker Desktop, 2026-12-25)
+
+Run with `spikes/browser_egress/run_sessions.sh A|B us002` from commit `c0f24f7` (committed
+before the live run). Docker Desktop (Docker 29.0.1), arm64, Chromium 161.0.8219.4, Playwright
+1.66.1, Python 3.12.3. Topologies A and B both ran to completion; thelab was not run (no approval
+in this execution run). Raw artefacts (`out/us002-A`, `out/us002-B`) are gitignored; the tokens
+below are copied from `out/us002-{A,B}.summary.txt`. The two topologies gave **identical** tokens
+for every assertion.
+
+### Wiring
+
+* The proxy gains a registration socket (`registry-sock/registry.sock`, no TCP listener) and, in
+  session mode, a **background** listener (A `172.30.10.2:3129`; B `proxy-bg.sock`, fronted in the
+  browser by a second relay port `127.0.0.1:3129`). Chromium's launch-level `--proxy-server` is the
+  background listener (`launch-level proxy: http://172.30.10.2:3129` / `http://127.0.0.1:3129`);
+  contexts carry `proxy={server, username=<id>, password=<secret>}` for the session listener
+  (`:3128`). The controller never opens a page in `browser.contexts[0]`; every context is created
+  with `service_workers="block"`.
+* The `registry-sock` volume is mounted only into `controller` and `proxy` in both compose files
+  (pinned by `tests/spike_browser_egress/test_sessions.py` and spec 1's topology-B pin). The
+  per-run key `out/registry.key` (mode 0400) is mounted read-only into those two only, through the
+  `compose.sessions*.yml` overrides, and deleted at teardown. Live: `ok:registry-absent-in-browser`
+  (neither `/run/forage/registry-sock` nor `/run/forage/registry.key` exists in the browser).
+* Session mode is **off** unless `SPIKE_REGISTRY_SOCKET` is set, so spec 1's canary path and every
+  spec 1 test are unchanged.
+
+### Fixture, asserted exactly (`fixtures/sessions.yaml`; `session_check.py`)
+
+For both topologies and both scenarios (`isolation`: alpha/beta on different allowlists;
+`same_host`: gamma/delta on `example.com`), run **concurrently and sequentially**:
+`ok:allowed-set`, `ok:refuse-counts`, `ok:challenge-total` (2), `ok:no-unattributed-allow`. All 16
+checks (2 topologies × 2 scenarios × 2 orders × 4 tokens) matched on the first live run, plain-HTTP
+requests only. The teardown `session_closed` count was 0 in every run. Two contexts on the same
+host are attributed by credential; in the sequential runs no connection is attributed to the closed
+context.
+
+### Per connection type: was the credential carried? (A and B identical)
+
+| Type | Carried | Notes |
+|---|---|---|
+| navigation | yes | one `challenge`, then `allow session=<id>` |
+| subresource (`Image`) | yes | after the priming navigation's challenge |
+| `fetch` / XHR | yes | |
+| WebSocket **first** in a fresh context | **no** | `challenge` logged once, no `allow`, no retry, page sees `error`: fails closed |
+| WebSocket later (`CONNECT host:80`) | yes | `allow session=<id> host=example.org port=80` |
+| cross-host redirect (`iana.org` → `https://www.iana.org/`) | yes | both hops `allow session=<id>`; the `:80` and `:443` tunnels |
+| service-worker fetch | n/a | blocked: `workers=0`; `navigator.serviceWorker` is absent on a plain-HTTP page |
+| background (launch-level) | n/a | 3 (A) / 4 (B) `refuse reason=background` lines in the whole run; never a `challenge` |
+
+### Lifecycle
+
+* No credential: the proxy answers 407 with `Proxy-Authenticate` (`challenge` line); the case
+  failed with a Playwright `error` inside the 10 s case timeout in this run, **not** the hang the
+  spec's validation measured — recorded as a difference, the 10 s timeout stands.
+* Unknown credential: one `refuse reason=no_session`, page `error` at once.
+* Revoke: `fetch_before_revoke=ok revoke=ok fetch_after_revoke=error navigation_after_revoke=error`,
+  proxy: one `refuse reason=session_closed session=<id>` for the idle HTTPS tunnel the revoke
+  closed, then two session-less `refuse reason=session_closed` for the new connections. A second
+  revoke or renew of the closed id is `unknown_session`.
+* Crash: renderer killed mid-render, `session_revoked=yes` (a `renew` of the crashed context's id
+  is `unknown_session`), the next context is clean. A,B: `ok:crash`.
+* The revoke/`CONNECT` race is a hermetic test (gates in resolution and in the upstream dial, ports
+  80 and 443): no `allow` after an acknowledged revoke, because the liveness check and the tunnel
+  registration are one synchronous step.
+
+### Residuals recorded, not fixed
+
+* **A page cannot observe its own credential**: `performance.getEntries()`, a failing `fetch`'s error
+  text and `location`+cookies contained neither the id nor the secret (A and B).
+* Basic credentials cross the `egress` network (A) or the relay (B) and the CDP channel in
+  cleartext (base64). Registration messages carry the secret over the registry socket; there is
+  **no replay protection** on that socket (reachable only by the controller and the proxy).
+* HTTPS challenge counts vary (a first HTTPS navigation logged two `challenge` lines in the lifecycle
+  case), which is why exact per-line counts are asserted for plain HTTP only.
+* On Linux hosts the `0400` key bind-mounted from the host is owned by the host uid, which neither
+  container uid (1003, 10001) matches; Docker Desktop's file sharing hides this. A thelab run needs
+  the key readable by those uids (a group or a volume), which is a harness question for spec 2's
+  thelab story, not measured here.
+
+### Sentinel sweep
+
+`ok:sentinel-sweep` in A and B: 43 needles (every secret, its Basic form, the registry key) across
+the proxy log, controller outputs, compose logs, Chromium stderr and the NetLog (default capture
+mode) under each run's `out/` directory. `DEBUG=pw:*` was never enabled. The hermetic sentinel test
+asserts the same for every proxy log line, reply and response.
