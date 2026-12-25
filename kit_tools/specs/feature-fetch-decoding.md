@@ -105,23 +105,23 @@ pass unchanged, and new tests drive the core with an async generator and plain h
   before and after.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` exists with the signature above, holds all decoding logic, and is
+- [x] `read_bounded_stream` exists with the signature above, holds all decoding logic, and is
       called by a plain-`def` `read_bounded_body` that passes `HTTPX_ENCODINGS`
-- [ ] `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist with exactly the members above
-- [ ] `tests/test_bounded_body.py`, `tests/test_fakes.py`, `tests/test_stage5_url_audit.py`,
+- [x] `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist with exactly the members above
+- [x] `tests/test_bounded_body.py`, `tests/test_fakes.py`, `tests/test_stage5_url_audit.py`,
       `tests/test_brave_provider.py`, `tests/test_search_providers.py` and
       `tests/test_provider_transport.py` pass with no edits to existing test bodies (new tests may
       be appended to those files)
-- [ ] New tests drive `read_bounded_stream` with an async generator for identity, gzip and
+- [x] New tests drive `read_bounded_stream` with an async generator for identity, gzip and
       deflate. They cover exact-cap acceptance, refusal one byte over, an oversized announced
       length (refused before any chunk is read), a truncated stream and trailing data
-- [ ] A new test pins that `br` passed to `read_bounded_stream` with `HTTPX_ENCODINGS` raises
+- [x] A new test pins that `br` passed to `read_bounded_stream` with `HTTPX_ENCODINGS` raises
       `UnsupportedEncoding`
-- [ ] `sanitizer_revision` is unchanged (measured, stated in Implementation Notes)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged (measured, stated in Implementation Notes)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Add the Brotli and zstd dependencies
 
