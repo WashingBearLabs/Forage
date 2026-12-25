@@ -24,6 +24,7 @@ live in `MILESTONES.md` instead.
 - [Epic Overview](../specs/epic-forage-browser-egress-spike.md) — Phase 6.5 throwaway prototype proving the browser has exactly one way out (two topologies — internal networks and `network_mode: none` — a `url_validator`-based proxy, sandboxed Chromium, an attempt-proving egress canary), then browser control without the Docker socket, an isolation ladder, per-session proxy identity (credentials vs port) and packaging; findings feed T4.1/T4.3/T4.4/T4.6
   - [feature-spike-egress-containment.md](../specs/feature-spike-egress-containment.md) — 10 stories (10 × P1)
   - [feature-spike-browser-control.md](../specs/feature-spike-browser-control.md) — 6 stories (4 × P1, 2 × P2; depends on: spike-egress-containment)
+  - Deletion step (findings: [docs/spikes/browser-egress.md](../../docs/spikes/browser-egress.md)): the T4.4 epic deletes `spikes/`, `tests/spike_browser_egress/` and the `spike` dependency group, and restores the documented sync commands.
 
 ## Forage Web Fidelity (Planned 2026-11-30)
 - [Epic Overview](../specs/epic-forage-web-fidelity.md) — fixes found by comparing with Belluxx/sharp-search: SearXNG query syntax as text plus no paid fallback on a SearXNG redirect, charset-aware decoding, upstream status and challenge signals on `/retrieve` (contract 1.7.0, never cached), exact redirect bound, operator retrieval scorecard
