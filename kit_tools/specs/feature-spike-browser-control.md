@@ -208,28 +208,28 @@ page's scripts open.
   they start), cross-host redirect, background traffic.
 
 **Acceptance Criteria:**
-- [ ] `sessions.yaml` defines two sessions, their allowlists, the requests each page makes, the
+- [x] `sessions.yaml` defines two sessions, their allowlists, the requests each page makes, the
       expected allowed (session, host) set, per-session `refuse` counts and the total `challenge`
       count; the live run matches all three, and plain-HTTP requests also match exact counts
-- [ ] Chromium's launch-level proxy is the background listener, the default context is never used,
+- [x] Chromium's launch-level proxy is the background listener, the default context is never used,
       and every case has a 10 s timeout
-- [ ] Missing credential → `407` with `Proxy-Authenticate` and `challenge`; unknown → `403` and
+- [x] Missing credential → `407` with `Proxy-Authenticate` and `challenge`; unknown → `403` and
       `no_session`; revoked or lapsed → `403` and `session_closed`, neither with the header
-- [ ] The WebSocket-first case is run and recorded
-- [ ] The registration socket exists only in the controller and proxy containers (compose pin plus a
+- [x] The WebSocket-first case is run and recorded
+- [x] The registration socket exists only in the controller and proxy containers (compose pin plus a
       live check that the path is absent in the browser); a message with a missing or wrong MAC is
       refused (hermetic test); widening and duplicate registrations are refused
-- [ ] Revoke and lease lapse close open tunnels; the revoke/connect race test never allows after an
+- [x] Revoke and lease lapse close open tunnels; the revoke/connect race test never allows after an
       acknowledged revoke; a crashed context's session is revoked
-- [ ] Two contexts on the same host are attributed by credential; no connection is attributed to a
+- [x] Two contexts on the same host are attributed by credential; no connection is attributed to a
       closed context
-- [ ] The run records, per connection type above, whether the credential was carried
-- [ ] The sentinel sweep finds no credential or key in any log or kept artefact (hermetic sentinel
+- [x] The run records, per connection type above, whether the credential was carried
+- [x] The sentinel sweep finds no credential or key in any log or kept artefact (hermetic sentinel
       test plus the live sweep)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-003: Per-session proxy port, measured beside credentials
 
