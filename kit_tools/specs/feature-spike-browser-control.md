@@ -120,21 +120,21 @@ recorded for this setup.
   shaping (text length and timings, never page text), timing aggregation, the context bound.
 
 **Acceptance Criteria:**
-- [ ] The controller renders the positive-control page in a fresh context and prints the
+- [x] The controller renders the positive-control page in a fresh context and prints the
       accessibility-tree text length, context-creation time and render latency, in both topologies
-- [ ] The controller binds no listening socket (its listening sockets are recorded in the run output)
-- [ ] Spec 1's `cdp-loopback` case is run for this setup and its token recorded, naming the refusing
+- [x] The controller binds no listening socket (its listening sockets are recorded in the run output)
+- [x] Spec 1's `cdp-loopback` case is run for this setup and its token recorded, naming the refusing
       layer or `readable`
-- [ ] Cookies and `localStorage` from one context are absent from the next; a popup stays in its
+- [x] Cookies and `localStorage` from one context are absent from the next; a popup stays in its
       opener's context
-- [ ] After a renderer is killed mid-render, the context is closed and the next context starts clean
-- [ ] Background destinations with the switches on are recorded per topology
-- [ ] Memory, latency, image-size and controller-footprint measurements are recorded with platform,
+- [x] After a renderer is killed mid-render, the context is closed and the next context starts clean
+- [x] Background destinations with the switches on are recorded per topology
+- [x] Memory, latency, image-size and controller-footprint measurements are recorded with platform,
       architecture and versions
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Per-session proxy credentials and the registration channel
 
