@@ -40,3 +40,6 @@
 [US-006 attempt 2] Fetch transport selection + boot probe (impersonated-transport)
 - Files: pipeline/retrieve_limits.py, pipeline/orchestrator.py, retrieval_app.py, config.yaml, bench/config.yaml, compose/{minimal,full}.yml, docs/configuration.md, docs/bootstrap-notes.md, GOTCHAS.md, CLAUDE.md, tests
 - Decision: rotation 71 d9e4be3f -> eb595614 (orchestrator.py only); CA-store paragraph added to docs per verifier
+
+[18:25] validate-implementation: feature-impersonated-transport — 0 critical, 2 warning, 11 info; logged 2026-12-25-013..025 in AUDIT_FINDINGS
+- Decision: 3 test_corpus_docs failures are environmental (worktree AUDIT_FINDINGS.md lacks the gitignored 2026-10-04 entries), not regressions
