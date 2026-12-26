@@ -247,26 +247,26 @@ connection to any address but the validated one is refused before the body is re
     `RESOLVE` key, and userinfo never reaches the request.
 
 **Acceptance Criteria:**
-- [ ] `ImpersonateTransport` opens one session per hop with exactly the arguments and
+- [x] `ImpersonateTransport` opens one session per hop with exactly the arguments and
       `curl_options` listed, and no User-Agent or `Accept-Encoding` override (asserted on the
       fake)
-- [ ] Every request URL is `PinnedRequest.url()`; for IDN, uppercase, trailing-dot, explicit-port
+- [x] Every request URL is `PinnedRequest.url()`; for IDN, uppercase, trailing-dot, explicit-port
       and userinfo inputs, the URL host equals the `RESOLVE` host and contains no userinfo or
       fragment
-- [ ] A `primary_ip` different from the validated IP raises `FetchTransportError("pin_mismatch")`
+- [x] A `primary_ip` different from the validated IP raises `FetchTransportError("pin_mismatch")`
       before any body chunk is read
-- [ ] The parity suite runs every listed case on both transports and passes
-- [ ] IPv4 and IPv6 `RESOLVE` entries are tested in the bracketed form; an IDN host's key is its
+- [x] The parity suite runs every listed case on both transports and passes
+- [x] IPv4 and IPv6 `RESOLVE` entries are tested in the bracketed form; an IDN host's key is its
       punycode form
-- [ ] `MAXFILESIZE_LARGE` equals the raw limit and CONNECTTIMEOUT the open timeout (asserted on the
+- [x] `MAXFILESIZE_LARGE` equals the raw limit and CONNECTTIMEOUT the open timeout (asserted on the
       fake)
-- [ ] The `http_version` decision is recorded with the JA4/HTTP2 comparison; if V2TLS is kept, the
+- [x] The `http_version` decision is recorded with the JA4/HTTP2 comparison; if V2TLS is kept, the
       fake asserts it
-- [ ] A parity case pins the stalled-redirect-body divergence
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] A parity case pins the stalled-redirect-body divergence
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: Hop lifecycle: abort, cancellation, bounded close and cookies
 
