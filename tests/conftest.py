@@ -37,6 +37,8 @@ from pathlib import Path
 import pytest
 from pytest_socket import disable_socket
 
+from pipeline import fetch_transport
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -94,6 +96,35 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def forbid_network() -> None:
     """Block real network access for every test in the suite."""
     disable_socket(allow_unix_socket=True)
+
+
+# Captured before any guard runs, so the one test of the real factory can reach it.
+REAL_NEW_CURL_SESSION = fetch_transport.new_curl_session
+
+
+class CurlSessionBlockedError(RuntimeError):
+    """Raised by the suite's guard when a test builds a real curl session."""
+
+
+_CURL_SESSION_BLOCKED = (
+    "a real curl_cffi session was requested in a test; libcurl opens native "
+    "sockets that pytest-socket cannot see. Inject a fake by patching "
+    "pipeline.fetch_transport.new_curl_session."
+)
+
+
+def _blocked_curl_session(**_options: object) -> object:
+    raise CurlSessionBlockedError(_CURL_SESSION_BLOCKED)
+
+
+@pytest.fixture(autouse=True)
+def forbid_real_curl_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any un-injected curl session raise instead of touching the network.
+
+    A test that wants a session patches ``new_curl_session`` with its own fake
+    after this fixture runs (``monkeypatch`` stacks), which replaces the guard.
+    """
+    monkeypatch.setattr(fetch_transport, "new_curl_session", _blocked_curl_session)
 
 
 @pytest.fixture(autouse=True)

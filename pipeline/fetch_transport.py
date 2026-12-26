@@ -17,12 +17,14 @@ import ssl
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+    from curl_cffi.requests import AsyncSession, Response
 
 # Wire values for ``retrieve.fetch_transport`` and ``/health``. Shared so no
 # consumer restates them as literals.
@@ -34,6 +36,48 @@ IMPERSONATE = "impersonate"
 # importable, which would make the header follow the lockfile; the httpx
 # transport's reader accepts only identity, gzip and deflate.
 HTTPX_ACCEPT_ENCODING = "gzip, deflate"
+
+# The oldest curl_cffi Forage accepts. 0.17.0 (curl-impersonate 2.3.1) fixes a
+# bundled-Brotli memory-corruption bug; 0.15.0 fixed a redirect SSRF. The wheel
+# bundles its own libcurl, BoringSSL, zlib, Brotli, zstd and nghttp2, so the
+# floor is the only lever an operator has on that native stack.
+CURL_CFFI_FLOOR = (0, 17, 0)
+
+
+def parse_version(version: str) -> tuple[int, ...]:
+    """Parse a dotted release version (``"0.17.1"``) into an integer tuple.
+
+    ``packaging`` is only a transitive dependency, so this compares plain
+    tuples. Anything that is not dot-separated decimal integers (a ``rc1`` or
+    ``.dev0`` tag, an empty string) raises ``ValueError``: a floor check on a
+    pre-release must fail loudly, not pass as its final release.
+    """
+    parts = version.strip().split(".")
+    if not parts or not all(p.isascii() and p.isdecimal() for p in parts):
+        raise ValueError(f"not a plain dotted release version: {version!r}")
+    return tuple(int(p) for p in parts)
+
+
+def version_at_least(version: str, floor: tuple[int, ...]) -> bool:
+    """``True`` when *version* is at or above *floor* (zero-padded compare)."""
+    got = parse_version(version)
+    width = max(len(got), len(floor))
+    pad = (0,) * width
+    return (got + pad[len(got) :]) >= (floor + pad[len(floor) :])
+
+
+def new_curl_session(**options: Any) -> AsyncSession[Response]:
+    """Build a ``curl_cffi`` ``AsyncSession``; the one seam tests replace.
+
+    curl_cffi is imported here, lazily, so a broken native wheel cannot break
+    the httpx path or ``/health``. libcurl opens native sockets that
+    ``pytest-socket`` cannot see, so the suite's autouse guard in
+    ``tests/conftest.py`` swaps this name for one that raises.
+    """
+    from curl_cffi.requests import AsyncSession
+
+    return AsyncSession(**options)
+
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 

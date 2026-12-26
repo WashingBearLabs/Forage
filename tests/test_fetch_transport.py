@@ -244,3 +244,99 @@ def test_httpx_attribute_still_reachable_from_stage5() -> None:
     import pipeline.stage5_url_audit as stage5
 
     assert stage5.httpx is httpx
+
+
+# --- curl_cffi pin, version floor and the hermetic session guard (US-002) ---
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("0.17.0", (0, 17, 0)),
+        ("0.17.1", (0, 17, 1)),
+        ("0.9.10", (0, 9, 10)),
+        ("1", (1,)),
+    ],
+)
+def test_parse_version_reads_integer_tuples(
+    text: str, expected: tuple[int, ...]
+) -> None:
+    assert fetch_transport.parse_version(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["", "0.17.0rc1", "0.17.0.dev0", "a.b", "0..1", "-1.0"]
+)
+def test_parse_version_rejects_non_release_strings(text: str) -> None:
+    with pytest.raises(ValueError, match="not a plain dotted"):
+        fetch_transport.parse_version(text)
+
+
+def test_version_at_least_compares_numerically_not_lexically() -> None:
+    floor = fetch_transport.CURL_CFFI_FLOOR
+    assert fetch_transport.version_at_least("0.17.0", floor)
+    assert fetch_transport.version_at_least("0.17.0.0", floor)
+    assert fetch_transport.version_at_least("0.100.0", floor)
+    assert fetch_transport.version_at_least("1.0", floor)
+    assert not fetch_transport.version_at_least("0.16.9", floor)
+    assert not fetch_transport.version_at_least("0.9.0", floor)
+    assert not fetch_transport.version_at_least("0.15", floor)
+
+
+def test_curl_cffi_floor_value() -> None:
+    assert fetch_transport.CURL_CFFI_FLOOR == (0, 17, 0)
+
+
+def test_installed_curl_cffi_meets_the_floor() -> None:
+    from importlib.metadata import version
+
+    installed = version("curl_cffi")
+    assert fetch_transport.version_at_least(
+        installed, fetch_transport.CURL_CFFI_FLOOR
+    ), f"curl_cffi {installed} is below the floor"
+
+
+def test_pyproject_declares_curl_cffi_at_the_floor() -> None:
+    import tomllib
+    from pathlib import Path
+
+    data = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    )
+    deps = data["project"]["dependencies"]
+    floor = ".".join(str(n) for n in fetch_transport.CURL_CFFI_FLOOR)
+    assert f"curl_cffi>={floor}" in deps
+
+
+def test_uninjected_curl_session_raises_under_the_guard() -> None:
+    from tests.conftest import CurlSessionBlockedError
+
+    with pytest.raises(CurlSessionBlockedError, match="real curl_cffi session"):
+        fetch_transport.new_curl_session(impersonate="chrome")
+
+
+def test_a_test_can_inject_its_own_curl_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+    sentinel = object()
+
+    def fake(**options: object) -> object:
+        seen.update(options)
+        return sentinel
+
+    monkeypatch.setattr(fetch_transport, "new_curl_session", fake)
+    assert fetch_transport.new_curl_session(impersonate="chrome") is sentinel
+    assert seen == {"impersonate": "chrome"}
+
+
+@pytest.mark.asyncio
+async def test_the_real_factory_builds_a_session_without_network() -> None:
+    """The unguarded factory constructs an ``AsyncSession``; no request is made."""
+    from tests.conftest import REAL_NEW_CURL_SESSION
+
+    session = REAL_NEW_CURL_SESSION(trust_env=False)
+    try:
+        assert type(session).__name__ == "AsyncSession"
+    finally:
+        await session.close()
