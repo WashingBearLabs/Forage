@@ -350,17 +350,17 @@ text (hosts, IPs, ports, URLs) ever reaches a response or a log.
 - The httpx transport's errors are unchanged.
 
 **Acceptance Criteria:**
-- [ ] `FetchTransportError` exists with the closed token set; `str()` is the token
-- [ ] A fake curl error (at construction, request, mid-body and close) whose text includes a
+- [x] `FetchTransportError` exists with the closed token set; `str()` is the token
+- [x] A fake curl error (at construction, request, mid-body and close) whose text includes a
       hostname, an IP, a port and a curl.se URL produces a `fetch_error` response whose `reason` is
       exactly `Failed to fetch <requested url>: <token>` (test through `/retrieve`)
-- [ ] `FetchTransportError` is raised `from None` (its `__cause__` is `None`)
-- [ ] A curl timeout maps to `fetch_timeout`; the four pass-through errors keep their codes
-- [ ] No log record at WARNING or above contains curl exception text (`caplog` test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `FetchTransportError` is raised `from None` (its `__cause__` is `None`)
+- [x] A curl timeout maps to `fetch_timeout`; the four pass-through errors keep their codes
+- [x] No log record at WARNING or above contains curl exception text (`caplog` test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-006: Select the transport and probe it at boot (shipped default httpx)
 
