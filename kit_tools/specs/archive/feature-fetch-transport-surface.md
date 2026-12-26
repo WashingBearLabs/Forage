@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: fetch-transport-surface
-status: active
+status: completed
 session_ready: true
 depends_on: [impersonated-transport]
 vision_ref: "T1.2 — Packaging, contract & operability (honest /health)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 3
 epic_final: false
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Fetch Transport Surface — Say on `/health` Which Transport Is Loaded
