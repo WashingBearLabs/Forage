@@ -434,10 +434,10 @@ check, the image digest and the egress class.
   the owner's call).
 
 **Acceptance Criteria:**
-- [ ] `docs/scorecard.md` records date, host and egress class, the image digest, the env value per
+- [x] `docs/scorecard.md` records date, host and egress class, the image digest, the env value per
       arm, and both arms' outcome tables with the per-URL transition summary (counts only)
-- [ ] Every impersonated-arm `silent_miss` was hand-checked
-- [ ] Thelab scratch artefacts are cleaned up
+- [x] Every impersonated-arm `silent_miss` was hand-checked
+- [x] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
 

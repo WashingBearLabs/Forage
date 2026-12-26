@@ -134,7 +134,9 @@ not compared with the smoked candidate.
 
 ## Soak baseline
 
-**Baseline slope: not yet recorded.** It comes from the first thelab run.
+**Baseline slope: 0.000 KiB per 1000 fetches** (2026-12-26, the owner's lab host, image built
+from `epic/forage-tls-impersonation` at `4350219`, curl_cffi 0.17). RSS held at 47,452 KiB for all
+20,000 fetches. Compare an upgrade's slope with this one on the same host.
 
 The soak makes many one-session-per-hop fetches and prints `rss:<fetches>:<kib>` samples and
 a final `slope_kib_per_1000:<float>`. Run it from the repository root on a Linux host:
