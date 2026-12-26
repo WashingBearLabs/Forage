@@ -12,14 +12,18 @@ the httpx path or ``/health``, which import the name constants below.
 
 from __future__ import annotations
 
+import ipaddress
+import math
 import random
 import ssl
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import httpx
+
+from pipeline.bounded_body import HTTPX_ENCODINGS, IMPERSONATE_ENCODINGS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -97,10 +101,34 @@ class PinnedRequest:
     port: int  # always explicit
     target: str  # path, params and query; no fragment, no userinfo
 
-    def url(self) -> str:
-        """The request URL, built from these parts only (IP as host)."""
-        ip_host = f"[{self.ip}]" if ":" in self.ip else self.ip
-        return f"{self.scheme}://{ip_host}:{self.port}{self.target}"
+    def url(self, *, by_name: bool = False) -> str:
+        """The request URL, built from these parts only.
+
+        By default the IP is the host (httpx connects to it and names the
+        host in ``Host``/SNI). ``by_name=True`` puts the canonical hostname in
+        the URL instead, for a client that pins through a resolve table: the
+        URL host and the table's key are then the same string by
+        construction, so a spelling the table does not cover (a trailing dot,
+        a Unicode IDN, an uppercase host) cannot reach live DNS.
+        """
+        return f"{self.scheme}://{self.resolve_host(by_name=by_name)}:{self.port}{self.target}"
+
+    def resolve_host(self, *, by_name: bool = True) -> str:
+        """The URL host: the bracketed-if-IPv6 hostname, or the IP."""
+        host = self.hostname if by_name else self.ip
+        return f"[{host}]" if ":" in host else host
+
+
+class FetchTransportError(Exception):
+    """A transport refused a hop; ``reason`` is a fixed vocabulary string.
+
+    The message is the reason and nothing else, so no client-library text (and
+    no address) can reach a response or a log through it.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class HopResponse(Protocol):
@@ -132,6 +160,11 @@ class HopOpener(Protocol):
 
 class FetchTransport(Protocol):
     """A way of carrying ``fetch_url``'s pinned requests."""
+
+    @property
+    def accepted_encodings(self) -> frozenset[str]:
+        """The ``Content-Encoding`` values this transport's reader decodes."""
+        ...
 
     def open(
         self, *, timeout: float, user_agents: Sequence[str]
@@ -190,6 +223,8 @@ class _HttpxOpener:
 class HttpxTransport:
     """The default transport: one ``httpx.AsyncClient`` per ``fetch_url`` call."""
 
+    accepted_encodings = HTTPX_ENCODINGS
+
     @asynccontextmanager
     async def open(
         self, *, timeout: float, user_agents: Sequence[str]
@@ -205,3 +240,151 @@ class HttpxTransport:
             verify=ssl_context,
         ) as client:
             yield _HttpxOpener(client, selected_ua)
+
+
+# ---------------------------------------------------------------------------
+# curl_cffi, impersonating Chrome
+# ---------------------------------------------------------------------------
+
+_IMPERSONATE_PROFILE = "chrome"
+
+
+def _same_address(seen: str, validated: str) -> bool:
+    """``True`` when two textual IPs are the same address (normalised)."""
+    try:
+        return ipaddress.ip_address(seen) == ipaddress.ip_address(validated)
+    except ValueError:
+        return False
+
+
+class _CurlHeaders(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+
+    def get_list(self, key: str) -> list[str | None]: ...
+
+
+class _CurlStream(Protocol):
+    """The slice of ``curl_cffi``'s ``Response`` this module reads.
+
+    ``Response.aiter_content`` is only partially typed upstream, so the
+    response is viewed through this narrow, fully typed surface instead.
+    """
+
+    @property
+    def status_code(self) -> int: ...
+
+    @property
+    def headers(self) -> _CurlHeaders: ...
+
+    @property
+    def primary_ip(self) -> str: ...
+
+    def aiter_content(self) -> AsyncIterator[bytes]: ...
+
+    async def aclose(self) -> None: ...
+
+
+class _CurlHopResponse:
+    """:class:`HopResponse` over a streaming ``curl_cffi`` response."""
+
+    def __init__(self, response: _CurlStream) -> None:
+        self._response = response
+
+    @property
+    def status_code(self) -> int:
+        return self._response.status_code
+
+    def header(self, name: str) -> str | None:
+        value = self._response.headers.get(name)
+        return None if value is None else str(value)
+
+    def header_values(self, name: str) -> list[str]:
+        return [v for v in self._response.headers.get_list(name) if v is not None]
+
+    def aiter_raw(self) -> AsyncIterator[bytes]:
+        # Raw because libcurl's content decoding is off for every hop.
+        return self._response.aiter_content()
+
+
+class _ImpersonateOpener:
+    def __init__(self, *, timeout: float, max_content_bytes: int) -> None:
+        self._timeout = timeout
+        self._max_content_bytes = max_content_bytes
+
+    def _session_options(self, request: PinnedRequest) -> dict[str, Any]:
+        from curl_cffi import CurlHttpVersion, CurlOpt
+
+        host = request.resolve_host(by_name=True)
+        return {
+            # The profile owns the User-Agent, header order and
+            # Accept-Encoding; none is set here or on the request.
+            "impersonate": _IMPERSONATE_PROFILE,
+            # The only setting that stops ALL_PROXY / http_proxy routing.
+            "trust_env": False,
+            # fetch_url owns redirects.
+            "allow_redirects": False,
+            "verify": True,
+            # No ``Upgrade: h2c`` on plain http; TLS and HTTP/2 fingerprints
+            # are unchanged (measured, see the spec's Decisions).
+            "http_version": CurlHttpVersion.V2TLS,
+            "curl_options": {
+                CurlOpt.RESOLVE: [
+                    f"{host}:{request.port}:{request.resolve_host(by_name=False)}"
+                ],
+                CurlOpt.HTTP_CONTENT_DECODING: 0,
+                CurlOpt.PROTOCOLS_STR: "http,https",
+                CurlOpt.REDIR_PROTOCOLS_STR: "http,https",
+                CurlOpt.NETRC: 0,
+                # Raw bytes (decoding is off): aborts the transfer at the raw
+                # cap however slowly Forage reads. curl_cffi's stream queue is
+                # otherwise unbounded.
+                CurlOpt.MAXFILESIZE_LARGE: 4 * self._max_content_bytes,
+                CurlOpt.CONNECTTIMEOUT: max(1, math.ceil(self._timeout)),
+            },
+        }
+
+    @asynccontextmanager
+    async def hop(self, request: PinnedRequest) -> AsyncGenerator[HopResponse]:
+        # curl_cffi's ``request`` takes no per-call ``curl_options``, so the
+        # per-hop resolve entry means a per-hop session.
+        session = new_curl_session(**self._session_options(request))
+        try:
+            # A streaming request returns at the first body byte, not at the
+            # headers: the pin check and the precheck below see a response
+            # whose body is already queued.
+            response = cast(
+                "_CurlStream",
+                await session.request("GET", request.url(by_name=True), stream=True),
+            )
+            try:
+                # Detective backstop: RESOLVE is the preventive control. A
+                # connection to anything but the validated IP reads no body.
+                if not _same_address(response.primary_ip, request.ip):
+                    raise FetchTransportError("pin_mismatch")
+                yield _CurlHopResponse(response)
+            finally:
+                await response.aclose()
+        finally:
+            await session.close()
+
+
+class ImpersonateTransport:
+    """Chrome's TLS and HTTP/2 fingerprint through ``curl_cffi``.
+
+    One session per hop, pinned to the validated IP through libcurl's resolve
+    table. ``user_agents`` is ignored: a User-Agent that disagrees with the
+    handshake is itself a bot signal.
+    """
+
+    accepted_encodings = IMPERSONATE_ENCODINGS
+
+    def __init__(self, *, max_content_bytes: int) -> None:
+        self._max_content_bytes = max_content_bytes
+
+    @asynccontextmanager
+    async def open(
+        self, *, timeout: float, user_agents: Sequence[str]
+    ) -> AsyncGenerator[HopOpener]:
+        yield _ImpersonateOpener(
+            timeout=timeout, max_content_bytes=self._max_content_bytes
+        )

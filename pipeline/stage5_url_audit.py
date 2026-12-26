@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx as httpx  # re-exported: tests patch ``pipeline.stage5_url_audit.httpx``
 
-from pipeline.bounded_body import HTTPX_ENCODINGS, BodyTooLarge, read_bounded_stream
+from pipeline.bounded_body import BodyTooLarge, read_bounded_stream
 from pipeline.contract import ChallengeSignal
 from pipeline.fetch_transport import (
     FetchTransport,
@@ -227,7 +227,7 @@ async def fetch_url(
                         content_encoding=response.header("content-encoding"),
                         content_length=cl,
                         max_bytes=max_content_bytes,
-                        accepted_encodings=HTTPX_ENCODINGS,
+                        accepted_encodings=active_transport.accepted_encodings,
                     )
                 except BodyTooLarge:
                     raise ContentTooLargeError(

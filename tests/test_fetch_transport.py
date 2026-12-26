@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from pipeline import fetch_transport
+from pipeline.bounded_body import HTTPX_ENCODINGS
 from pipeline.fetch_transport import (
     HTTPX,
     IMPERSONATE,
@@ -57,6 +58,8 @@ class FakeHopResponse:
 
 class FakeTransport:
     """Serves queued responses and records every open and hop."""
+
+    accepted_encodings = HTTPX_ENCODINGS
 
     def __init__(self, responses: list[FakeHopResponse]) -> None:
         self._responses = list(responses)
