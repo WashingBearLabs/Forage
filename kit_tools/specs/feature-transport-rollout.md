@@ -335,22 +335,22 @@ Shipped `config.yaml` says `impersonate`, the CI smoke expects `impersonate`, an
 - Update `docs/configuration.md`'s default column and the boot-probe note.
 
 **Acceptance Criteria:**
-- [ ] `DEFAULT_FETCH_TRANSPORT` is `impersonate`; with no key and no env var, boot resolves
+- [x] `DEFAULT_FETCH_TRANSPORT` is `impersonate`; with no key and no env var, boot resolves
       `impersonate` with source `default` (test)
-- [ ] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
+- [x] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
       `httpx`
-- [ ] The CI smoke's default run expects `impersonate` and the extra run expects `httpx`, both
+- [x] The CI smoke's default run expects `impersonate` and the extra run expects `httpx`, both
       pinned in `tests/test_ci_workflow.py`
-- [ ] The conftest default `FORAGE_FETCH_TRANSPORT=httpx` exists, one test asserts the real default,
+- [x] The conftest default `FORAGE_FETCH_TRANSPORT=httpx` exists, one test asserts the real default,
       and the full suite passes after the flip
-- [ ] The `fetch_transport_user_agents_ignored` INFO line is emitted when `impersonate` and a
+- [x] The `fetch_transport_user_agents_ignored` INFO line is emitted when `impersonate` and a
       non-empty pool coincide (test)
-- [ ] `sanitizer_revision` is unchanged under all three configs (measured)
-- [ ] `docs/configuration.md` shows the new default
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged under all three configs (measured)
+- [x] `docs/configuration.md` shows the new default
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-006: Docs, DECISIONS, GOTCHAS and handoff
 
