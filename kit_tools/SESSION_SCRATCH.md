@@ -60,3 +60,6 @@
 [22:45] validate-implementation transport-rollout (autonomous, b5f7fd3..f15fe95): 0 critical / 3 warning / 8 info; pytest 7302p+6s, ruff+pyright clean; no fix loop
 - Files: kit_tools/AUDIT_FINDINGS.md (gitignored)
 - Decision: scoped diff to this spec (earlier epic specs already validated); downgraded US-007 cleanup warning to info (commit msg records cleanup)
+
+[22:54] Epic-wide final validate-implementation (forage-tls-impersonation, main...a6b6300): 0 critical, 1 warning, 9 info; logged 2026-12-25-012..021 in AUDIT_FINDINGS.md
+- Decision: 3 test_corpus_docs failures classed as worktree-environmental (gitignored AUDIT_FINDINGS.md present without owner 2026-10-04 entries; skip on main/CI), not blocking
