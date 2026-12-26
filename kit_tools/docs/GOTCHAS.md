@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-25
 > Updated by: close-session (corpus epic leg 2, v1.2.2)
 
 ## Overview
@@ -288,6 +288,37 @@ missing wrapped EOF at stream end. This replay history is additional bounded
 memory on the deflate path, not an unbounded decoder allocation; identity and
 gzip need no replay history. Exactly one complete member is still required.
 The helper and both-provider regressions cover whole, split and bytewise delivery.
+The replay applies to deflate only. Brotli and zstd (below) bound output their
+own way and keep no history.
+
+### Brotli and zstd decoding: library limits are not bounds
+
+`read_bounded_stream` decodes `br` and `zstd` only for a caller that passes
+`IMPERSONATE_ENCODINGS`. The httpx path passes `HTTPX_ENCODINGS`, so a server's
+`br`/`zstd` there is still `UnsupportedEncoding`. The accepted set is per caller
+and independent of what is installed.
+
+- **Brotli's `output_buffer_limit` is soft.** brotli 1.2.1 returned ~32 KiB for
+  limits of 1–4096 bytes and ~2 MiB for a 1 MiB limit. The accumulated-total
+  check after every call is the real bound (`BROTLI_CALL_SLACK` covers one
+  call's overshoot). After a limited call the decoder refuses new input until
+  it has been drained with empty calls, so `feed` drains after every chunk.
+  Only `is_finished()` proves the end: a truncated stream fails silently.
+- **zstd's `decompressobj().decompress` has no output limit.** Each call gets an
+  input slice sized from half the remaining budget (one block yields at most
+  128 KiB from ≥ ~4 input bytes), walked by **offset**. Re-slicing bytes would
+  go quadratic on hostile input. An idle-call guard refuses zero-output padding.
+  The window is capped at 8 MiB (RFC 9659). The body must be exactly one frame
+  that starts with the zstd magic, so skippable frames, empty frames, a second
+  frame and trailing data are `MalformedBody`.
+- **Error mapping:** `brotli.error` and `zstandard.ZstdError` become
+  `MalformedBody`; a decoded overrun is `BodyTooLarge`. No library message
+  reaches a token.
+- **httpx side effect:** installing `brotli` and `zstandard` turns on httpx's
+  built-in `br`/`zstd` decoding process-wide and widens its default
+  `Accept-Encoding`. Forage's clients pin their header
+  (`stage5_url_audit._ACCEPT_ENCODING` and the providers), so Forage's paths are
+  unaffected. Any new httpx client must pin its header too.
 
 ### A cache read bound depends on binary replies, not a client keyword alone
 
