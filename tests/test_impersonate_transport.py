@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import threading
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -92,6 +93,10 @@ class Hop:
     chunks: list[bytes] = field(default_factory=lambda: [b"ok"])
     primary_ip: str | None = None  # None: the validated IP, whatever it is
     stalled_body: bool = False  # the body never arrives
+    set_cookie: tuple[str, str] | None = None  # a cookie this hop's server sets
+    slow_drip: bool = False  # the body trickles forever
+    close_hangs: bool = False  # session.close() never returns
+    close_raises: bool = False  # session.close() raises, with curl-style text
 
 
 class FakeCurlResponse:
@@ -101,15 +106,22 @@ class FakeCurlResponse:
         self.primary_ip = ip if hop.primary_ip is None else hop.primary_ip
         self._chunks = hop.chunks
         self.chunks_read = 0
-        self.closed = False
+        self.slow_drip = hop.slow_drip
+        self.quit_now = threading.Event()
+        self.aclose_calls = 0
 
     async def aiter_content(self) -> AsyncIterator[bytes]:
         for chunk in self._chunks:
             self.chunks_read += 1
             yield chunk
+        while self.slow_drip:
+            await asyncio.sleep(0.01)
+            self.chunks_read += 1
+            yield b"x"
 
     async def aclose(self) -> None:
-        self.closed = True
+        # Awaits the whole body in curl_cffi: the transport must never call it.
+        self.aclose_calls += 1
 
 
 class FakeCurlSession:
@@ -117,11 +129,25 @@ class FakeCurlSession:
         self.owner = owner
         self.options = options
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
-        self.closed = False
+        self.close_calls = 0
+        self.close_hangs = False
+        self.close_raises = False
+        self.quit_now_at_close: bool | None = None
+        self.cookies: dict[str, str] = dict(options.get("cookies") or {})
+
+    @property
+    def closed(self) -> bool:
+        return self.close_calls > 0
 
     async def request(self, method: str, url: str, **kwargs: Any) -> FakeCurlResponse:
         self.requests.append((method, url, kwargs))
         hop = self.owner.script.pop(0)
+        self.close_hangs = hop.close_hangs
+        self.close_raises = hop.close_raises
+        if hop.set_cookie is not None:
+            self.cookies[hop.set_cookie[0]] = hop.set_cookie[1]
+        if self.owner.connect_hangs:
+            await asyncio.Event().wait()
         if hop.stalled_body:
             # curl_cffi's stream mode returns at the first body byte, not at
             # the headers: a body that never starts means no response at all.
@@ -132,7 +158,13 @@ class FakeCurlSession:
         return response
 
     async def close(self) -> None:
-        self.closed = True
+        self.close_calls += 1
+        if self.owner.responses:
+            self.quit_now_at_close = self.owner.responses[-1].quit_now.is_set()
+        if self.close_hangs:
+            await asyncio.Event().wait()
+        if self.close_raises:
+            raise RuntimeError("curl text 10.0.0.5")
 
 
 def _resolve_ip(options: dict[str, Any]) -> str:
@@ -148,6 +180,7 @@ class FakeCurl:
         self.script = list(script)
         self.sessions: list[FakeCurlSession] = []
         self.responses: list[FakeCurlResponse] = []
+        self.connect_hangs = False
 
     def __call__(self, **options: Any) -> FakeCurlSession:
         session = FakeCurlSession(self, options)
@@ -196,7 +229,7 @@ async def test_one_session_per_hop_with_exactly_the_listed_arguments(
     assert result.response_body == b"done"
     assert len(fake.sessions) == 2
     assert all(s.closed for s in fake.sessions)
-    assert all(r.closed for r in fake.responses)
+    assert all(r.aclose_calls == 0 for r in fake.responses)
 
     first, second = fake.sessions
     assert first.options == {
@@ -387,8 +420,8 @@ async def test_a_different_primary_ip_is_pin_mismatch_and_no_body_is_read(
     assert excinfo.value.reason == "pin_mismatch"
     assert str(excinfo.value) == "pin_mismatch"  # no address, no curl text
     assert fake.responses[0].chunks_read == 0
-    assert fake.responses[0].closed
-    assert fake.sessions[0].closed
+    assert fake.responses[0].aclose_calls == 0
+    assert fake.sessions[0].close_calls == 1
 
 
 @pytest.mark.parametrize("seen", ["", "not-an-ip", "93.184.216.35"])
@@ -689,3 +722,254 @@ async def test_the_session_options_are_accepted_by_a_real_session() -> None:
         assert type(session).__name__ == "AsyncSession"
     finally:
         await session.close()
+
+
+# ---------------------------------------------------------------------------
+# Hop lifecycle: abort, cancellation, bounded close, cookies
+# ---------------------------------------------------------------------------
+
+
+def _assert_aborted_once(fake: FakeCurl) -> None:
+    """Every session closed exactly once, with ``quit_now`` set first, and no
+    response ever ``aclose()``d (which would drain the body)."""
+    assert fake.sessions
+    assert [s.close_calls for s in fake.sessions] == [1] * len(fake.sessions)
+    assert all(s.quit_now_at_close is True for s in fake.sessions if fake.responses)
+    assert all(r.aclose_calls == 0 for r in fake.responses)
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param([Hop()], None, id="normal-end"),
+        pytest.param(
+            [Hop(302, {"Location": "http://b.example/"}), Hop()], None, id="redirect"
+        ),
+        pytest.param(
+            [Hop(headers={"Content-Length": str(MAX_BYTES + 1)})],
+            ContentTooLargeError,
+            id="content-length-precheck",
+        ),
+        pytest.param(
+            [Hop(chunks=[b"x" * 600, b"x" * 600])],
+            ContentTooLargeError,
+            id="body-too-large",
+        ),
+        pytest.param(
+            [Hop(headers={"Content-Encoding": "gzip"}, chunks=[b"not gzip at all"])],
+            Exception,
+            id="decoding-error",
+        ),
+        pytest.param(
+            [Hop(primary_ip="10.0.0.5")], FetchTransportError, id="pin-mismatch"
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_every_exit_path_closes_the_session_once_and_never_drains(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    script: list[Hop],
+    expected: type[Exception] | None,
+) -> None:
+    fake = curl(script)
+    if expected is None:
+        await fetch_url("http://a.example/", transport=_transport())
+    else:
+        with pytest.raises(expected):
+            await fetch_url(
+                "http://a.example/", transport=_transport(), max_content_bytes=MAX_BYTES
+            )
+    _assert_aborted_once(fake)
+
+
+async def _until(predicate: Callable[[], bool]) -> None:
+    for _ in range(500):
+        if predicate():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("condition never became true")
+
+
+async def _cancel(task: asyncio.Task[Any]) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_connect_closes_the_session_and_propagates(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl([Hop()])
+    fake.connect_hangs = True
+    task = asyncio.ensure_future(fetch_url("http://a.example/", transport=_transport()))
+    await _until(lambda: bool(fake.sessions and fake.sessions[0].requests))
+    await _cancel(task)
+    # Cancelled before headers: no response exists, the session still closes.
+    assert [s.close_calls for s in fake.sessions] == [1]
+    assert fake.responses == []
+
+
+@pytest.mark.asyncio
+async def test_cancellation_while_awaiting_headers_closes_the_session(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl([Hop(stalled_body=True)])
+    task = asyncio.ensure_future(fetch_url("http://a.example/", transport=_transport()))
+    await _until(lambda: bool(fake.sessions and fake.sessions[0].requests))
+    await _cancel(task)
+    assert [s.close_calls for s in fake.sessions] == [1]
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_a_body_read_aborts_without_draining(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl([Hop(slow_drip=True)])
+    task = asyncio.ensure_future(
+        fetch_url("http://a.example/", transport=_transport(), max_content_bytes=10**9)
+    )
+    await _until(lambda: bool(fake.responses and fake.responses[0].chunks_read > 1))
+    await _cancel(task)
+    _assert_aborted_once(fake)
+
+
+@pytest.mark.asyncio
+async def test_cancellation_between_hops_propagates_with_hop_one_already_closed(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pipeline import stage5_url_audit
+
+    fake = curl([Hop(302, {"Location": "http://b.example/"}), Hop()])
+    real = stage5_url_audit.validate_url
+    calls = 0
+
+    async def slow_second(url: str, blocked: Any = None) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await asyncio.Event().wait()
+        return await real(url, blocked)
+
+    monkeypatch.setattr(stage5_url_audit, "validate_url", slow_second)
+    task = asyncio.ensure_future(fetch_url("http://a.example/", transport=_transport()))
+    await _until(lambda: calls == 2)
+    await _cancel(task)
+    _assert_aborted_once(fake)
+    assert len(fake.sessions) == 1
+
+
+@pytest.fixture
+def abandoned() -> Any:
+    """The module's abandoned-close set, emptied and cancelled after the test."""
+    fetch_transport._abandoned_closes.clear()
+    yield fetch_transport._abandoned_closes
+    for task in list(fetch_transport._abandoned_closes):
+        task.cancel()
+    fetch_transport._abandoned_closes.clear()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_close_propagates_and_keeps_the_close_referenced(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str], abandoned: Any
+) -> None:
+    fake = curl([Hop(close_hangs=True)])
+    task = asyncio.ensure_future(fetch_url("http://a.example/", transport=_transport()))
+    await _until(lambda: bool(fake.sessions and fake.sessions[0].close_calls))
+    await _cancel(task)
+    assert len(abandoned) == 1
+    assert fake.responses[0].quit_now.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_never_returns_is_abandoned_at_the_bound(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    abandoned: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert fetch_transport.CLOSE_BOUND_SECONDS == 5
+    monkeypatch.setattr(fetch_transport, "CLOSE_BOUND_SECONDS", 0.05)
+    fake = curl([Hop(close_hangs=True)])
+    with caplog.at_level("WARNING", logger="pipeline.fetch_transport"):
+        result = await asyncio.wait_for(
+            fetch_url("http://a.example/", transport=_transport()), timeout=2
+        )
+    assert result.response_body == b"ok"  # fetch_url still returned
+    assert fake.responses[0].quit_now.is_set()
+    assert fake.sessions[0].quit_now_at_close is True
+    assert [r.getMessage() for r in caplog.records] == ["fetch_transport_close_timeout"]
+    (task,) = abandoned  # strongly referenced while it has not finished
+    assert not task.done()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_close_is_logged_by_token_and_does_not_mask_the_error(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    curl([Hop(primary_ip="10.0.0.5", close_raises=True)])
+    with (
+        caplog.at_level("WARNING", logger="pipeline.fetch_transport"),
+        pytest.raises(FetchTransportError, match="pin_mismatch"),
+    ):
+        await fetch_url("http://a.example/", transport=_transport())
+    assert [r.getMessage() for r in caplog.records] == ["fetch_transport_close_failed"]
+
+
+@pytest.mark.asyncio
+async def test_a_slow_drip_body_ends_by_the_absolute_deadline_not_a_hang(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl([Hop(slow_drip=True)])
+    # The orchestrator's shape: asyncio.wait_for(fetch_url(...), DEFAULT_TIMEOUT).
+    # curl_cffi's stream mode has no total timeout, only CONNECTTIMEOUT and a
+    # 1 byte/s low-speed floor, so the deadline's cancellation is what stops it.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(
+            fetch_url(
+                "http://a.example/", transport=_transport(), max_content_bytes=10**9
+            ),
+            timeout=0.2,
+        )
+    assert fake.responses[0].chunks_read > 1
+    _assert_aborted_once(fake)
+
+
+@pytest.mark.asyncio
+async def test_a_cookie_set_on_a_302_is_in_the_next_hops_session(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl(
+        [
+            Hop(302, {"Location": "http://a.example/next"}, set_cookie=("sid", "1")),
+            Hop(),
+        ]
+    )
+    await fetch_url("http://a.example/", transport=_transport())
+    first, second = fake.sessions
+    assert "cookies" not in first.options  # the first hop starts empty
+    assert second.options["cookies"] == {"sid": "1"}
+
+
+@pytest.mark.asyncio
+async def test_a_second_fetch_url_call_starts_with_an_empty_jar(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    fake = curl(
+        [
+            Hop(302, {"Location": "http://a.example/next"}, set_cookie=("sid", "1")),
+            Hop(),
+            Hop(),
+        ]
+    )
+    transport = _transport()  # the same transport object serves both calls
+    await fetch_url("http://a.example/", transport=transport)
+    await fetch_url("http://a.example/", transport=transport)
+    assert "cookies" not in fake.sessions[2].options
+    assert fake.sessions[2].cookies == {}

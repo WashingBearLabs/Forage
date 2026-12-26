@@ -1,0 +1,34 @@
+# SESSION_SCRATCH.md
+
+> Auto-generated. Append notes as you work. Processed on session close.
+
+## Active Feature
+
+**Working on:** [Feature name or "General" if not feature-specific]
+**Feature Spec:** [e.g., `feature-auth.md` or "N/A" if not feature-specific]
+
+---
+
+## Notes
+
+[15:50] US-001 fetch-decoding: lifted decoding into read_bounded_stream (per-caller encodings); read_bounded_body is a plain-def wrapper
+- Files: pipeline/bounded_body.py, tests/test_bounded_body.py
+
+[16:05] US-002 fetch-decoding: brotli/zstandard deps + brotli stub, _BufferedDecoder base, decoder factories, fakes proxies
+- Files: pyproject.toml, uv.lock, typings/brotli, pipeline/bounded_body.py, tests/fakes.py
+- Decision: _zstd_decompressobj aliases a public new_zstd_decompressobj (pyright unused-private rule)
+
+[16:43] validate-implementation: feature-fetch-decoding — 0 critical; doc housekeeping (CODE_ARCH/GOTCHAS) fixed in b0606d0
+- Files: kit_tools/arch/CODE_ARCH.md, kit_tools/docs/GOTCHAS.md, kit_tools/AUDIT_FINDINGS.md (ignored)
+- Decision: fixed spec-assigned doc warnings inline rather than only logging them
+[16:52] US-001 impersonated-transport: transport seam (fetch_transport.py), fetch_url uses HopOpener
+- Files: pipeline/fetch_transport.py, pipeline/stage5_url_audit.py, tests/test_fetch_transport.py
+- Decision: `import httpx as httpx` re-export keeps test patch targets; revision unchanged
+
+[now] impersonated-transport US-003: ImpersonateTransport (per-hop curl session, RESOLVE pin, primary_ip backstop) + parity suite
+- Files: pipeline/fetch_transport.py, pipeline/stage5_url_audit.py, tests/test_impersonate_transport.py, tests/test_fetch_transport.py, spec Implementation Notes
+- Decision: PinnedRequest.url(by_name=True) for the hostname form; accepted_encodings on the transport; V2TLS kept (ClientHello + H2 SETTINGS identical)
+
+[now] impersonated-transport US-004: hop lifecycle (session close bounded+shielded, quit_now, cookie jar across hops)
+- Files: pipeline/fetch_transport.py, tests/test_impersonate_transport.py, spec Implementation Notes
+- Decision: 0.17.1 has no quit_now (bounded stream buffer) -> getattr/no-op; extra token fetch_transport_close_failed

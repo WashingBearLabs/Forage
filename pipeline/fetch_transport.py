@@ -12,7 +12,9 @@ the httpx path or ``/health``, which import the name constants below.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import logging
 import math
 import random
 import ssl
@@ -248,6 +250,60 @@ class HttpxTransport:
 
 _IMPERSONATE_PROFILE = "chrome"
 
+logger = logging.getLogger(__name__)
+
+# Upper bound on one session close. curl_cffi issue #908 (open) can lose a
+# cancellation raised during ``close()``, and a stuck close would hold the
+# admission slot. The worst-case hold is the orchestrator's 30 s deadline plus
+# this bound.
+CLOSE_BOUND_SECONDS = 5
+
+# Close tasks abandoned at the bound (or by a cancellation). The event loop
+# keeps only weak references to tasks, so an abandoned close is held here until
+# it finishes.
+_abandoned_closes: set[asyncio.Task[None]] = set()
+
+
+def _forget_abandoned(task: asyncio.Task[None]) -> None:
+    _abandoned_closes.discard(task)
+    if not task.cancelled():
+        task.exception()  # retrieved, so it is never logged as unretrieved
+
+
+def _abandon(task: asyncio.Task[None]) -> None:
+    _abandoned_closes.add(task)
+    task.add_done_callback(_forget_abandoned)
+
+
+async def _abort_and_close(session: AsyncSession[Response], response: object) -> None:
+    """End a hop by closing its session, bounded and shielded.
+
+    Never drains: in curl_cffi, ``Response.aclose()`` and leaving a
+    ``stream()`` context wait for the whole body, so a redirect that carries
+    300 MiB would be downloaded. Closing the session aborts the transfer.
+    ``quit_now`` is set first, synchronously, so a close that is later
+    abandoned cannot keep filling the response's queue. A client without that
+    attribute (0.17.1 buffers a bounded 64 chunks) needs nothing there.
+
+    A ``CancelledError`` raised while waiting propagates after the close task
+    has been kept referenced; any other close failure is logged by a fixed
+    token and swallowed, so it cannot mask the exception already in flight.
+    """
+    quit_now = cast("Any", getattr(response, "quit_now", None))
+    if quit_now is not None:
+        quit_now.set()
+    task = asyncio.ensure_future(session.close())
+    try:
+        await asyncio.wait_for(asyncio.shield(task), CLOSE_BOUND_SECONDS)
+    except TimeoutError:
+        _abandon(task)
+        logger.warning("fetch_transport_close_timeout")
+    except asyncio.CancelledError:
+        _abandon(task)
+        raise
+    except Exception:
+        logger.warning("fetch_transport_close_failed")
+
 
 def _same_address(seen: str, validated: str) -> bool:
     """``True`` when two textual IPs are the same address (normalised)."""
@@ -281,8 +337,6 @@ class _CurlStream(Protocol):
 
     def aiter_content(self) -> AsyncIterator[bytes]: ...
 
-    async def aclose(self) -> None: ...
-
 
 class _CurlHopResponse:
     """:class:`HopResponse` over a streaming ``curl_cffi`` response."""
@@ -310,6 +364,9 @@ class _ImpersonateOpener:
     def __init__(self, *, timeout: float, max_content_bytes: int) -> None:
         self._timeout = timeout
         self._max_content_bytes = max_content_bytes
+        # The cookie jar of the previous hop, carried within this one
+        # ``fetch_url`` call only: the opener is created per call.
+        self._jar: object | None = None
 
     def _session_options(self, request: PinnedRequest) -> dict[str, Any]:
         from curl_cffi import CurlHttpVersion, CurlOpt
@@ -347,7 +404,11 @@ class _ImpersonateOpener:
     async def hop(self, request: PinnedRequest) -> AsyncGenerator[HopResponse]:
         # curl_cffi's ``request`` takes no per-call ``curl_options``, so the
         # per-hop resolve entry means a per-hop session.
-        session = new_curl_session(**self._session_options(request))
+        options = self._session_options(request)
+        if self._jar is not None:
+            options["cookies"] = self._jar
+        session = new_curl_session(**options)
+        response: object = None
         try:
             # A streaming request returns at the first body byte, not at the
             # headers: the pin check and the precheck below see a response
@@ -356,16 +417,16 @@ class _ImpersonateOpener:
                 "_CurlStream",
                 await session.request("GET", request.url(by_name=True), stream=True),
             )
-            try:
-                # Detective backstop: RESOLVE is the preventive control. A
-                # connection to anything but the validated IP reads no body.
-                if not _same_address(response.primary_ip, request.ip):
-                    raise FetchTransportError("pin_mismatch")
-                yield _CurlHopResponse(response)
-            finally:
-                await response.aclose()
+            # Detective backstop: RESOLVE is the preventive control. A
+            # connection to anything but the validated IP reads no body.
+            if not _same_address(response.primary_ip, request.ip):
+                raise FetchTransportError("pin_mismatch")
+            yield _CurlHopResponse(response)
         finally:
-            await session.close()
+            # A Set-Cookie on a 302 reaches the next hop, as httpx's single
+            # client would carry it.
+            self._jar = session.cookies
+            await _abort_and_close(session, response)
 
 
 class ImpersonateTransport:
