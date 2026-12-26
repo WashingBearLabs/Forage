@@ -64,8 +64,8 @@ def _retrieve_config(value: object) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_shipped_default_is_httpx() -> None:
-    assert DEFAULT_FETCH_TRANSPORT == "httpx"
+def test_the_shipped_default_is_impersonate() -> None:
+    assert DEFAULT_FETCH_TRANSPORT == "impersonate"
     assert FETCH_TRANSPORT_ENV_VAR == "FORAGE_FETCH_TRANSPORT"
 
 
@@ -123,9 +123,9 @@ def test_a_malformed_config_value_refuses_even_under_an_env_override() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_settings_default_to_httpx_from_the_default_source() -> None:
+def test_settings_default_to_impersonate_from_the_default_source() -> None:
     settings = RetrieveSettings()
-    assert settings.fetch_transport == "httpx"
+    assert settings.fetch_transport == "impersonate"
     assert settings.fetch_transport_source == "default"
 
 
@@ -142,7 +142,8 @@ def test_settings_without_the_keyword_read_config_alone(
 ) -> None:
     """The module-level fallback never reads the environment."""
     monkeypatch.setenv(FETCH_TRANSPORT_ENV_VAR, "impersonate")
-    assert retrieve_settings_from_config({}).fetch_transport == "httpx"
+    monkeypatch.setenv(FETCH_TRANSPORT_ENV_VAR, "httpx")
+    assert retrieve_settings_from_config({}).fetch_transport == "impersonate"
     configured = retrieve_settings_from_config(_retrieve_config("impersonate"))
     assert configured.fetch_transport == "impersonate"
     assert configured.fetch_transport_source == "config"
@@ -150,7 +151,7 @@ def test_settings_without_the_keyword_read_config_alone(
         retrieve_settings_from_config(_retrieve_config("bogus"))
 
 
-def test_the_module_level_fallback_app_builds_with_httpx() -> None:
+def test_the_module_level_fallback_app_builds_with_impersonate() -> None:
     """A fresh import, because lifespan tests overwrite the shared ``app.state``."""
     code = (
         "import os\n"
@@ -360,6 +361,7 @@ async def test_boot_logs_and_stores_the_resolved_transport(
     source: FetchTransportSource,
 ) -> None:
     _inject_session(monkeypatch)
+    monkeypatch.delenv(FETCH_TRANSPORT_ENV_VAR)
     if env is not None:
         monkeypatch.setenv(FETCH_TRANSPORT_ENV_VAR, env)
     with caplog.at_level(logging.INFO, logger="retrieval_app"):
@@ -400,6 +402,37 @@ async def test_boot_refuses_an_invalid_env_value(
     with pytest.raises(RetrieveConfigurationError):
         async with _booted(monkeypatch, {}):
             pytest.fail("an invalid FORAGE_FETCH_TRANSPORT reached serving")
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"user_agents": ["a", "b"]}, ["count=2"]),
+        ({"user_agents": []}, []),
+        ({}, []),
+        ({"user_agents": ["a"], "retrieve": {"fetch_transport": "httpx"}}, []),
+    ],
+    ids=["pool", "empty-pool", "no-pool", "httpx"],
+)
+async def test_boot_says_the_user_agent_pool_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, Any],
+    expected: list[str],
+) -> None:
+    """With the env var cleared, the real default resolves ``impersonate``."""
+    _inject_session(monkeypatch)
+    monkeypatch.delenv(FETCH_TRANSPORT_ENV_VAR)
+    with caplog.at_level(logging.INFO, logger="retrieval_app"):
+        async with _booted(monkeypatch, config) as booted:
+            resolved = booted.state.fetch_transport_state.transport
+    assert resolved == config.get("retrieve", {}).get("fetch_transport", "impersonate")
+    prefix = "fetch_transport_user_agents_ignored — "
+    assert [
+        r.getMessage().removeprefix(prefix)
+        for r in caplog.records
+        if r.getMessage().startswith(prefix)
+    ] == expected
 
 
 # ---------------------------------------------------------------------------
@@ -484,10 +517,13 @@ def test_an_overlay_setting_the_key_is_accepted(tmp_path: Path) -> None:
     assert "retrieve.fetch_transport" in keys
 
 
-@pytest.mark.parametrize("path", ["config.yaml", "bench/config.yaml"])
-def test_shipped_configs_set_httpx(path: str) -> None:
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("config.yaml", "impersonate"), ("bench/config.yaml", "httpx")],
+)
+def test_shipped_configs_set_their_transport(path: str, expected: str) -> None:
     loaded = yaml.safe_load((_REPO / path).read_text())
-    assert loaded["retrieve"]["fetch_transport"] == "httpx"
+    assert loaded["retrieve"]["fetch_transport"] == expected
 
 
 def test_configuration_docs_cover_selection_and_the_ca_store() -> None:

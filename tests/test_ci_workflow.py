@@ -1795,17 +1795,17 @@ class TestSmokeFailoverRuns:
         self, jobs: dict[str, Any]
     ) -> None:
         run = self._step(jobs, "Assert the degraded /health contract")
-        assert "--expect-transport httpx" in run
+        assert "--expect-transport impersonate" in run
         assert "FORAGE_FETCH_TRANSPORT" not in run
 
-    def test_the_transport_run_boots_impersonate_on_its_own_port(
+    def test_the_transport_run_boots_the_httpx_opt_out_on_its_own_port(
         self, jobs: dict[str, Any]
     ) -> None:
         run = self._step(jobs, "Transport run")
-        assert "-e FORAGE_FETCH_TRANSPORT=impersonate" in run
-        assert "--expect-transport impersonate" in run
+        assert "-e FORAGE_FETCH_TRANSPORT=httpx" in run
+        assert "--expect-transport httpx" in run
         assert "-p 8022:8020" in run
-        assert '--name "${SMOKE_CONTAINER}-impersonate"' in run
+        assert '--name "${SMOKE_CONTAINER}-httpx"' in run
         assert "--timeout-seconds" in run and "SMOKE_TIMEOUT_SECONDS" in run
 
     def test_run_3_requires_a_nonzero_exit_within_the_budget(

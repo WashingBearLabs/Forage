@@ -136,6 +136,18 @@ def forbid_inherited_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def default_to_httpx_transport(
+    forbid_inherited_credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Select ``httpx`` for tests; the shipped default is ``impersonate``.
+
+    App-level tests boot the shipped ``config.yaml`` and patch httpx. A test
+    overrides this with its own ``setenv`` or ``delenv``.
+    """
+    monkeypatch.setenv("FORAGE_FETCH_TRANSPORT", "httpx")
+
+
+@pytest.fixture(autouse=True)
 def clear_manifest_entry_cache() -> None:
     """Each test owns the process-lifetime manifest memo it populates."""
     import model_fetcher

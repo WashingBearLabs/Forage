@@ -20,11 +20,11 @@ under `httpx`.
 
 ## Default and opt-out
 
-`config.yaml` currently ships `retrieve.fetch_transport: httpx`, so impersonation is off
-unless you select it. `FORAGE_FETCH_TRANSPORT` overrides the file:
+`config.yaml` ships `retrieve.fetch_transport: impersonate`, so impersonation is on
+unless you opt out. `FORAGE_FETCH_TRANSPORT` overrides the file:
 
 ```bash
-FORAGE_FETCH_TRANSPORT=impersonate   # turn it on
+FORAGE_FETCH_TRANSPORT=impersonate   # the default
 FORAGE_FETCH_TRANSPORT=httpx         # emergency switch: turn it off
 ```
 

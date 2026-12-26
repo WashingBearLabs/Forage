@@ -78,6 +78,7 @@ from pipeline.extraction_limits import (
     extraction_settings_from_config,
     resolve_extract_route,
 )
+from pipeline.fetch_transport import IMPERSONATE
 from pipeline.orchestrator import (
     DOCUMENT_FAILURE_REASONS,
     AdmissionMetrics,
@@ -1983,6 +1984,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         source=fetch_transport_source,
         version=await probe_fetch_transport(fetch_transport),
     )
+    user_agents: object = config.get("user_agents")
+    if fetch_transport == IMPERSONATE and isinstance(user_agents, list) and user_agents:
+        # Count only: the profile sends its own User-Agent.
+        logger.info(
+            "fetch_transport_user_agents_ignored — count=%d",
+            len(cast(list[object], user_agents)),
+        )
     app.state.retrieve_settings = retrieve_settings
     app.state.search_targets = search_targets_from_config(config)
     # The spool directory is checked once here so a planted symlink, a foreign

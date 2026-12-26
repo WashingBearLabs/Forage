@@ -110,7 +110,7 @@ instance is private-network-only and Forage is its only client.
 | `POPPY_RETRIEVAL_LEGACY_CAPABILITY` | unset | Deprecated alias of `FORAGE_BREAK_GLASS_ADVERTISE_SANITIZATION`, kept so a pre-extraction deployment keeps working. Identical semantics. |
 | `HF_HOME` | `/app/model-cache` (set by the image) | Hugging Face cache directory the PromptGuard weights are fetched into and read from. Override only if you mount the weights elsewhere. Mount a volume here or the weights are re-fetched on every container recreate. |
 | `HF_TOKEN` | unset | Hugging Face access token for the **gated** repository of the selected model — `meta-llama/Llama-Prompt-Guard-2-86M` by default, `meta-llama/Llama-Prompt-Guard-2-22M` if `FORAGE_MODEL_ID` selects it. Meta grants access per repository: the token needs the grant for the model you actually run. Optional — see "Weights acquisition" below. **Carries a credential**; supply it the same way as `VALKEY_URL`. |
-| `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `httpx`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
+| `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `impersonate`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network — there is no authentication** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_CONFIG_OVERLAY` | unset | Path of a YAML file merged over the base `config.yaml` (the baked file, or a full replacement mounted at `/app/config.yaml`), so changing one key needs a file with only that key. **Recommended over copying the whole file** — see [Delivering `config.yaml` through the fragments](#delivering-configyaml-through-the-fragments). Surrounding whitespace is stripped and unset or blank means no overlay. Any defect refuses boot with `ConfigOverlayError` and one of six tokens (`overlay_missing`, `overlay_unreadable`, `overlay_not_mapping`, `overlay_unknown_key`, `overlay_null_value`, `overlay_shape_mismatch`), never echoing the path, a value or operator text. One WARNING per boot, `config_overlay_applied — keys=<dotted,keys> count=<n>`, names the keys it set. Read once at start — restart to apply. Mount the file `:ro`. |
 | `FORAGE_DEVICE` | `cpu` | Where the classifier runs: `cpu` or `cuda`, case-insensitive; blank is unset. Invalid values refuse boot with `DeviceConfigurationError`, never echoing the value. See [Device selection](#device-selection). |
@@ -1346,7 +1346,7 @@ file — the procedure the resource-envelope spec documents.
 | `fetch_concurrency` | `1` | 1 – 1 | Admission slots: concurrent `/retrieve` fetch-and-stage-1 work. Fixed at one for the PDF worker budget above; widening remains deferred. |
 | `admission_queue_depth` | `4` | 0 – 16 | Requests allowed to wait for the fetch slot, holding no body while they wait. Beyond it a request is refused 422 `busy` / `admission_queue_full` (`retrieve.busy_rejections`). `0` means refuse immediately whenever the slot is taken. Worst-case queue latency is `admission_queue_depth / fetch_concurrency × 30 s` — 120 s at the defaults. |
 | `html_worker_threshold_bytes` | `524288` (512 KiB) | 0 – 1048576 (1 MiB) | Fetched HTML bodies **larger than** this many bytes (compared on the fetched byte length, before decoding) parse in the rlimited worker inside the admission slot; a body of exactly this size parses in-thread. `0` routes every body to the worker. A worker failure is 422 `extraction_failed` / `html_extraction_error`. **Security-relevant: raising it weakens the bound** — see [HTML worker threshold](#html-worker-threshold). Not a cache-fingerprint or `sanitizer_revision` input, because the served output is byte-identical on either path. |
-| `fetch_transport` | `httpx` | `httpx`, `impersonate` | The HTTP client that carries each pinned fetch hop. See [Fetch transport](#fetch-transport). Not a cache-key, `cache_policy_fingerprint` or `sanitizer_revision` input. |
+| `fetch_transport` | `impersonate` | `httpx`, `impersonate` | The HTTP client that carries each pinned fetch hop. See [Fetch transport](#fetch-transport). Not a cache-key, `cache_policy_fingerprint` or `sanitizer_revision` input. |
 | `max_queued_fetch_bytes` | `31457280` (30 MiB) | 10 MiB – 160 MiB | Bytes reserved for queued requests, one 10 MB fetch-cap reservation each — three at the default. A request whose reservation would exceed it is refused 422 `busy` / `admission_queue_full` (`retrieve.busy_rejections`). Deliberately **not** `admission_queue_depth × 10 MB`, so at the shipped defaults the byte bound binds before the depth bound and both are exercisable. |
 
 #### Fetch transport
@@ -1355,19 +1355,19 @@ file — the procedure the resource-envelope spec documents.
 rules (`validate_url` on every hop, DNS pinning to the validated IP, the redirect bound, the
 `Content-Length` precheck, bounded decoding, the challenge signals) are the same under both.
 
-- `httpx` — the shipped value. One `httpx.AsyncClient` per fetch, rotating `user_agents`.
-- `impersonate` — `curl_cffi` with the `chrome` profile: Chrome's TLS and HTTP/2 fingerprint
+- `httpx` — the opt-out. One `httpx.AsyncClient` per fetch, rotating `user_agents`.
+- `impersonate` — the shipped value. `curl_cffi` with the `chrome` profile: Chrome's TLS and HTTP/2 fingerprint
   and its headers. **`user_agents` is ignored** under `impersonate`; a User-Agent that disagrees
-  with the handshake is itself a bot signal. The transport-rollout spec flips the shipped value
-  to `impersonate` once its in-image smoke is green.
+  with the handshake is itself a bot signal. When the pool is non-empty, boot logs
+  `fetch_transport_user_agents_ignored — count=<n>` at INFO.
 
-**Precedence:** `FORAGE_FETCH_TRANSPORT`, then `retrieve.fetch_transport`, then `httpx`. The
+**Precedence:** `FORAGE_FETCH_TRANSPORT`, then `retrieve.fetch_transport`, then `impersonate`. The
 config value is validated even when the environment overrides it. Either value outside
 `httpx` / `impersonate` refuses boot with `RetrieveConfigurationError` and a fixed message that
 never echoes the value. Boot logs one line, `fetch_transport_resolved — transport=<name>
 source=<env/config/default>`, naming the transport and the source only.
 
-**Boot probe.** With `impersonate` resolved, boot imports `curl_cffi` for real (which loads its
+**Boot probe.** With `impersonate` resolved (the default), boot imports `curl_cffi` for real (which loads its
 bundled native libcurl; package metadata alone would not prove that), checks that
 `curl_cffi.__version__` looks like a version and is at or above the floor (`0.17.0`; a
 pre-release compares as its release), and constructs a session without making a request. Any
@@ -1375,8 +1375,8 @@ failure **refuses boot** with `FetchTransportConfigurationError` and a fixed mes
 **no fallback to `httpx`**: a process runs exactly the transport it was asked for, proven
 loadable, or does not start. To opt out without rebuilding, set `FORAGE_FETCH_TRANSPORT=httpx`.
 The probe cannot prove the `chrome` profile alias exists — curl_cffi accepts an unknown profile
-at construction and fails only at the first request — so the transport-rollout spec's in-image
-smoke proves that instead.
+at construction and fails only at the first request — so CI's in-image transport smoke
+proves that instead.
 
 **CA store under `impersonate`.** TLS verification stays on, but against **curl_cffi's bundled
 CA store**, not Debian's system store or certifi (which `httpx` uses). Under `impersonate`:

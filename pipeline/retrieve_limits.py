@@ -77,10 +77,10 @@ _MIN_PROMPTGUARD_WAIT_SECONDS = 0.05
 _MAX_PROMPTGUARD_WAIT_SECONDS = 300.0
 
 
-# The fetch transport (``retrieve.fetch_transport``). ``httpx`` ships as the
-# default until the transport-rollout spec's real-curl smoke proves the
-# impersonating transport against the built image; that spec flips this.
-DEFAULT_FETCH_TRANSPORT = HTTPX
+# The fetch transport (``retrieve.fetch_transport``). ``impersonate`` is the
+# default, proven against the built image by CI's smoke; ``httpx`` is the
+# opt-out.
+DEFAULT_FETCH_TRANSPORT = IMPERSONATE
 FETCH_TRANSPORTS: frozenset[str] = frozenset({HTTPX, IMPERSONATE})
 
 # The environment override for ``retrieve.fetch_transport``, the

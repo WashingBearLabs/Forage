@@ -749,22 +749,20 @@ jobs:
             --base-url "http://127.0.0.1:8020" \
             --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
             --image "${IMAGE_REF}" \
-            --expect-transport httpx
+            --expect-transport impersonate
 
-      - name: Transport run - impersonate selected, real boot probe on the image
-        # Boots the real impersonate path (import, probe, /health) on the
-        # candidate image while the shipped default is still httpx. Spec 4's
-        # flip swaps this and the default run: the default run then expects
-        # `impersonate` and this one becomes the `httpx` opt-out. Own container
+      - name: Transport run - httpx opt-out on the image
+        # The default run above boots the shipped `impersonate` path; this one
+        # proves the `httpx` opt-out on the same candidate image. Own container
         # name and host port, so run 1's container is not disturbed.
         run: |
           set -euo pipefail
-          docker run -d --name "${SMOKE_CONTAINER}-impersonate" -p 8022:8020 \
-            -e FORAGE_FETCH_TRANSPORT=impersonate "${IMAGE_REF}"
+          docker run -d --name "${SMOKE_CONTAINER}-httpx" -p 8022:8020 \
+            -e FORAGE_FETCH_TRANSPORT=httpx "${IMAGE_REF}"
           uv run python contract_smoke.py \
             --base-url "http://127.0.0.1:8022" \
             --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
-            --expect-transport impersonate
+            --expect-transport httpx
 
       - name: Failover run 2 - cuda requested, no GPU, fallback to cpu (default policy)
         # This runner has no GPU, so `FORAGE_DEVICE=cuda` exercises the install
@@ -891,7 +889,7 @@ jobs:
           docker inspect --format '{{json .State}}' "${SMOKE_CONTAINER}" || true
           echo "--- docker logs ${SMOKE_CONTAINER} ---"
           docker logs "${SMOKE_CONTAINER}" 2>&1 || true
-          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-impersonate"; do
+          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx"; do
             echo "--- docker logs ${name} ---"
             docker logs "${name}" 2>&1 || true
           done
@@ -900,7 +898,7 @@ jobs:
       - name: Remove the smoke container
         if: always()
         run: |
-          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-impersonate"; do
+          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx"; do
             docker rm -f "${name}" > /dev/null 2>&1 || true
           done
 
