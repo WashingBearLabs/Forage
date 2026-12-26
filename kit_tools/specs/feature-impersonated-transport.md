@@ -156,17 +156,17 @@ below the floor; a test that forgets to inject a fake session fails loudly inste
   `ARG`). `NOTICE` has no bundled-licence convention: record that in Implementation Notes.
 
 **Acceptance Criteria:**
-- [ ] `curl_cffi>=0.17.0` is a direct dependency with an inline reason; the lock covers linux
+- [x] `curl_cffi>=0.17.0` is a direct dependency with an inline reason; the lock covers linux
       x86_64/aarch64 (glibc ≤ 2.36) and macOS arm64; `tests/test_dependency_lock.py` passes
-- [ ] `CURL_CFFI_FLOOR` and the tuple version parser exist; a test fails when the installed
+- [x] `CURL_CFFI_FLOOR` and the tuple version parser exist; a test fails when the installed
       version is below the floor
-- [ ] An autouse conftest fixture makes any un-injected curl session raise; a test proves a test
+- [x] An autouse conftest fixture makes any un-injected curl session raise; a test proves a test
       that forgets to inject fails without a connection
-- [ ] `uv run pyright` is clean; `tests/test_dockerfile.py` passes unchanged
-- [ ] Implementation Notes record `__curl_version__`, the image size delta and the NOTICE check
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` is clean; `tests/test_dockerfile.py` passes unchanged
+- [x] Implementation Notes record `__curl_version__`, the image size delta and the NOTICE check
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
 
 ### US-003: The impersonating transport: request shape and pinning
 
