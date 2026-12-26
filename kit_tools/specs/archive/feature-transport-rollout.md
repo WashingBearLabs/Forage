@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: transport-rollout
-status: active
+status: completed
 session_ready: true
 depends_on: [fetch-transport-surface]
 vision_ref: "T2.2 — Forage hardening (fetch fidelity: reach the page a browser reaches)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 4
 epic_final: true
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Transport Rollout — Prove It on the Image, Then Make It the Default
