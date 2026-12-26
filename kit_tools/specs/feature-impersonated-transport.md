@@ -434,30 +434,30 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
   their TTL. Recorded in Decisions.
 
 **Acceptance Criteria:**
-- [ ] `resolve_fetch_transport` returns the value and source for env, config and default;
+- [x] `resolve_fetch_transport` returns the value and source for env, config and default;
       invalid values in env or config raise `RetrieveConfigurationError` with a fixed message
       that does not contain the value
-- [ ] `RetrieveSettings` carries `fetch_transport` and `fetch_transport_source`; the module-level
+- [x] `RetrieveSettings` carries `fetch_transport` and `fetch_transport_source`; the module-level
       fallback app still builds
-- [ ] With `impersonate` resolved, a patched failing import, and separately a version below the
+- [x] With `impersonate` resolved, a patched failing import, and separately a version below the
       floor, each refuse boot with `FetchTransportConfigurationError`; there is no httpx fallback
-- [ ] `app.state.fetch_transport_state` holds transport, source and the probed version (`None` for
+- [x] `app.state.fetch_transport_state` holds transport, source and the probed version (`None` for
       httpx); a version failing the `fullmatch` shape refuses boot (test)
-- [ ] `retrieve.fetch_transport` is in `KNOWN_CONFIG_KEYS` (an overlay setting it is accepted);
+- [x] `retrieve.fetch_transport` is in `KNOWN_CONFIG_KEYS` (an overlay setting it is accepted);
       `FORAGE_FETCH_TRANSPORT` is in `_CLEARED_ENV_VARS`, passed through by both base compose
       fragments, and covered by `tests/test_compose_fragments.py`'s parametrised guard
-- [ ] `pipeline/fetch_transport.py` imports with curl_cffi absent (a test hides the module)
-- [ ] A test patches `fetch_url` and asserts the transport type it receives for each source
-- [ ] `config.yaml` and `bench/config.yaml` set `fetch_transport: httpx` with the comments above
-- [ ] The boot log line uses the token above with transport and source only
-- [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
-- [ ] `docs/configuration.md` documents the key, the env var, the precedence, the boot refusal, the
+- [x] `pipeline/fetch_transport.py` imports with curl_cffi absent (a test hides the module)
+- [x] A test patches `fetch_url` and asserts the transport type it receives for each source
+- [x] `config.yaml` and `bench/config.yaml` set `fetch_transport: httpx` with the comments above
+- [x] The boot log line uses the token above with transport and source only
+- [x] The `sanitizer_revision` rotation is measured and recorded in all three places
+- [x] `docs/configuration.md` documents the key, the env var, the precedence, the boot refusal, the
       `user_agents` note and the CA behaviour under impersonate (`SSL_CERT_FILE` ignored,
       `CURL_CA_BUNDLE` honoured)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ## Edge Cases
 
