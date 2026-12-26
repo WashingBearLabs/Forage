@@ -501,6 +501,8 @@ unloadable curl_cffi with fixed messages, and passes the resolved transport to `
 
 _Filled in during execution._
 
+- US-001: `pipeline/fetch_transport.py` holds `PinnedRequest`, the protocols, `HttpxTransport`, `HTTPX`/`IMPERSONATE`. `stage5_url_audit.py` keeps `import httpx as httpx` (explicit re-export) because tests patch `pipeline.stage5_url_audit.httpx.AsyncClient`. Pinned URLs now always carry an explicit port and a `/` for an empty path. `sanitizer_revision` unchanged: neither file is in `_REVISION_SOURCES`/`_ROOT_REVISION_SOURCES` (grep) and the revision tests pass. Full suite: only the known brotli-garbage flake and three `tests/test_corpus_docs.py` doc-filing tests failed; those read docs/baselines and import nothing touched here.
+
 ## Refinement Notes
 
 ### Research Findings
