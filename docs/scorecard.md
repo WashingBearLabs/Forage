@@ -130,9 +130,9 @@ paid Brave provider.
 
 ## Inputs for the deferred decisions
 
-- **TLS impersonation.** 15 of 48 (31%) are refused and 8 (17%) flagged: 23 of 48 never reach
-  content. That is the population an impersonating client could move. Re-run this page's procedure
-  on the same host after any client change.
+- **TLS impersonation: decided.** Built and on by default in
+  [`epic-forage-tls-impersonation`](../kit_tools/specs/epic-forage-tls-impersonation.md); see
+  [`impersonation.md`](impersonation.md). Its evidence is the experiment below.
 - **Sparse-page heuristic.** Five of the six real misses have bodies of 6–161 characters
   (`content` has a minimum of 125, so a pure size bar would misfire). The undetected challenge page
   is a marker gap, not a size signal.

@@ -2,7 +2,7 @@
 # GOTCHAS.md
 
 > Last updated: 2026-12-25
-> Updated by: close-session (corpus epic leg 2, v1.2.2)
+> Updated by: Claude (transport-rollout US-006: impersonation gotchas)
 
 ## Overview
 
@@ -319,6 +319,33 @@ and independent of what is installed.
   `Accept-Encoding`. Forage's clients pin their header
   (`stage5_url_audit._ACCEPT_ENCODING` and the providers), so Forage's paths are
   unaffected. Any new httpx client must pin its header too.
+
+### Never set a custom User-Agent under impersonation
+
+The `chrome` profile owns the User-Agent, header order and `Accept-Encoding`. A User-Agent that
+disagrees with the TLS/HTTP2 handshake is itself a bot signal, so `ImpersonateTransport` sets
+none and ignores `user_agents`. Do not add one on the session or the request.
+
+### `HTTP_CONTENT_DECODING=0` and `trust_env=False` are load-bearing
+
+Both are session options in `pipeline/fetch_transport.py`, and removing either fails open.
+Without `HTTP_CONTENT_DECODING=0` libcurl decodes the body itself, with no decoded-size cap,
+and Forage's bomb defence sees plaintext. Without `trust_env=False`, `ALL_PROXY` or
+`http_proxy` routes the fetch through a proxy and the IP pin no longer applies. The image
+smoke (`transport_smoke.py`) proves both against real libcurl; the suite only sees fakes.
+
+### Never `aclose()` or drain an impersonated hop
+
+In `curl_cffi`, `Response.aclose()` and leaving a `stream()` context wait for the **whole
+body**, so abandoning a redirect that carries 300 MiB would download it. A hop ends by setting
+`quit_now` and closing the session (`_abort_and_close`).
+
+### curl_cffi #908: a cancellation can be lost during close
+
+[curl_cffi #908](https://github.com/lexiforest/curl_cffi/issues/908) (open). A stuck close
+would hold the admission slot, so `session.close()` is shielded and bounded by
+`CLOSE_BOUND_SECONDS` (5 s); an abandoned close task is kept referenced until it finishes.
+Recheck on every upgrade (`docs/impersonation.md`).
 
 ### A cache read bound depends on binary replies, not a client keyword alone
 

@@ -54,3 +54,5 @@
 
 [19:41] US-004: added docs/impersonation.md (update runbook) + README link
 - Moved the worktree AUDIT_FINDINGS.md to ../forage-tls-impersonation.AUDIT_FINDINGS.aside.md (intact); merge into the owner file, do not overwrite it
+
+[20:20] transport-rollout US-006: transport docs, six DECISIONS, four GOTCHAS, test count 7308

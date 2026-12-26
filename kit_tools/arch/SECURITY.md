@@ -9,8 +9,8 @@
 
 > **TEMPLATE_INTENT:** Document authentication, authorization, and secrets management. Security architecture reference.
 
-> Last updated: 2026-10-07
-> Updated by: Claude (structural-closeout US-002)
+> Last updated: 2026-12-25
+> Updated by: Claude (transport-rollout US-006: fetch transport seam)
 
 ---
 
@@ -124,11 +124,13 @@ whole JSON first; `/retrieve` and `/search` body sizes remain unbounded here.
 
 ### `fetch_url`
 
-- **No automatic redirects.** The `httpx.AsyncClient` is created with `follow_redirects=False` and `verify=ssl.create_default_context()`.
-- **Per-hop revalidation with IP pinning.** Each hop re-runs `validate_url`, then rewrites the netloc to the validated IP, sends `Host: <hostname>`, and passes `extensions={"sni_hostname": hostname}` so certificate verification still applies. A second DNS resolution can never happen between check and connect, which closes the rebinding race.
+- **No automatic redirects.** `fetch_url` owns the redirect loop; both transports have redirects off and TLS verification on.
+- **Per-hop revalidation with IP pinning.** Each hop re-runs `validate_url` and connects only to the validated IP, so a second DNS resolution can never happen between check and connect, which closes the rebinding race.
 - **Redirect budget.** `DEFAULT_MAX_REDIRECTS = 5`, enforced by `TooManyRedirectsError`; relative `Location` headers are resolved with `urljoin`; every hop is appended to `redirect_chain`, and `domain_changed_on_redirect` is flagged and costs `-0.1` trust (`_REDIRECT_DOMAIN_CHANGE_PENALTY` in `pipeline/stage4_structuring.py`).
 - **Time and size.** `DEFAULT_TIMEOUT = 30.0` seconds per request; `DEFAULT_MAX_CONTENT_BYTES` of 10 MiB enforced both by a `Content-Length` fast-reject and an incremental cap on the streamed body (`ContentTooLargeError`). Redirect-hop bodies are never buffered.
-- **User-Agent rotation.** One UA per top-level fetch, chosen with `random.choice` from `config.yaml` `user_agents` (five browser strings) or `DEFAULT_USER_AGENTS`.
+- **Transport seam** (`pipeline/fetch_transport.py`). `retrieve.fetch_transport` / `FORAGE_FETCH_TRANSPORT` picks the client that carries each pinned hop: `impersonate` (shipped; `curl_cffi`'s Chrome profile) or `httpx` (the opt-out). **The SSRF rules are transport-independent:** they live in `fetch_url`, and a transport only performs one pinned request.
+  - `httpx` puts the validated IP in the URL and sends `Host: <hostname>` with `extensions={"sni_hostname": hostname}`, so certificate verification still applies. It sends one User-Agent per fetch, chosen from `config.yaml` `user_agents` or `DEFAULT_USER_AGENTS`.
+  - `impersonate` builds its URL from the validated parts only (`PinnedRequest`: scheme, canonical host, port, target; no userinfo or fragment), pins the host to the validated IP with libcurl's `RESOLVE` table, ignores proxy variables (`trust_env=False`), and checks `primary_ip` against the validated IP before reading any body (`pin_mismatch`). It sends the profile's own User-Agent; `user_agents` is ignored.
 
 ### The private-IP echo (documented caveat)
 
@@ -146,6 +148,7 @@ A `/retrieve` refusal `reason` echoes `URL '<url>' resolves to private IP <ip>` 
 | Private IP reached mid-fetch or via redirect | `tests/test_stage5_url_audit.py::TestRFC1918DuringFetch`, `TestRedirectTracking::test_redirect_to_private_ip_rejected` |
 | Redirect budget and relative `Location` | `TestRedirectTracking::test_too_many_redirects`, `::test_relative_redirect_resolved` |
 | Domain-change flag, UA rotation, 30 s default | `TestDomainChangeDetection`, `TestUserAgentRotation`, `TestTimeoutEnforcement::test_default_timeout_is_30` |
+| Transport pinning, `primary_ip` check, hop abort | `tests/test_fetch_transport.py`; in-image, `transport_smoke.py` in the CI `smoke` and `smoke-arm64` jobs |
 | Byte cap, unbuffered redirect bodies | `TestStreamingByteCap::test_content_length_fast_reject`, `::test_redirect_hop_large_body_not_buffered` |
 | End-to-end refusal through the orchestrator | `tests/test_orchestrator.py::test_retrieve_private_ip_raises_pipeline_error`, `::test_retrieve_blocked_domain_raises_pipeline_error` |
 

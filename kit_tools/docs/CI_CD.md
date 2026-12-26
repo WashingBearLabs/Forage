@@ -9,8 +9,8 @@
 
 > **TEMPLATE_INTENT:** Document build pipelines, deployment triggers, and automation. How code gets to production.
 
-> Last updated: 2026-09-23
-> Updated by: Copilot (hardening-release US-004)
+> Last updated: 2026-12-25
+> Updated by: Claude (transport-rollout US-006: transport smoke, two contract-smoke runs)
 
 ---
 
@@ -242,8 +242,19 @@ docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # no enviro
 uv run python contract_smoke.py \
   --base-url http://127.0.0.1:8020 \
   --timeout-seconds 120 \
-  --image forage:ci
+  --image forage:ci \
+  --expect-transport impersonate
+
+# Second contract-smoke run: the opt-out on the same image (own name and port)
+docker run -d --name forage-smoke-httpx -p 8022:8020 -e FORAGE_FETCH_TRANSPORT=httpx forage:ci
+uv run python contract_smoke.py \
+  --base-url http://127.0.0.1:8022 \
+  --timeout-seconds 120 \
+  --expect-transport httpx
 ```
+
+The two contract-smoke runs prove both transports boot in the candidate: the default run
+expects `/health.fetch_transport` to be `impersonate`, the second expects `httpx`.
 
 With no `HF_TOKEN` the container must come up **degraded and honest**: `/health` returns 200
 with `status: degraded`, `degraded_reasons: ["promptguard_unavailable"]`, no
@@ -265,6 +276,27 @@ layer's gzip size from `docker save` and fails above 5 GB, reporting the uncompr
 the largest layer. First CI run (2026-10-09, run 37962323278): parity `==` (7 scores
 identical); gzip sum 3,143,866,537 B, uncompressed 5,961,397,760 B, largest layer
 5,751,717,376 B.
+
+**Real-curl transport smoke** (step `timeout-minutes: 10`). `transport_smoke.py` is mounted
+read-only, never copied into the image, and runs under the image's own interpreter with
+`--network none` (loopback only). The step first generates a throwaway certificate for
+`pinned.invalid` with `openssl`, valid one day, and mounts it read-only for the TLS checks:
+
+```bash
+tls_dir="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj /CN=pinned.invalid -addext subjectAltName=DNS:pinned.invalid \
+  -keyout "${tls_dir}/key.pem" -out "${tls_dir}/cert.pem"
+chmod 755 "${tls_dir}"   # the image runs as a non-root user
+chmod 644 "${tls_dir}/key.pem" "${tls_dir}/cert.pem"
+docker run --rm --network none --memory 1g -e PYTHONPATH=/app \
+  -v "${PWD}/transport_smoke.py:/smoke/transport_smoke.py:ro" \
+  -v "${tls_dir}:/smoke/tls:ro" \
+  --entrypoint /app/.venv/bin/python forage:ci /smoke/transport_smoke.py
+```
+
+Every line must be `ok:`. The `smoke-arm64` job (`ubuntu-24.04-arm`) builds an arm64
+candidate and runs the identical command; it is in `publish`'s `needs:`.
 
 **Where the image's content checks run.** The Dockerfile's `scripts/image_content_check.py`
 step (torch suffix `+cu130`/`+cpu`; payload equals `scripts/cuda_payload_allowlist.txt` on

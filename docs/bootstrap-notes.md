@@ -3022,3 +3022,13 @@ or `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when th
 `impersonate`, otherwise null). A consumer that refuses only on a major mismatch activates
 unchanged at `1.8.0`. Poppy's `CoreRetrievalSettings` may show them; that is Poppy's call, and
 nothing was pushed. A consumer should tolerate a `fetch_transport` value it does not know.
+
+### Poppy consumer note: impersonation is the default (`transport-rollout` US-005)
+
+The shipped fetch transport is now `impersonate`, so the fetch fingerprint Poppy's requests
+present to sites changes: Chrome's TLS and HTTP/2 fingerprint, headers and User-Agent, and the
+configured `user_agents` pool is ignored. Poppy needs no config change. To opt out, set
+`FORAGE_FETCH_TRANSPORT=httpx` on the Forage container and restart. A private CA trusted only
+by the system store stops verifying under `impersonate`
+([`configuration.md` § Fetch transport](configuration.md#fetch-transport)). No contract change
+and no rotation. Not replayed to Poppy.
