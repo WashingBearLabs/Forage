@@ -67,6 +67,6 @@ uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run p
 
 - [ ] All four clean, and tests ship in the same commit as the code they cover.
 
-The six checks required on `main` are `lint`, `typecheck`, `test`, `build-amd64`,
-`secret-grep` and `smoke` — the same set `publish` hangs off, so nothing reaches
+The seven checks required on `main` are `lint`, `typecheck`, `test`, `build-amd64`,
+`secret-grep`, `smoke` and `smoke-arm64` — the same set `publish` hangs off, so nothing reaches
 `ghcr.io/washingbearlabs/forage` over a red gate.

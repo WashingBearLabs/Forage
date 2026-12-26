@@ -2977,6 +2977,22 @@ never for a cache hit, and not for a fetch that ends in a coded 422. `contract/o
 its anchor are regenerated (`0bd93860…`) and the four quoted copies updated. Consumer note:
 `/metrics.retrieve` gains two integer fields. Not replayed to Poppy.
 
+### The seventy-first rotation: transport selection (`impersonated-transport` US-006)
+
+`d9e4be3f…` → `eb595614…` (`eb5956143b132082a7e0b2750c546ccdb7d3ce441fa25f983e387ba157aebdfd`).
+**Not a sanitization-behaviour change**: served text is unchanged. One hashed source moves:
+`orchestrator.py` gains `_fetch_transport`, which maps `settings.fetch_transport` to the transport
+instance passed to `fetch_url` (the shipped value is `httpx`, so the default fetch is unchanged).
+No hashed input joins: `retrieve.fetch_transport` is read by `retrieve_limits.py` (not hashed) and
+is not a `derive_sanitizer_revision` config input. Read-only whole-file reversal against `HEAD`,
+identical under default, `config.yaml` and `bench/config.yaml`: `d9e4be3f…` with only the
+orchestrator reverted, which is also what the all-reverted control reproduces (it is the only
+hashed file that moved). The transport is not a cache-key or `cache_policy_fingerprint` input; web
+fidelity caches only 2xx responses without challenge signals, and entries cached under httpx serve
+until their TTL. The boot probe checks the import, the version shape and floor, and session
+construction, but cannot prove the `chrome` profile alias exists (an unknown profile fails only at
+the first request); spec 4's in-image smoke proves it. Not replayed to Poppy.
+
 ### Poppy consumer note: contract 1.7.0 (`fetch-outcome` US-005)
 
 The fields are additive and the `contract_version` major is unchanged (`1.7.0`, MINOR). Poppy may
@@ -2987,3 +3003,32 @@ an unrecognised challenge yields `[]`. Treat a non-2xx `upstream_status`, a non-
 unknown list member as "do not use as content". Non-2xx and flagged responses are no longer cached.
 `/metrics.retrieve` gains `upstream_non_2xx` and `challenge_flagged`. `/extract` is unchanged. No
 rotation: documentation only. Not replayed to Poppy.
+
+### The seventy-second rotation: `/health.fetch_transport` and contract 1.8.0 (`fetch-transport-surface` US-001)
+
+`eb595614…` → `ffe615f7…` (`ffe615f70ec3537d30f8cdc292655b295cf884ee2e859df8ba0833d69c6cfba9`).
+**Not a sanitization-behaviour change**: served text is unchanged. One hashed source moves:
+`pipeline/contract.py` (`CONTRACT_VERSION` `1.7.0` → `1.8.0` and the 1.8.0 change entry). No hashed
+input joins; `retrieval_app.py` and `models.py` are not hashed. A read-only whole-file reversal of
+`contract.py` against `HEAD` reproduces `eb595614…` under default, `config.yaml` and
+`bench/config.yaml`, and it is also the all-reverted control, since it is the only hashed file that
+moved. Old cache keys invalidate. `contract/openapi.yaml` and its anchor are regenerated
+(`2736d12a…`) and the four quoted copies updated. Not replayed to Poppy.
+
+### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
+
+Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`
+or `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when the transport is
+`impersonate`, otherwise null). A consumer that refuses only on a major mismatch activates
+unchanged at `1.8.0`. Poppy's `CoreRetrievalSettings` may show them; that is Poppy's call, and
+nothing was pushed. A consumer should tolerate a `fetch_transport` value it does not know.
+
+### Poppy consumer note: impersonation is the default (`transport-rollout` US-005)
+
+The shipped fetch transport is now `impersonate`, so the fetch fingerprint Poppy's requests
+present to sites changes: Chrome's TLS and HTTP/2 fingerprint, headers and User-Agent, and the
+configured `user_agents` pool is ignored. Poppy needs no config change. To opt out, set
+`FORAGE_FETCH_TRANSPORT=httpx` on the Forage container and restart. A private CA trusted only
+by the system store stops verifying under `impersonate`
+([`configuration.md` § Fetch transport](configuration.md#fetch-transport)). No contract change
+and no rotation. Not replayed to Poppy.

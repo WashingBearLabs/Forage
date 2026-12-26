@@ -109,6 +109,9 @@ retrieve:
   # input -- the output is byte-identical either way. See docs/configuration.md,
   # "HTML worker threshold".
   html_worker_threshold_bytes: 524288
+  # Permanently `httpx`: benchmarks measure the pipeline, not fetch fidelity,
+  # and stay offline-reproducible (no native curl stack, no live fingerprint).
+  fetch_transport: httpx
 # Per-request PromptGuard policy floors for the fetch routes. A request may
 # not relax below `promptguard_fail_closed_floor` nor above
 # `promptguard_threshold_ceiling`; the shipped values (false / 1.0) impose no

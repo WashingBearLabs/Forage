@@ -46,6 +46,12 @@ from pipeline.extraction_limits import (
     ExtractionSettings,
     max_extracted_characters,
 )
+from pipeline.fetch_transport import (
+    IMPERSONATE,
+    FetchTransport,
+    HttpxTransport,
+    ImpersonateTransport,
+)
 from pipeline.html_subprocess import (
     HTMLExtractionError,
     extract_html_and_scan_bytes,
@@ -115,6 +121,7 @@ from pipeline.stage4_structuring import (
     structure_sanitization_result,
 )
 from pipeline.stage5_url_audit import (
+    DEFAULT_MAX_CONTENT_BYTES,
     DEFAULT_TIMEOUT,
     ContentTooLargeError,
     detect_challenge,
@@ -380,6 +387,17 @@ async def sanitize_and_structure(
 # ---------------------------------------------------------------------------
 
 
+def _fetch_transport(settings: RetrieveSettings) -> FetchTransport:
+    """The transport instance for ``settings.fetch_transport``.
+
+    The name was resolved and, for ``impersonate``, probed at boot, so only
+    the two known names reach here.
+    """
+    if settings.fetch_transport == IMPERSONATE:
+        return ImpersonateTransport(max_content_bytes=DEFAULT_MAX_CONTENT_BYTES)
+    return HttpxTransport()
+
+
 async def run_retrieve_pipeline(
     request: RetrieveRequest,
     *,
@@ -530,6 +548,7 @@ async def run_retrieve_pipeline(
                     request.url,
                     blocked_domains=blocked_domains,
                     user_agents=user_agents if user_agents else None,
+                    transport=_fetch_transport(settings),
                 ),
                 timeout=DEFAULT_TIMEOUT,
             )

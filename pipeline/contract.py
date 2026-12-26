@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.7.0"
+CONTRACT_VERSION = "1.8.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -243,6 +243,14 @@ MINOR when fields are only added.
   fetch whose non-2xx outcome ends in a coded 422 (``extraction_failed``,
   ``busy``, a PDF refusal) is not counted. All additions are additive;
   ``/extract`` is unchanged.
+* ``1.8.0`` — ``fetch-transport-surface``. ``GET /health`` gains
+  ``fetch_transport`` (always present, an open vocabulary: ``impersonate`` or
+  ``httpx`` today, so a future transport is additive) and
+  ``fetch_impersonation_version`` (the curl_cffi version read by the boot
+  probe when the transport is ``impersonate``; ``null`` for ``httpx`` and in a
+  lifespan-free app). Publishing the version is a deliberate disclosure,
+  following ``promptguard_model`` and ``sanitizer_revision``. Both additions
+  are additive; a consumer comparing MAJOR keeps working untouched.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

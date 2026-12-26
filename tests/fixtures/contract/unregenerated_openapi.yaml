@@ -503,6 +503,28 @@ components:
             type: string
           title: Degraded Reasons
           type: array
+        fetch_impersonation_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'The curl_cffi version read at boot by the transport probe, when fetch_transport
+            is ''impersonate''; it identifies the bundled native stack (libcurl, BoringSSL,
+            Brotli, zstd, nghttp2) for update tracking. Null when the transport is ''httpx'',
+            and null in a lifespan-free app that never ran the boot probe; under a real boot
+            it is non-null exactly when the transport is ''impersonate''. Version only, never
+            paths or build flags. Publishing it is a deliberate disclosure, following promptguard_model
+            and sanitizer_revision: /health is unauthenticated, but the impersonated fingerprint
+            is already visible to every site Forage fetches through its TLS and HTTP/2 handshake,
+            so the version adds little, and operability outweighs the marginal help to an
+            attacker who can already reach this service. Added in contract 1.8.0.'
+          title: Fetch Impersonation Version
+        fetch_transport:
+          description: 'The fetch transport this start resolved and loaded, always present:
+            ''impersonate'' or ''httpx'' today. An open vocabulary: a consumer reads the values
+            it knows and tolerates the rest, so a future transport is an additive MINOR change.
+            Added in contract 1.8.0.'
+          title: Fetch Transport
+          type: string
         promptguard_device:
           anyOf:
           - enum:
@@ -564,6 +586,8 @@ components:
       - capabilities
       - sanitizer_revision
       - contract_version
+      - fetch_transport
+      - fetch_impersonation_version
       - cache_backend
       - search_providers
       title: HealthResponse
@@ -1713,7 +1737,7 @@ info:
     Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
     returned is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.7.0
+  version: 1.8.0
 openapi: 3.1.0
 paths:
   /extract:

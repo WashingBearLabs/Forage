@@ -7849,6 +7849,42 @@ async def test_post_retrieve_challenge_flagged_is_never_cached_and_is_counted(
     assert _app.state.retrieve_metrics.challenge_flagged == before + 1
 
 
+async def test_post_retrieve_aws_waf_202_is_flagged_and_never_cached(
+    client: httpx.AsyncClient,
+) -> None:
+    from retrieval_app import app as _app
+
+    cache = _RecordingCache()
+    _app.state.cache = cache
+    before = _app.state.retrieve_metrics.challenge_flagged
+    body = (
+        b"<html><head><title>t</title>"
+        b'<script src="https://example.com/__challenge_x/y/challenge.js"></script>'
+        b"</head><body><p>Placeholder page.</p></body></html>"
+    )
+    validate_patch, _ = _retrieve_patches()
+    with (
+        validate_patch,
+        patch(
+            "pipeline.orchestrator.fetch_url",
+            new_callable=AsyncMock,
+            return_value=_make_fetch_result(status_code=202, response_body=body),
+        ),
+        patch(
+            "pipeline.orchestrator.run_promptguard",
+            new_callable=AsyncMock,
+            return_value=_make_pg_safe(),
+        ),
+    ):
+        resp = await client.post("/retrieve", json={"url": "https://example.com/page"})
+
+    assert resp.status_code == 200
+    assert resp.json()["upstream_status"] == 202
+    assert resp.json()["challenge_signals"] == ["challenge_marker"]
+    assert cache.puts == []
+    assert _app.state.retrieve_metrics.challenge_flagged == before + 1
+
+
 async def test_post_retrieve_clean_200_round_trips_through_the_cache(
     client: httpx.AsyncClient,
 ) -> None:

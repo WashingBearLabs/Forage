@@ -44,7 +44,7 @@ Every fetched or searched document runs the same five stages:
 | **2 — Structural scan** | Fast, deterministic regex pass for prompt-injection patterns. Runs before any ML inference so obvious attacks never reach the model. |
 | **3 — PromptGuard** | Llama Prompt Guard 2 classifies `raw_text` for injection. Skipped for trusted domains; when the model is absent the service reports itself **degraded** rather than pretending the content was scanned. |
 | **4 — Structuring** | Assembles the response object and computes a composite trust score from the stage outputs plus source metadata. Summary mode preserves high-signal content (statistics, quotes, references). |
-| **5 — URL audit + fetch** | Outbound fetching with private-IP rejection, DNS-rebinding protection via manual redirect following, domain blocklists, User-Agent rotation, and redirect-chain tracking. |
+| **5 — URL audit + fetch** | Outbound fetching with private-IP rejection, DNS-rebinding protection via manual redirect following, domain blocklists, a Chrome TLS/HTTP2 fingerprint by default (User-Agent rotation under the `httpx` opt-out), and redirect-chain tracking. |
 
 Stage 5 runs first chronologically for `/retrieve` and `/search` (it *is* the fetch);
 the numbering follows the sanitization order the contract reports.
@@ -67,7 +67,7 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.7.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.8.0** on `main`;
 the published v1.4.0 image serves 1.5.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
@@ -209,6 +209,10 @@ runtime API, and no config database.
   for the full credential, data-flow and spend posture.
 - `config.yaml` — user-agent pool, news-domain trust list, seed blocklist, PromptGuard
   threshold, the `extract_route_enabled` gate, and the `extraction:` resource limits.
+- `FORAGE_FETCH_TRANSPORT` (`impersonate`, the default, or `httpx`) — the client that fetches pages.
+  `impersonate` presents Chrome's TLS and HTTP/2 fingerprint; see
+  [`docs/impersonation.md`](docs/impersonation.md) for what it does, how to turn it off and
+  how to update its bundled native stack.
 - SearXNG's own settings are baked into the companion image built from `searxng/`
   (`ghcr.io/washingbearlabs/forage-searxng`) — see [`docs/searxng.md`](docs/searxng.md).
   `SEARXNG_SECRET` is required when you run it.

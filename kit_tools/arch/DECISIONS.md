@@ -8,8 +8,8 @@
 
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
-> Last updated: 2026-12-23
-> Updated by: Claude (2026-12-23: LLM web proxy evolution; supersedes parts of 2026-09-07 and 2026-11-30)
+> Last updated: 2026-12-25
+> Updated by: Claude (2026-12-25: fetch transport and TLS impersonation entries)
 
 This file records significant architectural and technical decisions.
 
@@ -1350,6 +1350,8 @@ need a new decision here to reopen. No code, contract or `sanitizer_revision` ch
 **Source:** `kit_tools/specs/epic-forage-web-fidelity.md` and its wrapper's Notes;
 `kit_tools/specs/feature-retrieval-scorecard.md` US-004; sharp-search at `ba28252`.
 
+> Item 1 is superseded by "2026-12-25: TLS impersonation is on by default"; its pin uses `CURLOPT_RESOLVE`, not `CONNECT_TO`.
+
 ### 2026-12-23: Forage becomes an LLM web proxy with a security control layer
 
 **Status:** Accepted (owner, 2026-12-23). Supersedes in part: "2026-09-07: No authentication, by
@@ -1409,3 +1411,74 @@ entry itself.
 **Consequences:** T4.4 deletes `spikes/`, `tests/spike_browser_egress/` and the `spike` dependency group and restores the documented sync commands. A minimum Docker Engine of 29.0.1 (the oldest version measured) is proposed. Not measured and left open: embedded-DNS egress in A, IPv6, rootless Podman, a validating shim, gVisor, a Chromium-only image, and every spec 2 story on Linux (thelab).
 
 **Source:** `docs/spikes/browser-egress.md`; `spikes/browser_egress/RESULTS.md` (Docker Desktop and thelab runs, spec 2 US-001 to US-005).
+
+### 2026-12-25: TLS impersonation is on by default
+
+**Status:** Accepted (owner decision 2026-12-01; shipped by `transport-rollout` US-005).
+
+**Context:** 23 of 48 scorecard sites refused or flagged the stock client (`docs/scorecard.md`).
+
+**Decision:** `retrieve.fetch_transport` ships `impersonate` (`curl_cffi`, Chrome profile). Forage is
+an agent fetching a page on a user's behalf, and fetches it as that user's browser would.
+`FORAGE_FETCH_TRANSPORT=httpx` is the opt-out and needs no rebuild.
+
+**Consequences:** A bundled native stack that Debian updates never reach, maintained by
+`docs/impersonation.md`. It adds no JavaScript execution or challenge solving.
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.
+
+### 2026-12-25: Forage decodes response bodies, not libcurl
+
+**Decision:** libcurl's content decoding is off; `pipeline/bounded_body.py` decodes the raw bytes.
+Each caller passes the encodings it accepts: `httpx` identity, gzip and deflate; `impersonate` also
+Brotli and zstd, to match the `Accept-Encoding` Chrome sends.
+
+**Options Considered:** libcurl decoding was rejected: it has no decoded-size cap.
+
+**Consequences:** One decompression-bomb defence for both transports.
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.
+
+### 2026-12-25: wreq-python / rnet deferred
+
+**Decision:** Use `curl_cffi`. `wreq-python` / `rnet` are deferred: neither documents a Python DNS
+override or a switch for content decoding, and Forage needs both (IP pinning, bounded decoding).
+
+**Consequences:** Revisit if either documents both.
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.
+
+### 2026-12-25: The fetch transport is not a cache-key input
+
+**Decision:** Neither the cache key, `cache_policy_fingerprint` nor `sanitizer_revision` includes the
+transport. Only 2xx responses without challenge signals are cached, and they are sanitized the same
+way whichever client fetched them.
+
+**Consequences:** Entries cached under one transport serve until their TTL after a switch.
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.
+
+### 2026-12-25: One curl session per hop
+
+**Decision:** Each redirect hop gets its own `curl_cffi` session, because the resolve entry that pins
+the IP is a session option. The cookie jar is carried between hops within one fetch only. Leaving the
+hop closes the session, which aborts the transfer without draining it. `MAXFILESIZE_LARGE`
+(4 × `max_bytes`, raw) bounds the stream queue, which is otherwise unbounded.
+
+**Consequences:** No connection reuse across hops. The close is bounded and shielded (curl_cffi #908).
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`; `pipeline/fetch_transport.py`.
+
+### 2026-12-25: The arm64 native stack is executed in CI; `PROTOCOLS_STR` is not smoke-tested
+
+**Status:** Accepted (owner ruling 2026-12-23, replacing the round-2 accepted risk).
+
+**Decision:** The `smoke-arm64` job builds an arm64 candidate on a native runner, runs the same
+transport smoke as amd64, and gates `publish`. `PROTOCOLS_STR` has no smoke check: curl_cffi's own
+scheme check rejects `ftp://` before libcurl sees it, so a check could not show whether the option
+works. It stays as defence in depth, asserted on the fake session.
+
+**Consequences:** `publish` rebuilds the arm64 leg, so the published arm64 layers are not compared
+with the smoked candidate.
+
+**Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.

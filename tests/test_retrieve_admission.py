@@ -72,7 +72,10 @@ class _Admission:
     """The app wired for `/retrieve` under one test's own admission controller."""
 
     def __init__(self, config: dict[str, Any]) -> None:
-        self.settings = retrieve_settings_from_config(config)
+        # This app is wired without a lifespan, so the env default never applies.
+        self.settings = retrieve_settings_from_config(
+            config, fetch_transport=("httpx", "env")
+        )
         self.metrics = RetrieveMetrics()
         self.controller = ExtractionAdmissionController.from_retrieve_settings(
             self.settings, self.metrics
@@ -488,7 +491,7 @@ async def test_total_fetch_deadline_stops_periodic_stream_and_unblocks_queue(
         finally:
             await response.aclose()
 
-    monkeypatch.setattr("pipeline.stage5_url_audit.httpx.AsyncClient.stream", stream)
+    monkeypatch.setattr("pipeline.fetch_transport.httpx.AsyncClient.stream", stream)
     monkeypatch.setattr(
         "pipeline.stage5_url_audit.validate_url",
         _async_return(("93.184.216.34", "example.com")),

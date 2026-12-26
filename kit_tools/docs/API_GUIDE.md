@@ -107,11 +107,13 @@ Fields to read (all present; `degraded_reasons` defaults to `[]`):
 | `promptguard_model` | string | Startup-selected model id, reported even while unloaded (contract 1.3.0). Defaults to `meta-llama/Llama-Prompt-Guard-2-86M` (22M by `FORAGE_MODEL_ID` opt-out); restart to change selection. Not a readiness signal |
 | `promptguard_device` | `"cpu"`, `"cuda"` or `null` | Active classifier device; `null` until loaded or when the loaded classifier reports no device state (contract 1.5.0). |
 | `promptguard_requested_device` | `"cpu"` or `"cuda"` | The `FORAGE_DEVICE` resolved at start, always present (contract 1.5.0). |
+| `fetch_transport` | str | The fetch transport this start resolved and loaded, always present: `impersonate` or `httpx` today. An open vocabulary: tolerate values you do not know (contract 1.8.0) |
+| `fetch_impersonation_version` | str or null | curl_cffi's version, read at boot, when the transport is `impersonate`; null for `httpx` and in a lifespan-free app. Identifies the bundled native stack for update tracking; a deliberate disclosure, as for `promptguard_model` (contract 1.8.0) |
 | `cache_connected` | bool | Live ping in `valkey` mode; always `true` in `memory` mode |
 | `cache_backend` | `"valkey"` or `"memory"` | Which storage was selected at start (added in 1.1.0). `memory` means `VALKEY_URL` was fully unset |
 | `capabilities` | dict of str to int | Presence map, three keys as of 1.3.0: `search_sanitization` present when the model is loaded (or break-glass advertising is armed), `brave_api_key` when this start resolved a usable `FORAGE_BRAVE_API_KEY`, and `cache_hmac_key` only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` on Valkey (even if disconnected; absent in memory mode). Credential-presence keys are independent of sanitization and untouched by break-glass; values are `1` or the key is omitted |
 | `search_providers` | list of str | The resolved provider chain's names, in traversal order, after key-gated skips (added in 1.2.0). Configuration echo, not a liveness probe |
-| `contract_version` | str | `1.3.0`; the compatibility signal |
+| `contract_version` | str | `1.8.0`; the compatibility signal |
 | `sanitizer_revision` | str | Hash of pipeline behaviour; a cache-key input, not a compatibility signal |
 
 `/health` never probes SearXNG: a missing search backend surfaces per request on
@@ -542,7 +544,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`49317d3f686b851e3d7a875f7d741ecf081b3a9b72e7d9c4d6321f0296426bf1`).
+`2736d12ac3065838485cdd275786684d70b8902e03e7f23ed29740b8cccf1252`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

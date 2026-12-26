@@ -553,7 +553,12 @@ class TestSearchProviderPassthrough:
 
 @pytest.mark.parametrize(
     "variable",
-    ["FORAGE_MODEL_ID", "FORAGE_MODEL_REVISION", "FORAGE_EXTRACT_ROUTE_ENABLED"],
+    [
+        "FORAGE_MODEL_ID",
+        "FORAGE_MODEL_REVISION",
+        "FORAGE_EXTRACT_ROUTE_ENABLED",
+        "FORAGE_FETCH_TRANSPORT",
+    ],
 )
 @pytest.mark.parametrize("name", _FRAGMENTS)
 def test_model_selection_is_a_bare_passthrough_only_on_forage(

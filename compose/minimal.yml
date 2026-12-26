@@ -97,6 +97,9 @@ services:
       # route and needs a second worker's memory: raise FORAGE_MEM_LIMIT to at
       # least 1792m with the default 86M first. Any value but 1/0 refuses boot.
       - FORAGE_EXTRACT_ROUTE_ENABLED
+      # The fetch transport (docs/configuration.md): `httpx` or `impersonate`.
+      # Bare name: unset defers to config.yaml. Any other value refuses boot.
+      - FORAGE_FETCH_TRANSPORT
       # Overlay recipe, with the commented `volumes:` line below:
       # - FORAGE_CONFIG_OVERLAY=/app/overlay.yaml
       # SEARXNG_URL is deliberately NOT set. Forage's built-in default is

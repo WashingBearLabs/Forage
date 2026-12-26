@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # CODE_ARCH.md
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-25
 > Updated by: Claude (structural-closeout US-002)
 
 ---
@@ -529,9 +529,14 @@ the network-stream API, not kernel or encrypted-record prefetch.
 
 **Provider bodies are self-decoded under bounds.** The shared
 `pipeline/bounded_body.py` reads raw bytes, bounds decoded output at 1 MiB
-(plus one overflow-detection byte) and raw input at 4×, accepts identity,
-gzip and wrapped/raw deflate, and rejects unknown encodings or incomplete,
-concatenated or trailing compressed data with fixed tokens. It never flushes
+(plus one overflow-detection byte) and raw input at 4×. Its source-agnostic
+core, `read_bounded_stream(chunks, …, accepted_encodings=…)`, accepts only the
+encodings its caller names: `read_bounded_body` (the httpx path) passes
+`HTTPX_ENCODINGS` (identity, gzip, wrapped/raw deflate); `IMPERSONATE_ENCODINGS`
+adds Brotli and single-frame zstd (8 MiB window cap) for the impersonating
+transport. What is installed never widens a caller's set. Anything outside the
+set, or incomplete, concatenated or trailing compressed data, is refused with
+fixed tokens. It never flushes
 the decoder. Deflate retains a replay history within that same 4× raw budget:
 a valid raw stream can mimic a zlib header and even emit speculative wrapped
 output before rejection. One retry discards that output and remains bounded;

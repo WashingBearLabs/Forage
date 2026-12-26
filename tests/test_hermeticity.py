@@ -141,6 +141,7 @@ def test_the_cleared_environment_is_the_expected_exact_set() -> None:
         "FORAGE_DEVICE_FALLBACK",
         "FORAGE_EXTRACT_ROUTE_ENABLED",
         "FORAGE_CONFIG_OVERLAY",
+        "FORAGE_FETCH_TRANSPORT",
     }
 
 
@@ -152,5 +153,8 @@ def test_no_cleared_variable_survives_into_a_test() -> None:
     This is the test that goes red instead.
     """
     inherited = [name for name in conftest._CLEARED_ENV_VARS if name in os.environ]
+    # Set on purpose, after the clearing, by ``default_to_httpx_transport``.
+    assert os.environ.get("FORAGE_FETCH_TRANSPORT") == "httpx"
+    inherited.remove("FORAGE_FETCH_TRANSPORT")
 
     assert inherited == []

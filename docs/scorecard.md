@@ -130,9 +130,9 @@ paid Brave provider.
 
 ## Inputs for the deferred decisions
 
-- **TLS impersonation.** 15 of 48 (31%) are refused and 8 (17%) flagged: 23 of 48 never reach
-  content. That is the population an impersonating client could move. Re-run this page's procedure
-  on the same host after any client change.
+- **TLS impersonation: decided.** Built and on by default in
+  [`epic-forage-tls-impersonation`](../kit_tools/specs/epic-forage-tls-impersonation.md); see
+  [`impersonation.md`](impersonation.md). Its evidence is the experiment below.
 - **Sparse-page heuristic.** Five of the six real misses have bodies of 6–161 characters
   (`content` has a minimum of 125, so a pure size bar would misfire). The undetected challenge page
   is a marker gap, not a size signal.
@@ -171,6 +171,66 @@ Hand check of the `curl_cffi` silent misses:
 (62%) with impersonation. Refusals by status halved (15 to 8) and header-detected challenges fell
 from 8 to 3. That is a single run on a residential IP, so treat the size of the gain as
 indicative. Its direction is consistent across every vendor group.
+
+## A/B on the shipped build (2026-12-26, 06:08–06:15 UTC)
+
+The rerun of the 12-01 experiment on the build this epic ships (`epic/forage-tls-impersonation`
+US-007), instead of the throwaway 0.11.4 prototype.
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-26, arm 1 06:08–06:11 UTC, arm 2 06:11–06:15 UTC, back to back |
+| Host | the owner's lab host, **residential** IP (cable ISP), 48 cores, CPU inference: same egress class as 2026-12-01 |
+| Image | one image built from `epic/forage-tls-impersonation` at `4350219`, local `sha256:8e8293b5aaae64a2a8baf9c7fb802c7173142140548260d8b6d3bc1fc6a915c4` (not published) |
+| Arms | `FORAGE_FETCH_TRANSPORT=httpx`, then the shipped default (`impersonate`, curl_cffi 0.17, per-hop cookies) |
+| Health snapshot | both arms `status: healthy`, `degraded_reasons: []`, `promptguard_loaded: true`, 86M on cpu, `cache_backend: memory` |
+| Contract | `1.8.0` |
+| Config | shipped `config.yaml`, no overlay; `HF_HUB_OFFLINE=1` over a verified cache, 1.5 GB memory limit per arm |
+
+| Arm | content | flagged | refused | silent_miss | error |
+|---|---|---|---|---|---|
+| `httpx` | 18 (38%) | 8 (17%) | 14 (29%) | 7 (15%) | 1 |
+| `impersonate` (default) | 30 (62%) | 3 (6%) | 7 (15%) | 8 (17%) | 0 |
+
+Controls were 4/4 on both arms. **Per URL:**
+
+- 33 URLs had the same outcome on both arms.
+- 12 moved to `content`: 6 from refused, 5 from flagged and 1 from error.
+- 2 moved to `silent_miss`, 1 from refused and 1 from flagged. Both are real pages (see below).
+- 1 moved from `silent_miss` to `flagged`. Under `httpx` that site returned an empty 200; under
+  `impersonate` it returned an AWS WAF 202 that the challenge header caught.
+- No URL went from `content` to anything else.
+
+Hand check of the 8 `impersonate` silent misses:
+
+- Two are real pages with stale phrases. One site now serves French, and the other's landing page
+  no longer carries its word. Both phrases were fixed after this run.
+- One is a real page showing a temporary notice (a weekly closure), so its phrase was absent
+  tonight. Left unchanged.
+- Four are the JavaScript shells known from the baseline (three return only the site name, one
+  only loading placeholders).
+- One is a challenge interstitial served as 200 with no challenge header and wording no marker
+  matches. The `httpx` arm got the same page, so it is a marker gap, not an impersonation effect.
+
+The `content` results were checked too:
+
+- One is a JavaScript-required gate whose "reload the homepage" link matched its phrase. That
+  phrase was changed after this run.
+- Seven returned only navigation text on recheck (skip links, sign-in links, store pickers).
+
+No redirect in the checked URLs depended on cookies: the two redirects seen were single-hop
+host canonicalisations.
+
+**Counting real pages by hand:** about 16 of 48 (33%) on `httpx` against about 25 of 48 (52%) on
+`impersonate`. That count drops navigation-only pages from `content` and adds real pages from
+`silent_miss`. It is stricter than the 12-01 hand count, which only removed one footer-only
+result, so compare the raw rows across the two dates. Refusals by status halved (14 to 7) and
+flagged results fell from 8 to 3. This is a single run on a residential IP, so treat the size of
+the gain as indicative. Its direction matches 12-01: the raw `content` gain is 12 here against 9
+on the prototype, and no URL got worse.
+
+The [soak](impersonation.md#soak-baseline) ran on the same host and image: 20,000 fetches, slope
+0.000 KiB per 1000.
 
 ## Re-running
 
