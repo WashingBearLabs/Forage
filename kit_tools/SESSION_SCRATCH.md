@@ -32,3 +32,7 @@
 [now] impersonated-transport US-004: hop lifecycle (session close bounded+shielded, quit_now, cookie jar across hops)
 - Files: pipeline/fetch_transport.py, tests/test_impersonate_transport.py, spec Implementation Notes
 - Decision: 0.17.1 has no quit_now (bounded stream buffer) -> getattr/no-op; extra token fetch_transport_close_failed
+
+[US-005] Closed-vocabulary transport errors
+- Files: pipeline/fetch_transport.py, tests/test_impersonate_transport.py
+- Decision: FetchTransportError(token) with TOKENS set; translate_curl_error wraps construct/request/body iteration, `from None`; curl timeout (code 28 or curl_cffi Timeout) -> builtin TimeoutError. close() failures stay swallowed (logged as fetch_transport_close_failed) per US-004, so they cannot surface as fetch_error. Orchestrator unchanged. sanitizer_revision unchanged.

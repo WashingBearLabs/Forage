@@ -121,16 +121,94 @@ class PinnedRequest:
         return f"[{host}]" if ":" in host else host
 
 
-class FetchTransportError(Exception):
-    """A transport refused a hop; ``reason`` is a fixed vocabulary string.
+TOKENS = frozenset(
+    {
+        "connect_failed",
+        "dns_failed",
+        "tls_failed",
+        "protocol_error",
+        "pin_mismatch",
+        "other",
+    }
+)
 
-    The message is the reason and nothing else, so no client-library text (and
-    no address) can reach a response or a log through it.
+
+class FetchTransportError(Exception):
+    """A transport failed a hop; ``token`` comes from the closed set ``TOKENS``.
+
+    ``str()`` is the token and nothing else, so no client-library text (host,
+    IP, port, URL) can reach a response or a log through it. It is always
+    raised ``from None``, so the library's own exception is not kept either.
     """
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
+    def __init__(self, token: str) -> None:
+        if token not in TOKENS:
+            token = "other"
+        super().__init__(token)
+        self.token = token
+
+
+# libcurl's CURLcode -> token. Anything unlisted is "other".
+_CURL_CODE_TOKENS: dict[int, str] = {
+    5: "dns_failed",  # COULDNT_RESOLVE_PROXY
+    6: "dns_failed",  # COULDNT_RESOLVE_HOST
+    7: "connect_failed",  # COULDNT_CONNECT
+    1: "protocol_error",  # UNSUPPORTED_PROTOCOL
+    8: "protocol_error",  # WEIRD_SERVER_REPLY
+    16: "protocol_error",  # HTTP2
+    18: "protocol_error",  # PARTIAL_FILE
+    52: "protocol_error",  # GOT_NOTHING
+    55: "protocol_error",  # SEND_ERROR
+    56: "protocol_error",  # RECV_ERROR
+    61: "protocol_error",  # BAD_CONTENT_ENCODING
+    92: "protocol_error",  # HTTP2_STREAM
+    35: "tls_failed",  # SSL_CONNECT_ERROR
+    51: "tls_failed",  # PEER_FAILED_VERIFICATION (legacy)
+    58: "tls_failed",  # SSL_CERTPROBLEM
+    59: "tls_failed",  # SSL_CIPHER
+    60: "tls_failed",  # PEER_FAILED_VERIFICATION
+    64: "tls_failed",  # USE_SSL_FAILED
+    66: "tls_failed",  # SSL_ENGINE_INITFAILED
+    77: "tls_failed",  # SSL_CACERT_BADFILE
+    80: "tls_failed",  # SSL_SHUTDOWN_FAILED
+    82: "tls_failed",  # SSL_CRL_BADFILE
+    83: "tls_failed",  # SSL_ISSUER_ERROR
+}
+_CURL_TIMEOUT_CODE = 28
+
+
+def _curl_code(exc: BaseException) -> int | None:
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
+def _is_curl_timeout(exc: BaseException) -> bool:
+    if _curl_code(exc) == _CURL_TIMEOUT_CODE:
+        return True
+    try:
+        from curl_cffi.requests.exceptions import Timeout
+    except Exception:  # curl_cffi unavailable: only the code can say
+        return False
+    return isinstance(exc, Timeout)
+
+
+def translate_curl_error(exc: Exception) -> Exception:
+    """Map a curl_cffi failure to a closed-vocabulary error, dropping its text.
+
+    A curl timeout becomes the builtin ``TimeoutError`` (the orchestrator maps
+    that to ``fetch_timeout``); anything else becomes a
+    :class:`FetchTransportError`. Only the numeric code and the token are ever
+    logged, at DEBUG. Callers must ``raise translate_curl_error(exc) from None``.
+    """
+    if isinstance(exc, FetchTransportError | TimeoutError):
+        return exc
+    code = _curl_code(exc)
+    if _is_curl_timeout(exc):
+        logger.debug("fetch_transport_curl_error code=%s token=timeout", code)
+        return TimeoutError("fetch_transport_timeout")
+    token = _CURL_CODE_TOKENS.get(code, "other") if code is not None else "other"
+    logger.debug("fetch_transport_curl_error code=%s token=%s", code, token)
+    return FetchTransportError(token)
 
 
 class HopResponse(Protocol):
@@ -357,7 +435,16 @@ class _CurlHopResponse:
 
     def aiter_raw(self) -> AsyncIterator[bytes]:
         # Raw because libcurl's content decoding is off for every hop.
-        return self._response.aiter_content()
+        return self._guarded(self._response.aiter_content())
+
+    @staticmethod
+    async def _guarded(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+        # A mid-body failure (IncompleteRead, with curl text) surfaces here.
+        try:
+            async for chunk in chunks:
+                yield chunk
+        except Exception as exc:
+            raise translate_curl_error(exc) from None
 
 
 class _ImpersonateOpener:
@@ -404,19 +491,27 @@ class _ImpersonateOpener:
     async def hop(self, request: PinnedRequest) -> AsyncGenerator[HopResponse]:
         # curl_cffi's ``request`` takes no per-call ``curl_options``, so the
         # per-hop resolve entry means a per-hop session.
-        options = self._session_options(request)
-        if self._jar is not None:
-            options["cookies"] = self._jar
-        session = new_curl_session(**options)
+        try:
+            options = self._session_options(request)
+            if self._jar is not None:
+                options["cookies"] = self._jar
+            session = new_curl_session(**options)
+        except Exception as exc:
+            raise translate_curl_error(exc) from None
         response: object = None
         try:
             # A streaming request returns at the first body byte, not at the
             # headers: the pin check and the precheck below see a response
             # whose body is already queued.
-            response = cast(
-                "_CurlStream",
-                await session.request("GET", request.url(by_name=True), stream=True),
-            )
+            try:
+                response = cast(
+                    "_CurlStream",
+                    await session.request(
+                        "GET", request.url(by_name=True), stream=True
+                    ),
+                )
+            except Exception as exc:
+                raise translate_curl_error(exc) from None
             # Detective backstop: RESOLVE is the preventive control. A
             # connection to anything but the validated IP reads no body.
             if not _same_address(response.primary_ip, request.ip):
@@ -425,7 +520,10 @@ class _ImpersonateOpener:
         finally:
             # A Set-Cookie on a 302 reaches the next hop, as httpx's single
             # client would carry it.
-            self._jar = session.cookies
+            try:
+                self._jar = session.cookies
+            except Exception:
+                self._jar = None
             await _abort_and_close(session, response)
 
 

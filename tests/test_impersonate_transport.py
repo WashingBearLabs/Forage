@@ -8,6 +8,7 @@ patches ``httpx.AsyncClient.stream``; the impersonate side replaces
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import threading
 from collections.abc import Callable
@@ -97,6 +98,8 @@ class Hop:
     slow_drip: bool = False  # the body trickles forever
     close_hangs: bool = False  # session.close() never returns
     close_raises: bool = False  # session.close() raises, with curl-style text
+    # (stage, error): fail at "construct", "request", "body" or "close"
+    fail: tuple[str, Exception] | None = None
 
 
 class FakeCurlResponse:
@@ -105,6 +108,7 @@ class FakeCurlResponse:
         self.headers = FakeCurlHeaders(hop.headers)
         self.primary_ip = ip if hop.primary_ip is None else hop.primary_ip
         self._chunks = hop.chunks
+        self._fail = hop.fail
         self.chunks_read = 0
         self.slow_drip = hop.slow_drip
         self.quit_now = threading.Event()
@@ -114,6 +118,8 @@ class FakeCurlResponse:
         for chunk in self._chunks:
             self.chunks_read += 1
             yield chunk
+        if self._fail is not None and self._fail[0] == "body":
+            raise self._fail[1]
         while self.slow_drip:
             await asyncio.sleep(0.01)
             self.chunks_read += 1
@@ -132,6 +138,7 @@ class FakeCurlSession:
         self.close_calls = 0
         self.close_hangs = False
         self.close_raises = False
+        self.fail: tuple[str, Exception] | None = None
         self.quit_now_at_close: bool | None = None
         self.cookies: dict[str, str] = dict(options.get("cookies") or {})
 
@@ -144,6 +151,9 @@ class FakeCurlSession:
         hop = self.owner.script.pop(0)
         self.close_hangs = hop.close_hangs
         self.close_raises = hop.close_raises
+        self.fail = hop.fail
+        if hop.fail is not None and hop.fail[0] == "request":
+            raise hop.fail[1]
         if hop.set_cookie is not None:
             self.cookies[hop.set_cookie[0]] = hop.set_cookie[1]
         if self.owner.connect_hangs:
@@ -165,6 +175,8 @@ class FakeCurlSession:
             await asyncio.Event().wait()
         if self.close_raises:
             raise RuntimeError("curl text 10.0.0.5")
+        if self.fail is not None and self.fail[0] == "close":
+            raise self.fail[1]
 
 
 def _resolve_ip(options: dict[str, Any]) -> str:
@@ -183,6 +195,10 @@ class FakeCurl:
         self.connect_hangs = False
 
     def __call__(self, **options: Any) -> FakeCurlSession:
+        failure = self.script[0].fail if self.script else None
+        if failure is not None and failure[0] == "construct":
+            self.script.pop(0)
+            raise failure[1]
         session = FakeCurlSession(self, options)
         self.sessions.append(session)
         return session
@@ -417,7 +433,7 @@ async def test_a_different_primary_ip_is_pin_mismatch_and_no_body_is_read(
     fake = curl([Hop(primary_ip="10.0.0.5")])
     with pytest.raises(FetchTransportError) as excinfo:
         await fetch_url("http://a.example/", transport=_transport())
-    assert excinfo.value.reason == "pin_mismatch"
+    assert excinfo.value.token == "pin_mismatch"
     assert str(excinfo.value) == "pin_mismatch"  # no address, no curl text
     assert fake.responses[0].chunks_read == 0
     assert fake.responses[0].aclose_calls == 0
@@ -973,3 +989,201 @@ async def test_a_second_fetch_url_call_starts_with_an_empty_jar(
     await fetch_url("http://a.example/", transport=transport)
     assert "cookies" not in fake.sessions[2].options
     assert fake.sessions[2].cookies == {}
+
+
+# ---------------------------------------------------------------------------
+# Closed-vocabulary transport errors (US-005)
+# ---------------------------------------------------------------------------
+
+_CURL_TEXT = (
+    "curl: (7) Failed to connect to secret.internal.example port 8443 "
+    "(10.1.2.3) after 3 ms; see https://curl.se/libcurl/c/libcurl-errors.html"
+)
+_LEAKS = ("secret.internal", "10.1.2.3", "8443", "curl.se", "libcurl")
+
+
+class FakeCurlError(Exception):
+    """A curl_cffi-shaped error: curl text in the message, a numeric code."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(_CURL_TEXT)
+        self.code = code
+
+
+def _no_leak(text: str) -> None:
+    for leak in _LEAKS:
+        assert leak not in text
+
+
+async def _retrieve_through(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> dict[str, str]:
+    from unittest.mock import AsyncMock
+
+    from models import RetrieveRequest
+    from pipeline import orchestrator
+    from pipeline.extraction_limits import ExtractionSettings
+    from pipeline.retrieve_limits import RetrieveSettings
+    from retrieval_app import ExtractionAdmissionController, RetrieveMetrics
+    from tests.fakes import make_mock_classifier
+
+    settings = RetrieveSettings(admission_queue_depth=0)
+    metrics = RetrieveMetrics()
+    admission = ExtractionAdmissionController.from_retrieve_settings(settings, metrics)
+    monkeypatch.setattr(orchestrator, "validate_url", AsyncMock())
+
+    async def real_fetch(target: str, **kw: Any) -> Any:
+        return await fetch_url(target, transport=_transport(), **kw)
+
+    monkeypatch.setattr(orchestrator, "fetch_url", real_fetch)
+    with pytest.raises(orchestrator.PipelineError) as excinfo:
+        await orchestrator.run_retrieve_pipeline(
+            RetrieveRequest(url=url),
+            cache=None,
+            classifier=make_mock_classifier(),
+            config={},
+            sanitizer_revision="a" * 64,
+            promptguard_threshold=0.85,
+            settings=settings,
+            retrieve_metrics=metrics,
+            classification_semaphore=asyncio.Semaphore(1),
+            extraction_settings=ExtractionSettings(),
+            admission=admission,
+        )
+    return excinfo.value.to_dict()
+
+
+def test_the_token_set_is_closed_and_str_is_the_token() -> None:
+    assert {
+        "connect_failed",
+        "dns_failed",
+        "tls_failed",
+        "protocol_error",
+        "pin_mismatch",
+        "other",
+    } == fetch_transport.TOKENS
+    assert str(FetchTransportError("dns_failed")) == "dns_failed"
+    assert str(FetchTransportError("anything else")) == "other"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [6, 7, 35, 60, 56, 92, 18, 999],
+)
+@pytest.mark.parametrize("stage", ["construct", "request", "body", "close"])
+@pytest.mark.asyncio
+async def test_a_curl_error_at_every_site_serves_only_the_token(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stage: str,
+    code: int,
+) -> None:
+    url = "http://a.example/page"
+    curl([Hop(fail=(stage, FakeCurlError(code)))])
+    with caplog.at_level("DEBUG"):
+        body = await _retrieve_through(monkeypatch, url) if stage != "close" else None
+    if stage == "close":
+        # A close failure is swallowed by the bounded close (US-004) so it
+        # cannot mask an in-flight error; nothing leaks either way.
+        result = await fetch_url(url, transport=_transport())
+        assert result.response_body == b"ok"
+    else:
+        assert body is not None
+        token = fetch_transport._CURL_CODE_TOKENS.get(code, "other")
+        assert body["error"] == "fetch_error"
+        assert body["reason"] == f"Failed to fetch {url}: {token}"
+    for record in caplog.records:
+        _no_leak(record.getMessage())
+
+
+@pytest.mark.parametrize("stage", ["construct", "request", "body"])
+@pytest.mark.asyncio
+async def test_the_transport_error_has_no_cause_or_context(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str], stage: str
+) -> None:
+    curl([Hop(fail=(stage, FakeCurlError(7)))])
+    with pytest.raises(FetchTransportError) as excinfo:
+        await fetch_url("http://a.example/", transport=_transport())
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ is True
+    assert str(excinfo.value) == "connect_failed"
+
+
+@pytest.mark.parametrize("stage", ["construct", "request", "body"])
+@pytest.mark.parametrize("kind", ["curl_cffi", "code28"])
+@pytest.mark.asyncio
+async def test_a_curl_timeout_becomes_the_builtin_timeout_error(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    kind: str,
+) -> None:
+    from curl_cffi.requests.exceptions import Timeout
+
+    error: Exception = Timeout(_CURL_TEXT) if kind == "curl_cffi" else FakeCurlError(28)
+    curl([Hop(fail=(stage, error))])
+    body = await _retrieve_through(monkeypatch, "http://a.example/page")
+    assert body["error"] == "fetch_timeout"
+    _no_leak(body["reason"])
+    with pytest.raises(TimeoutError) as excinfo:
+        curl([Hop(fail=(stage, error))])
+        await fetch_url("http://a.example/", transport=_transport())
+    assert excinfo.value.__cause__ is None
+    _no_leak(str(excinfo.value))
+
+
+@pytest.mark.asyncio
+async def test_pass_through_errors_keep_their_codes(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dns["private.example"] = "10.0.0.5"
+    dns["blocked.example"] = PUBLIC
+    cases: list[tuple[str, list[Hop], str]] = [
+        ("http://private.example/", [], "private_ip"),
+        (
+            "http://a.example/",
+            [Hop(302, {"Location": "http://private.example/"})],
+            "private_ip",
+        ),
+        (
+            "http://a.example/",
+            [Hop(302, {"Location": "/next"})] * 30,
+            "fetch_error",  # TooManyRedirectsError has no dedicated code
+        ),
+        (
+            "http://a.example/",
+            [Hop(headers={"Content-Length": str(10**12)})],
+            "content_too_large",
+        ),
+    ]
+    for url, script, error in cases:
+        curl(list(script))
+        body = await _retrieve_through(monkeypatch, url)
+        assert body["error"] == error, url
+    assert issubclass(BlockedDomainError, Exception)
+    assert issubclass(TooManyRedirectsError, Exception)
+    assert issubclass(ContentTooLargeError, Exception)
+    assert issubclass(PrivateIPError, Exception)
+
+
+@pytest.mark.asyncio
+async def test_no_warning_or_above_record_carries_curl_text(
+    curl: Callable[[list[Hop]], FakeCurl],
+    dns: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for stage in ("construct", "request", "body", "close"):
+        curl([Hop(fail=(stage, FakeCurlError(7)))])
+        with caplog.at_level("WARNING"), contextlib.suppress(FetchTransportError):
+            await fetch_url("http://a.example/", transport=_transport())
+    curl([Hop(primary_ip="10.0.0.5", fail=("close", FakeCurlError(7)))])
+    with caplog.at_level("WARNING"), contextlib.suppress(FetchTransportError):
+        await fetch_url("http://a.example/", transport=_transport())
+    for record in caplog.records:
+        _no_leak(record.getMessage())
+        assert record.exc_info is None
