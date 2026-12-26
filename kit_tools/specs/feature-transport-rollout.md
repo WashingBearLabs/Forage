@@ -296,9 +296,9 @@ named section with runnable commands.
     #677 (session memory with `RESOLVE`).
 
 **Acceptance Criteria:**
-- [ ] `docs/impersonation.md` exists, is linked from `README.md`, and has each section listed
+- [x] `docs/impersonation.md` exists, is linked from `README.md`, and has each section listed
       above, with the Tier 1 commands written out
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-005: Flip the shipped default to impersonate
 
