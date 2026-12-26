@@ -17,10 +17,10 @@ dependencies = [
     "beautifulsoup4>=4.12.0",
     "lxml>=5.0.0",
     "trafilatura>=2.0.0",
-    "pypdf>=5.0.0",
+    "pypdf>=7.2.0",  # security floor (Dependabot, 2026-12-26)
     "redis>=5.0.0",
     "pyyaml>=6.0",
-    "transformers>=4.40.0",
+    "transformers>=5.25.0",  # security floor (Dependabot, 2026-12-26)
     # Direct since `feature-forage-model-bootstrap` US-001: `model_fetcher.py`
     # calls `snapshot_download` itself. It has always been present as a
     # transitive dependency of `transformers`, but a module that imports a
@@ -54,7 +54,7 @@ dependencies = [
     # zlib, Brotli, zstd and nghttp2, so Debian updates never reach them.
     # Ships `py.typed`.
     "curl_cffi>=0.17.0",
-    "python-multipart==0.0.20",
+    "python-multipart>=0.0.31",  # security floor (Dependabot, 2026-12-26)
 ]
 
 [project.optional-dependencies]
