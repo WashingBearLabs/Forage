@@ -104,21 +104,21 @@ a fake transport injected into `fetch_url` sees exactly one pinned request per h
   rather than a parallel family.
 
 **Acceptance Criteria:**
-- [ ] `pipeline/fetch_transport.py` defines `PinnedRequest`, `HopResponse`, `FetchTransport`,
+- [x] `pipeline/fetch_transport.py` defines `PinnedRequest`, `HopResponse`, `FetchTransport`,
       `HttpxTransport` and the two name constants; `fetch_url` constructs no HTTP client
-- [ ] `tests/test_stage5_url_audit.py`, `tests/test_retrieve_fetch_outcome.py` and
+- [x] `tests/test_stage5_url_audit.py`, `tests/test_retrieve_fetch_outcome.py` and
       `tests/test_retrieve_admission.py` pass with no edits to existing test bodies or patch
       targets
-- [ ] A fake-transport test pins, for a three-hop chain: one `hop` per hop, each with the IP
+- [x] A fake-transport test pins, for a three-hop chain: one `hop` per hop, each with the IP
       `validate_url` returned for that hop, `validate_url` called before each, and one `open` per
       `fetch_url`
-- [ ] Parity cases: 300 and 304 with `Location` are final; 301, 302, 303, 307 and 308 redirect;
+- [x] Parity cases: 300 and 304 with `Location` are final; 301, 302, 303, 307 and 308 redirect;
       the over-limit `Location` reaches neither `validate_url` nor the transport
-- [ ] `sanitizer_revision` is unchanged (no hashed file moves; measured)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged (no hashed file moves; measured)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Pin curl_cffi with a version floor and a hermetic guard
 
