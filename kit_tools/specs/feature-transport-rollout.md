@@ -244,16 +244,16 @@ hermetically; on Linux it prints samples and a slope.
   compare against.
 
 **Acceptance Criteria:**
-- [ ] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
+- [x] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
       server in a separate process and prints `rss:` lines and `slope_kib_per_1000:`
-- [ ] On non-Linux it prints `fail:unsupported-platform` and exits 2; invalid `--fetches` or
+- [x] On non-Linux it prints `fail:unsupported-platform` and exits 2; invalid `--fetches` or
       `--sample-every` print `fail:bad-arguments` and exit 2
-- [ ] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
-- [ ] It is not invoked by `uv run pytest` or CI
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
+- [x] It is not invoked by `uv run pytest` or CI
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: The impersonation update runbook
 
