@@ -167,20 +167,20 @@ covers, both import, pyright is clean, and the dependency-lock test passes.
   Keep the traced local names (`body`, `output`, `result`).
 
 **Acceptance Criteria:**
-- [ ] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
-- [ ] `uv.lock` resolves both for linux x86_64 and aarch64 (manylinux, glibc ≤ 2.36) and macOS
+- [x] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
+- [x] `uv.lock` resolves both for linux x86_64 and aarch64 (manylinux, glibc ≤ 2.36) and macOS
       arm64, and `tests/test_dependency_lock.py` passes
-- [ ] `typings/brotli/__init__.pyi` declares only the symbols used, with a `typings/README.md`
+- [x] `typings/brotli/__init__.pyi` declares only the symbols used, with a `typings/README.md`
       row; `uv run pyright` is clean
-- [ ] A test imports both modules
-- [ ] The `_ACCEPT_ENCODING` comment is rewritten and the existing test renamed; `uv run pytest`
+- [x] A test imports both modules
+- [x] The `_ACCEPT_ENCODING` comment is rewritten and the existing test renamed; `uv run pytest`
       stays green
-- [ ] `_brotli_decompressor`, `_zstd_decompressobj` and `_BufferedDecoder` exist; `tests/fakes.py`
+- [x] `_brotli_decompressor`, `_zstd_decompressobj` and `_BufferedDecoder` exist; `tests/fakes.py`
       has recording proxies for both factories and `record_decoded_buffers` recognises the base
       class
-- [ ] Implementation Notes record the image size delta
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] Implementation Notes record the image size delta
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
 
 ### US-003: Brotli decoding under the three bounds
 
