@@ -67,7 +67,7 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.7.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.8.0** on `main`;
 the published v1.4.0 image serves 1.5.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
@@ -209,6 +209,10 @@ runtime API, and no config database.
   for the full credential, data-flow and spend posture.
 - `config.yaml` — user-agent pool, news-domain trust list, seed blocklist, PromptGuard
   threshold, the `extract_route_enabled` gate, and the `extraction:` resource limits.
+- `FORAGE_FETCH_TRANSPORT` (`httpx` or `impersonate`) — the client that fetches pages.
+  `impersonate` presents Chrome's TLS and HTTP/2 fingerprint; see
+  [`docs/impersonation.md`](docs/impersonation.md) for what it does, how to turn it off and
+  how to update its bundled native stack.
 - SearXNG's own settings are baked into the companion image built from `searxng/`
   (`ghcr.io/washingbearlabs/forage-searxng`) — see [`docs/searxng.md`](docs/searxng.md).
   `SEARXNG_SECRET` is required when you run it.

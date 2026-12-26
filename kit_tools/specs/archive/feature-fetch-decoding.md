@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: fetch-decoding
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T2.2 — Forage hardening (bounded decoding for every fetched byte)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 1
 epic_final: false
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Fetch Decoding — One Bounded Decoder, Per-Caller Encodings, Brotli and zstd
@@ -105,23 +106,23 @@ pass unchanged, and new tests drive the core with an async generator and plain h
   before and after.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` exists with the signature above, holds all decoding logic, and is
+- [x] `read_bounded_stream` exists with the signature above, holds all decoding logic, and is
       called by a plain-`def` `read_bounded_body` that passes `HTTPX_ENCODINGS`
-- [ ] `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist with exactly the members above
-- [ ] `tests/test_bounded_body.py`, `tests/test_fakes.py`, `tests/test_stage5_url_audit.py`,
+- [x] `HTTPX_ENCODINGS` and `IMPERSONATE_ENCODINGS` exist with exactly the members above
+- [x] `tests/test_bounded_body.py`, `tests/test_fakes.py`, `tests/test_stage5_url_audit.py`,
       `tests/test_brave_provider.py`, `tests/test_search_providers.py` and
       `tests/test_provider_transport.py` pass with no edits to existing test bodies (new tests may
       be appended to those files)
-- [ ] New tests drive `read_bounded_stream` with an async generator for identity, gzip and
+- [x] New tests drive `read_bounded_stream` with an async generator for identity, gzip and
       deflate. They cover exact-cap acceptance, refusal one byte over, an oversized announced
       length (refused before any chunk is read), a truncated stream and trailing data
-- [ ] A new test pins that `br` passed to `read_bounded_stream` with `HTTPX_ENCODINGS` raises
+- [x] A new test pins that `br` passed to `read_bounded_stream` with `HTTPX_ENCODINGS` raises
       `UnsupportedEncoding`
-- [ ] `sanitizer_revision` is unchanged (measured, stated in Implementation Notes)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged (measured, stated in Implementation Notes)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Add the Brotli and zstd dependencies
 
@@ -134,6 +135,7 @@ lock-checked, so that the decoder stories build on a verified base.
 covers, both import, pyright is clean, and the dependency-lock test passes.
 
 **Implementation Hints:**
+- **Owner approved adding these dependencies in this run (2026-12-25).**
 - Follow the `idna` precedent in `pyproject.toml`: direct dependencies, each with an inline
   reason.
   - `brotli>=1.2.1`: released 2026-10-22, and the first version validation measured
@@ -166,20 +168,20 @@ covers, both import, pyright is clean, and the dependency-lock test passes.
   Keep the traced local names (`body`, `output`, `result`).
 
 **Acceptance Criteria:**
-- [ ] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
-- [ ] `uv.lock` resolves both for linux x86_64 and aarch64 (manylinux, glibc ≤ 2.36) and macOS
+- [x] `brotli>=1.2.1` and `zstandard>=0.25.0` are direct dependencies with inline reasons
+- [x] `uv.lock` resolves both for linux x86_64 and aarch64 (manylinux, glibc ≤ 2.36) and macOS
       arm64, and `tests/test_dependency_lock.py` passes
-- [ ] `typings/brotli/__init__.pyi` declares only the symbols used, with a `typings/README.md`
+- [x] `typings/brotli/__init__.pyi` declares only the symbols used, with a `typings/README.md`
       row; `uv run pyright` is clean
-- [ ] A test imports both modules
-- [ ] The `_ACCEPT_ENCODING` comment is rewritten and the existing test renamed; `uv run pytest`
+- [x] A test imports both modules
+- [x] The `_ACCEPT_ENCODING` comment is rewritten and the existing test renamed; `uv run pytest`
       stays green
-- [ ] `_brotli_decompressor`, `_zstd_decompressobj` and `_BufferedDecoder` exist; `tests/fakes.py`
+- [x] `_brotli_decompressor`, `_zstd_decompressobj` and `_BufferedDecoder` exist; `tests/fakes.py`
       has recording proxies for both factories and `record_decoded_buffers` recognises the base
       class
-- [ ] Implementation Notes record the image size delta
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] Implementation Notes record the image size delta
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
 
 ### US-003: Brotli decoding under the three bounds
 
@@ -225,24 +227,24 @@ accepted at exactly the stated bounds, with the largest single call's output ass
 - Build every fixture in-test with `brotli.compress`; commit no binaries.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` decodes `br` when `"br"` is in `accepted_encodings`, using the
+- [x] `read_bounded_stream` decodes `br` when `"br"` is in `accepted_encodings`, using the
       limit, authoritative total check, drain loop and `is_finished()` rule above
-- [ ] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
+- [x] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
       ≥ 1000 × raw, raw ≤ `4 × max_bytes`) raises `BodyTooLarge`, with the largest single call's
       output at most `limit + BROTLI_CALL_SLACK` (recorded via the fakes pattern)
-- [ ] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
+- [x] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
       `MalformedBody`; a stream reaching the cap with input still pending raises `BodyTooLarge`
-- [ ] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
+- [x] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
       decoded, compressed at least 20× (the test asserts the ratio as a precondition, since a
       low-ratio fixture does not reproduce the failure), decodes completely when fed in 4 KiB,
       16 KiB and 64 KiB chunks (the per-chunk drain)
-- [ ] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
-- [ ] ` BR ` (padded, mixed case) decodes
-- [ ] Implementation Notes record the measured per-call overshoot and the native-window statement
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
+- [x] ` BR ` (padded, mixed case) decodes
+- [x] Implementation Notes record the measured per-call overshoot and the native-window statement
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: zstd decoding with an 8 MiB window cap
 
@@ -309,31 +311,31 @@ in-test, each get the specified verdict, with the largest single call's output a
   `tracemalloc`. State that native window memory is at most 8 MiB per fetch.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` decodes `zstd` when `"zstd"` is in `accepted_encodings`, using
+- [x] `read_bounded_stream` decodes `zstd` when `"zstd"` is in `accepted_encodings`, using
       `decompressobj` with the 8 MiB `max_window_size`, slice-bounded input and an authoritative
       total check
-- [ ] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
+- [x] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
       ≥ 1000 × raw) raises `BodyTooLarge`, with the largest single call's output at most
       `remaining + ZSTD_CALL_SLACK`
-- [ ] Tests: a truncated frame, a second concatenated frame, trailing junk and an empty body each
+- [x] Tests: a truncated frame, a second concatenated frame, trailing junk and an empty body each
       raise `MalformedBody`
-- [ ] Tests: a frame whose header declares a window over 8 MiB (asserted via
+- [x] Tests: a frame whose header declares a window over 8 MiB (asserted via
       `get_frame_parameters`) raises `MalformedBody`; a frame declaring exactly 8 MiB decodes
-- [ ] ` ZSTD ` (padded, mixed case) decodes
-- [ ] A leading skippable frame and a skippable-only body raise `MalformedBody`
-- [ ] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
-- [ ] A frame filling the cap and then zero-output padding up to the raw cap is refused with
+- [x] ` ZSTD ` (padded, mixed case) decodes
+- [x] A leading skippable frame and a skippable-only body raise `MalformedBody`
+- [x] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
+- [x] A frame filling the cap and then zero-output padding up to the raw cap is refused with
       `MalformedBody` in under 0.5 s (`ZSTD_MAX_IDLE_CALLS`)
-- [ ] The largest single call's output is `<= remaining // 2 + ZSTD_CALL_SLACK` (the tight bound,
+- [x] The largest single call's output is `<= remaining // 2 + ZSTD_CALL_SLACK` (the tight bound,
       so a regression to full-remaining slices fails; `<=` because the refusing call meets it with
       equality)
-- [ ] A valid frame fed in 1-byte chunks decodes; a complete frame followed by a separate extra
+- [x] A valid frame fed in 1-byte chunks decodes; a complete frame followed by a separate extra
       chunk raises `MalformedBody`
-- [ ] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### Story-level housekeeping (done in US-004)
 
@@ -378,7 +380,56 @@ in-test, each get the specified verdict, with the largest single call's output a
 
 ## Implementation Notes
 
-_Filled in during execution._
+### US-001
+
+- `sanitizer_revision` is unchanged: measured `d9e4be3f…` before and after, under default,
+  `config.yaml` and `bench/config.yaml`. No hashed source moved.
+- `read_bounded_stream` has decoders for gzip and deflate only. Until US-003 and US-004 add theirs,
+  `br` or `zstd` under `IMPERSONATE_ENCODINGS` falls into the zlib path; no caller passes that set.
+
+### US-002
+
+- Locked `brotli 1.2.1` and `zstandard 0.26.0` (`>=0.25.0` floor). Both have cp312 wheels for
+  linux x86_64 and aarch64 (`manylinux2014`/`manylinux_2_17`, glibc 2.17 ≤ bookworm's 2.36) and for
+  macOS arm64 (brotli `universal2`, zstandard `macosx_11_0_arm64`). Neither falls back to an sdist.
+- Image size delta (wheel sizes from the lock; installed size not measured on a built image):
+  brotli x86_64 1.42 MB / aarch64 1.40 MB; zstandard x86_64 5.57 MB / aarch64 5.07 MB. About
+  7 MB per architecture.
+- `zstandard.ZstdDecompressionObj` exists only in the `.pyi`, not at runtime; the factory's
+  annotation is a string. `new_zstd_decompressobj()` builds a fresh `ZstdDecompressor` per call
+  (one decompression context each) with `max_window_size=8 MiB`; `_zstd_decompressobj` aliases it,
+  because pyright flags an unused private function. `_brotli_decompressor` aliases `brotli.Decompressor`.
+- `_BufferedDecoder` owns `body` and declares `feed`, `complete` and `finish`; the lifted core now
+  reads `decoder.complete` instead of `decoder.decoder.eof`. `sanitizer_revision` is unchanged
+  (`bounded_body.py` is not a hashed source).
+
+### US-003
+
+- `_BrotliDecoder` (subclass of `_BufferedDecoder`, owns `body`) is dispatched for `br`; each call
+  passes `limit = max(1, min(remaining + 1, 64 KiB))`, the accumulated total is checked after every
+  call, and the decoder is drained with `process(b"")` after each chunk before the next is fed.
+  Completeness is `is_finished()`; any `brotli.error` is `MalformedBody`.
+- Measured per-call overshoot on brotli 1.2.1: limit 1 returns 32,752 bytes; limit 64 KiB returns
+  98,272 (34,736 over); limit 1 MiB returns 2,064,288. With the 64 KiB limit used here the largest
+  call is 98,272, well inside `BROTLI_CALL_SLACK` (128 KiB) over the limit.
+- Native window memory (up to 16 MiB by format) is bounded by the format and incurred once per
+  fetch; fetches are single-flight (`fetch_concurrency: 1`). Not proven by `tracemalloc`, which
+  cannot see it; the `body` buffer is covered by `record_decoded_buffers`.
+- `sanitizer_revision` unchanged (`bounded_body.py` is not a hashed source).
+
+### US-004
+
+- `_ZstdDecoder` uses `decompressobj` with input slices of `4 * max(1, (remaining // 2) // 128 KiB)`
+  bytes, walked by `memoryview` offset; magic gathered across chunks; `ZSTD_MAX_IDLE_CALLS = 65536`.
+- Native window memory is at most 8 MiB per fetch (`ZSTD_MAX_WINDOW`); the `body` buffer is
+  covered by `record_decoded_buffers` (bound `max_bytes + 1 + ZSTD_CALL_SLACK`).
+- The zero-output fixture is a frame header (no content size, 1 MiB window), non-last RLE blocks
+  totalling the cap, then repeated empty non-last raw blocks (3-byte header, type 0, size 0), which
+  the library accepts without error. A control patches `ZSTD_MAX_IDLE_CALLS` huge and shows the same
+  input then reaches the raw cap (`BodyTooLarge`), proving the guard is what refuses it.
+- Deliberate limitations: multi-frame bodies, and a single-segment frame whose content exceeds
+  8 MiB (its window equals its size), are refused.
+- `sanitizer_revision` unchanged (`bounded_body.py` is not a hashed source).
 
 ## Refinement Notes
 

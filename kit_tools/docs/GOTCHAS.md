@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-01
-> Updated by: close-session (corpus epic leg 2, v1.2.2)
+> Last updated: 2026-12-25
+> Updated by: Claude (transport-rollout US-006: impersonation gotchas)
 
 ## Overview
 
@@ -288,6 +288,64 @@ missing wrapped EOF at stream end. This replay history is additional bounded
 memory on the deflate path, not an unbounded decoder allocation; identity and
 gzip need no replay history. Exactly one complete member is still required.
 The helper and both-provider regressions cover whole, split and bytewise delivery.
+The replay applies to deflate only. Brotli and zstd (below) bound output their
+own way and keep no history.
+
+### Brotli and zstd decoding: library limits are not bounds
+
+`read_bounded_stream` decodes `br` and `zstd` only for a caller that passes
+`IMPERSONATE_ENCODINGS`. The httpx path passes `HTTPX_ENCODINGS`, so a server's
+`br`/`zstd` there is still `UnsupportedEncoding`. The accepted set is per caller
+and independent of what is installed.
+
+- **Brotli's `output_buffer_limit` is soft.** brotli 1.2.1 returned ~32 KiB for
+  limits of 1–4096 bytes and ~2 MiB for a 1 MiB limit. The accumulated-total
+  check after every call is the real bound (`BROTLI_CALL_SLACK` covers one
+  call's overshoot). After a limited call the decoder refuses new input until
+  it has been drained with empty calls, so `feed` drains after every chunk.
+  Only `is_finished()` proves the end: a truncated stream fails silently.
+- **zstd's `decompressobj().decompress` has no output limit.** Each call gets an
+  input slice sized from half the remaining budget (one block yields at most
+  128 KiB from ≥ ~4 input bytes), walked by **offset**. Re-slicing bytes would
+  go quadratic on hostile input. An idle-call guard refuses zero-output padding.
+  The window is capped at 8 MiB (RFC 9659). The body must be exactly one frame
+  that starts with the zstd magic, so skippable frames, empty frames, a second
+  frame and trailing data are `MalformedBody`.
+- **Error mapping:** `brotli.error` and `zstandard.ZstdError` become
+  `MalformedBody`; a decoded overrun is `BodyTooLarge`. No library message
+  reaches a token.
+- **httpx side effect:** installing `brotli` and `zstandard` turns on httpx's
+  built-in `br`/`zstd` decoding process-wide and widens its default
+  `Accept-Encoding`. Forage's clients pin their header
+  (`stage5_url_audit._ACCEPT_ENCODING` and the providers), so Forage's paths are
+  unaffected. Any new httpx client must pin its header too.
+
+### Never set a custom User-Agent under impersonation
+
+The `chrome` profile owns the User-Agent, header order and `Accept-Encoding`. A User-Agent that
+disagrees with the TLS/HTTP2 handshake is itself a bot signal, so `ImpersonateTransport` sets
+none and ignores `user_agents`. Do not add one on the session or the request.
+
+### `HTTP_CONTENT_DECODING=0` and `trust_env=False` are load-bearing
+
+Both are session options in `pipeline/fetch_transport.py`, and removing either fails open.
+Without `HTTP_CONTENT_DECODING=0` libcurl decodes the body itself, with no decoded-size cap,
+and Forage's bomb defence sees plaintext. Without `trust_env=False`, `ALL_PROXY` or
+`http_proxy` routes the fetch through a proxy and the IP pin no longer applies. The image
+smoke (`transport_smoke.py`) proves both against real libcurl; the suite only sees fakes.
+
+### Never `aclose()` or drain an impersonated hop
+
+In `curl_cffi`, `Response.aclose()` and leaving a `stream()` context wait for the **whole
+body**, so abandoning a redirect that carries 300 MiB would download it. A hop ends by setting
+`quit_now` and closing the session (`_abort_and_close`).
+
+### curl_cffi #908: a cancellation can be lost during close
+
+[curl_cffi #908](https://github.com/lexiforest/curl_cffi/issues/908) (open). A stuck close
+would hold the admission slot, so `session.close()` is shielded and bounded by
+`CLOSE_BOUND_SECONDS` (5 s); an abandoned close task is kept referenced until it finishes.
+Recheck on every upgrade (`docs/impersonation.md`).
 
 ### A cache read bound depends on binary replies, not a client keyword alone
 
@@ -783,7 +841,7 @@ the pass-list advice; the baked image still ships `limiter: false`.
 forty-seventh rotation) plus repo-root `url_validator.py` — plus the model identity, the
 `idna` version (`idna@<version>`: UTS-46 tables decide which hosts are dropped), the
 `unicodedata` version (`unicodedata@<version>`: NFKC's tables decide what the fold forms
-see) and the active threshold. Forage's revision has moved seventy times. The twenty-sixth was
+see) and the active threshold. Forage's revision has moved seventy-one times. The twenty-sixth was
 reconciled from the preceding validation commit during US-001's pre-flight; the rest
 were recorded at their implementation boundaries:
 
@@ -860,11 +918,13 @@ were recorded at their implementation boundaries:
 | `fetch-outcome` US-002 | `3dfcae79…` | Sixty-eighth, **not a sanitization-behaviour change**: `contract.py` gains the closed `ChallengeSignal` Literal; reverting it alone reproduces `d0e548b7…` under default, `config.yaml` and `bench/config.yaml`. The detector and header booleans are in unhashed `stage5_url_audit.py`. Not replayed to Poppy. |
 | `fetch-outcome` US-003 | `691e18dd…` | Sixty-ninth, **not a sanitization-behaviour change**: contract `1.7.0`, `RetrievedContent` gains `upstream_status` and `challenge_signals` (captured before `del fetch_result`). `contract.py`, `stage4_structuring.py` and `orchestrator.py` move; each reverted alone gives `517229b4…` / `bbae3aef…` / `c35556fb…`, all-reverted reproduces `3dfcae79…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 | `fetch-outcome` US-004 | `d9e4be3f…` | Seventieth, **not a sanitization-behaviour change**: `orchestrator.py` (step 8 caches only a 2xx `upstream_status` with no `challenge_signals`) and `contract.py` (1.7.0 entry names the two counters and the cache rule) move; each reverted alone gives `cb00002e…` / `9af86c3f…`, all-reverted reproduces `691e18dd…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
+| `impersonated-transport` US-006 | `eb595614…` | Seventy-first, **not a sanitization-behaviour change**: only `orchestrator.py` moves (`_fetch_transport` maps `settings.fetch_transport` to the transport passed to `fetch_url`; the shipped value is `httpx`). A read-only whole-file reversal of it alone, which is also the all-reverted control, reproduces `d9e4be3f…` under default, `config.yaml` and `bench/config.yaml`. `retrieve.fetch_transport` is not a hashed input. Not replayed to Poppy. |
+| `fetch-transport-surface` US-001 | `ffe615f7…` | Seventy-second, **not a sanitization-behaviour change**: only `contract.py` moves (contract `1.8.0`: `/health` gains `fetch_transport` and `fetch_impersonation_version`). A read-only whole-file reversal of it alone, which is also the all-reverted control, reproduces `eb595614…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.
 
-**Forty-seven of the seventy rotations changed no sanitization policy or algorithm at shipped defaults; the
+**Forty-eight of the seventy-one rotations changed no sanitization policy or algorithm at shipped defaults; the
 fifteenth, sixteenth, eighteenth and nineteenth (`hardening-search-sanitization`
 US-001, US-002, US-003 and its validation fix) and the twenty-seventh
 through thirtieth (`hardening-hostname-and-config` US-001, US-007, US-002 and US-005),

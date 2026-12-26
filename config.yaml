@@ -106,6 +106,12 @@ retrieve:
   # input -- the output is byte-identical either way. See docs/configuration.md,
   # "HTML worker threshold".
   html_worker_threshold_bytes: 524288
+  # Fetch transport: `httpx` or `impersonate` (Chrome's TLS/HTTP2 fingerprint
+  # via curl_cffi). `impersonate` ships; it ignores `user_agents` and refuses
+  # boot if curl_cffi cannot load. To opt out, set
+  # FORAGE_FETCH_TRANSPORT=httpx (it overrides this key). See
+  # docs/configuration.md, "Fetch transport".
+  fetch_transport: impersonate
 # Per-request PromptGuard policy floors for the fetch routes. A request may
 # not relax below `promptguard_fail_closed_floor` nor above
 # `promptguard_threshold_ceiling`; the shipped values (false / 1.0) impose no

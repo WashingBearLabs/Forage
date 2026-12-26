@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import brotli
 import httpx
 import pytest
 
@@ -193,6 +194,107 @@ def record_decompressors() -> Generator[DecompressorRecording]:
         yield recording
 
 
+class RecordingBrotliDecompressor:
+    """Proxy a Brotli decompressor, recording each output size and call."""
+
+    def __init__(self) -> None:
+        self._decoder = brotli.Decompressor()
+        self.output_sizes: list[int] = []
+        self.calls = 0
+
+    def process(self, data: bytes, output_buffer_limit: int = 0) -> bytes:
+        self.calls += 1
+        out = self._decoder.process(data, output_buffer_limit=output_buffer_limit)
+        self.output_sizes.append(len(out))
+        return out
+
+    def can_accept_more_data(self) -> bool:
+        return self._decoder.can_accept_more_data()
+
+    def is_finished(self) -> bool:
+        return self._decoder.is_finished()
+
+    @property
+    def largest_output(self) -> int:
+        return max(self.output_sizes, default=0)
+
+
+class RecordingZstdDecompressObj:
+    """Proxy a zstd decompressobj, recording each output size and call."""
+
+    def __init__(self) -> None:
+        from pipeline import bounded_body
+
+        self._decoder = bounded_body.new_zstd_decompressobj()
+        self.output_sizes: list[int] = []
+        self.calls = 0
+
+    def decompress(self, data: bytes | memoryview) -> bytes:
+        self.calls += 1
+        out = self._decoder.decompress(data)
+        self.output_sizes.append(len(out))
+        return out
+
+    @property
+    def eof(self) -> bool:
+        return self._decoder.eof
+
+    @property
+    def unused_data(self) -> bytes:
+        return self._decoder.unused_data
+
+    @property
+    def largest_output(self) -> int:
+        return max(self.output_sizes, default=0)
+
+
+@dataclass
+class DecoderRecording[T: (RecordingBrotliDecompressor, RecordingZstdDecompressObj)]:
+    """Aggregate every Brotli or zstd decoder the bounded reader created."""
+
+    instances: list[T] = field(default_factory=list[T])
+
+    @property
+    def largest_output(self) -> int:
+        return max((item.largest_output for item in self.instances), default=0)
+
+    @property
+    def calls(self) -> int:
+        return sum(item.calls for item in self.instances)
+
+
+@contextmanager
+def record_brotli_decompressors() -> Generator[
+    DecoderRecording[RecordingBrotliDecompressor]
+]:
+    """Patch only the bounded reader's Brotli factory."""
+    recording = DecoderRecording[RecordingBrotliDecompressor]()
+
+    def factory() -> RecordingBrotliDecompressor:
+        decoder = RecordingBrotliDecompressor()
+        recording.instances.append(decoder)
+        return decoder
+
+    with patch("pipeline.bounded_body._brotli_decompressor", new=factory):
+        yield recording
+
+
+@contextmanager
+def record_zstd_decompressobjs() -> Generator[
+    DecoderRecording[RecordingZstdDecompressObj]
+]:
+    """Patch only the bounded reader's zstd factory."""
+    recording = DecoderRecording[RecordingZstdDecompressObj]()
+
+    def factory() -> RecordingZstdDecompressObj:
+        decoder = RecordingZstdDecompressObj()
+        recording.instances.append(decoder)
+        return decoder
+
+    with patch("pipeline.bounded_body._zstd_decompressobj", new=factory):
+        yield recording
+
+
 @dataclass
 class DecodedBufferRecording:
     """Simultaneously live decoded payload, not largest decoder return or RSS."""
@@ -241,7 +343,7 @@ def record_decoded_buffers() -> Generator[DecodedBufferRecording]:
                     add(state.get(name))
                 for name in ("self", "decoder"):
                     decoder = state.get(name)
-                    if isinstance(decoder, bounded_body._BoundedDecoder):
+                    if isinstance(decoder, bounded_body._BufferedDecoder):
                         add(getattr(decoder, "body", None))
                 # The discarded wrapped decoder can still be held by a caught
                 # exception while raw replay is in progress.

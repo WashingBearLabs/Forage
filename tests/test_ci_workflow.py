@@ -1791,6 +1791,23 @@ class TestSmokeFailoverRuns:
         assert "-p 8021:8020" in run
         assert '--name "${SMOKE_CONTAINER}-cuda-cpu"' in run
 
+    def test_the_default_run_expects_the_shipped_transport(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Assert the degraded /health contract")
+        assert "--expect-transport impersonate" in run
+        assert "FORAGE_FETCH_TRANSPORT" not in run
+
+    def test_the_transport_run_boots_the_httpx_opt_out_on_its_own_port(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Transport run")
+        assert "-e FORAGE_FETCH_TRANSPORT=httpx" in run
+        assert "--expect-transport httpx" in run
+        assert "-p 8022:8020" in run
+        assert '--name "${SMOKE_CONTAINER}-httpx"' in run
+        assert "--timeout-seconds" in run and "SMOKE_TIMEOUT_SECONDS" in run
+
     def test_run_3_requires_a_nonzero_exit_within_the_budget(
         self, jobs: dict[str, Any]
     ) -> None:
@@ -1823,6 +1840,65 @@ class TestSmokeFailoverRuns:
                 and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
             )
             assert "-cuda-cpu" in text and "-cuda-refuse" in text, marker
+            assert "-httpx" in text, marker
+
+
+# ---------------------------------------------------------------------------
+# The real-curl transport smoke, on both architectures
+# ---------------------------------------------------------------------------
+
+_TRANSPORT_STEP = "Real-curl transport smoke"
+_TRANSPORT_JOBS = ("smoke", "smoke-arm64")
+_TRANSPORT_COMMAND = (
+    "docker run --rm --network none --memory 1g -e PYTHONPATH=/app "
+    '-v "${PWD}/transport_smoke.py:/smoke/transport_smoke.py:ro" '
+    '-v "${tls_dir}:/smoke/tls:ro" '
+    '--entrypoint /app/.venv/bin/python "${IMAGE_REF}" /smoke/transport_smoke.py'
+)
+
+
+def _transport_step(jobs: dict[str, Any], job: str) -> dict[str, Any]:
+    (step,) = [s for s in _steps(jobs, job) if s.get("name") == _TRANSPORT_STEP]
+    return step
+
+
+class TestTransportSmokeStep:
+    @pytest.mark.parametrize("job", _TRANSPORT_JOBS)
+    def test_the_command_is_pinned(self, jobs: dict[str, Any], job: str) -> None:
+        run = str(_transport_step(jobs, job)["run"])
+        joined = " ".join(run.replace("\\\n", " ").split())
+        assert joined.endswith(_TRANSPORT_COMMAND)
+        assert "set -euo pipefail" in run
+        assert "openssl req -x509" in run
+
+    @pytest.mark.parametrize("job", _TRANSPORT_JOBS)
+    def test_the_step_blocks_and_is_bounded(
+        self, jobs: dict[str, Any], job: str
+    ) -> None:
+        step = _transport_step(jobs, job)
+        assert "continue-on-error" not in step
+        assert "continue-on-error" not in jobs[job]
+        assert "if" not in step
+        assert step["timeout-minutes"] == 10
+
+    def test_both_architectures_run_the_same_step(self, jobs: dict[str, Any]) -> None:
+        assert _transport_step(jobs, "smoke") == _transport_step(jobs, "smoke-arm64")
+
+    def test_arm64_runs_natively_without_qemu(self, jobs: dict[str, Any]) -> None:
+        job = jobs["smoke-arm64"]
+        assert job["runs-on"] == "ubuntu-24.04-arm"
+        assert job["timeout-minutes"] == 90
+        build: dict[str, Any] = (
+            _step_using(jobs, "smoke-arm64", _BUILD_ACTION).get("with") or {}
+        )
+        assert build["platforms"] == "linux/arm64"
+        assert build["push"] is False
+        assert not any(
+            _QEMU_ACTION in str(s.get("uses", "")) for s in _steps(jobs, "smoke-arm64")
+        )
+
+    def test_publish_waits_for_arm64(self, jobs: dict[str, Any]) -> None:
+        assert "smoke-arm64" in jobs["publish"]["needs"]
 
 
 # ---------------------------------------------------------------------------
@@ -1837,7 +1913,15 @@ _QEMU_ACTION = "docker/setup-qemu-action"
 # job list: the point of the assertion is that adding a seventh gate and
 # forgetting to hang the publish off it is a test failure, and a derived list
 # would quietly absorb exactly that mistake.
-_PUBLISH_GATES = ["lint", "typecheck", "test", "build-amd64", "secret-grep", "smoke"]
+_PUBLISH_GATES = [
+    "lint",
+    "typecheck",
+    "test",
+    "build-amd64",
+    "secret-grep",
+    "smoke",
+    "smoke-arm64",
+]
 
 # The refs the tag policy is evaluated against below. The last two are the ones
 # that matter: a companion-image tag must not reach the service lane, and a
@@ -3036,7 +3120,13 @@ _EPOCH_STEP = "Pin the build timestamp to the commit"
 # result equals the layers its build job produced, so two jobs normalizing
 # differently would fail that gate for a reason that has nothing to do with
 # what the gate is for.
-_BUILDING_JOBS = ("build-amd64", "publish", "searxng-build", "searxng-publish")
+_BUILDING_JOBS = (
+    "build-amd64",
+    "smoke-arm64",
+    "publish",
+    "searxng-build",
+    "searxng-publish",
+)
 
 # The jobs whose exporter loads into the local daemon, and the ones that push.
 _LOADING_JOBS = ("build-amd64", "searxng-build")
@@ -3288,7 +3378,13 @@ class TestImageArtifactHandoff:
 _SEARXNG_PRERELEASE_REF = "refs/tags/searxng-v0.2.0-rc"
 
 _SEARXNG_JOBS = ("searxng-build", "searxng-smoke", "searxng-publish")
-_SERVICE_IMAGE_JOBS = ("build-amd64", "secret-grep", "smoke", "publish")
+_SERVICE_IMAGE_JOBS = (
+    "build-amd64",
+    "secret-grep",
+    "smoke",
+    "smoke-arm64",
+    "publish",
+)
 
 _SEARXNG_SMOKE_RUN = "uv run python searxng_smoke.py"
 _SEARXNG_SMOKE_MODULE_PATH = _REPO_ROOT / "searxng_smoke.py"

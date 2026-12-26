@@ -34,6 +34,26 @@ dependencies = [
     # `idna < 3.7` carries CVE-2024-3651 (quadratic `encode` on crafted
     # input), and the hosts reaching that call are provider-controlled.
     "idna>=3.7",
+    # Direct since `fetch-decoding` US-002: `pipeline/bounded_body.py` decodes
+    # `Content-Encoding: br` itself, under the same output and input bounds as
+    # gzip, for callers that accept it. 1.2.1 (2026-10-22) is the first version
+    # measured: `Decompressor.process(output_buffer_limit=...)`,
+    # `can_accept_more_data()` and `is_finished()`. Ships no type information;
+    # see `typings/brotli/`.
+    "brotli>=1.2.1",
+    # Direct since `fetch-decoding` US-002: the same, for `Content-Encoding:
+    # zstd`. 0.25.0 (2025-09-14) is the version measured: `max_window_size`
+    # (RFC 9659's 8 MiB cap) and a `decompressobj` reporting `eof` and
+    # `unused_data`. Python 3.12 has no standard-library zstd. Ships its own types.
+    "zstandard>=0.25.0",
+    # Direct since `impersonated-transport` US-002: the impersonating fetch
+    # transport drives libcurl through `curl_cffi` to reproduce Chrome's TLS and
+    # HTTP/2 fingerprint. The floor is the control: 0.17.0 (2026-10-26) bundles
+    # curl-impersonate 2.3.1, which fixes a Brotli memory-corruption bug, and
+    # 0.15.0 fixed a redirect SSRF. The wheel bundles its own libcurl, BoringSSL,
+    # zlib, Brotli, zstd and nghttp2, so Debian updates never reach them.
+    # Ships `py.typed`.
+    "curl_cffi>=0.17.0",
     "python-multipart==0.0.20",
 ]
 

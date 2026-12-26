@@ -641,6 +641,12 @@ class TestRuntimeSourceIsCopied:
             "image with no build error — the failure surfaces at runtime."
         )
 
+    def test_the_transport_smoke_is_not_copied(self, instructions: list[str]) -> None:
+        """CI mounts it into the candidate; a published image never carries it."""
+        copied = " ".join(_instructions_named(instructions, "COPY"))
+        assert "transport_smoke.py" not in copied
+        assert (_REPO_ROOT / "transport_smoke.py").is_file()
+
     def test_no_copy_line_names_the_spike_directory(
         self, instructions: list[str]
     ) -> None:

@@ -78,6 +78,7 @@ from pipeline.extraction_limits import (
     extraction_settings_from_config,
     resolve_extract_route,
 )
+from pipeline.fetch_transport import IMPERSONATE
 from pipeline.orchestrator import (
     DOCUMENT_FAILURE_REASONS,
     AdmissionMetrics,
@@ -90,8 +91,11 @@ from pipeline.orchestrator import (
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
 from pipeline.retrieve_limits import (
+    FetchTransportState,
     RetrieveConfigurationError,
     RetrieveSettings,
+    probe_fetch_transport,
+    resolve_fetch_transport,
     retrieve_settings_from_config,
 )
 from pipeline.sanitizer_revision import derive_sanitizer_revision
@@ -391,6 +395,25 @@ def _resolved_sanitizer_revision(state: State) -> str:
     return derive_sanitizer_revision(config) if config is not None else "unknown"
 
 
+def _resolved_fetch_transport(state: State) -> tuple[str, str | None]:
+    """Read the boot-resolved fetch transport and its probed library version.
+
+    The lifespan publishes ``fetch_transport_state`` once; nothing re-resolves
+    per request. A lifespan-free app (``httpx.ASGITransport``) carries the
+    module-level fallback state built from the default settings, with a null
+    version because no boot probe ran. A missing or malformed state falls back
+    the same way, so this is total.
+    """
+    published: object = getattr(state, "fetch_transport_state", None)
+    if isinstance(published, FetchTransportState):
+        return published.transport, published.version
+    settings: object = getattr(state, "retrieve_settings", None)
+    transport = getattr(settings, "fetch_transport", None)
+    if isinstance(transport, str) and transport:
+        return transport, None
+    return retrieve_settings_from_config({}).fetch_transport, None
+
+
 def _resolved_promptguard_model(state: State) -> str:
     """Read the boot selection; lifespan-free transports use the default id."""
     model_id: str = getattr(state, "promptguard_model", DEFAULT_MODEL_ID)
@@ -488,6 +511,7 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "retrieve.admission_queue_depth",
         "retrieve.max_queued_fetch_bytes",
         "retrieve.html_worker_threshold_bytes",
+        "retrieve.fetch_transport",
     }
 )
 
@@ -638,6 +662,33 @@ class HealthResponse(BaseModel):
     )
     sanitizer_revision: str
     contract_version: str
+    fetch_transport: str = Field(
+        description=(
+            "The fetch transport this start resolved and loaded, always "
+            "present: 'impersonate' or 'httpx' today. An open vocabulary: a "
+            "consumer reads the values it knows and tolerates the rest, so a "
+            "future transport is an additive MINOR change. Added in contract "
+            "1.8.0."
+        )
+    )
+    fetch_impersonation_version: str | None = Field(
+        description=(
+            "The curl_cffi version read at boot by the transport probe, when "
+            "fetch_transport is 'impersonate'; it identifies the bundled "
+            "native stack (libcurl, BoringSSL, Brotli, zstd, nghttp2) for "
+            "update tracking. Null when the transport is 'httpx', and null in "
+            "a lifespan-free app that never ran the boot probe; under a real "
+            "boot it is non-null exactly when the transport is "
+            "'impersonate'. Version only, never paths or build flags. "
+            "Publishing it is a deliberate disclosure, following "
+            "promptguard_model and sanitizer_revision: /health is "
+            "unauthenticated, but the impersonated fingerprint is already "
+            "visible to every site Forage fetches through its TLS and HTTP/2 "
+            "handshake, so the version adds little, and operability outweighs "
+            "the marginal help to an attacker who can already reach this "
+            "service. Added in contract 1.8.0."
+        )
+    )
     cache_backend: CacheBackend = Field(
         description=(
             "Which storage the content cache selected at start: 'valkey' when "
@@ -1915,7 +1966,31 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         route_source,
         EXTRACT_ROUTE_ENV_VAR,
     )
-    retrieve_settings = retrieve_settings_from_config(config)
+    fetch_transport, fetch_transport_source = resolve_fetch_transport(
+        config, os.environ
+    )
+    logger.info(
+        "fetch_transport_resolved — transport=%s source=%s",
+        fetch_transport,
+        fetch_transport_source,
+    )
+    retrieve_settings = retrieve_settings_from_config(
+        config, fetch_transport=(fetch_transport, fetch_transport_source)
+    )
+    # Refuses boot (FetchTransportConfigurationError) if `impersonate` cannot
+    # load; never falls back to httpx. The version is kept for `/health`.
+    app.state.fetch_transport_state = FetchTransportState(
+        transport=fetch_transport,
+        source=fetch_transport_source,
+        version=await probe_fetch_transport(fetch_transport),
+    )
+    user_agents: object = config.get("user_agents")
+    if fetch_transport == IMPERSONATE and isinstance(user_agents, list) and user_agents:
+        # Count only: the profile sends its own User-Agent.
+        logger.info(
+            "fetch_transport_user_agents_ignored — count=%d",
+            len(cast(list[object], user_agents)),
+        )
     app.state.retrieve_settings = retrieve_settings
     app.state.search_targets = search_targets_from_config(config)
     # The spool directory is checked once here so a planted symlink, a foreign
@@ -2140,6 +2215,11 @@ app.state.extraction_settings = _initial_extraction_settings
 # fires lifespan events. Deliberately silent: boot logging belongs to the
 # lifespan, so a lifespan-free test does not emit a record nobody configured.
 app.state.retrieve_settings = retrieve_settings_from_config({})
+app.state.fetch_transport_state = FetchTransportState(
+    transport=app.state.retrieve_settings.fetch_transport,
+    source=app.state.retrieve_settings.fetch_transport_source,
+    version=None,
+)
 # The search handler also supports transports that never fire lifespan events.
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
@@ -2337,6 +2417,9 @@ async def health(request: Request) -> HealthResponse:
     ):
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
 
+    fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
+        request.app.state
+    )
     return HealthResponse(
         status="degraded" if degraded_reasons else "healthy",
         promptguard_loaded=classifier_loaded,
@@ -2347,6 +2430,8 @@ async def health(request: Request) -> HealthResponse:
         capabilities=capabilities,
         sanitizer_revision=sanitizer_revision,
         contract_version=CONTRACT_VERSION,
+        fetch_transport=fetch_transport,
+        fetch_impersonation_version=fetch_impersonation_version,
         cache_backend=cache_backend,
         search_providers=[
             provider.name for provider in _resolved_search_providers(request.app.state)

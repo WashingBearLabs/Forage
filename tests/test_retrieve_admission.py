@@ -72,7 +72,10 @@ class _Admission:
     """The app wired for `/retrieve` under one test's own admission controller."""
 
     def __init__(self, config: dict[str, Any]) -> None:
-        self.settings = retrieve_settings_from_config(config)
+        # This app is wired without a lifespan, so the env default never applies.
+        self.settings = retrieve_settings_from_config(
+            config, fetch_transport=("httpx", "env")
+        )
         self.metrics = RetrieveMetrics()
         self.controller = ExtractionAdmissionController.from_retrieve_settings(
             self.settings, self.metrics

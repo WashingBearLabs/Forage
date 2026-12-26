@@ -9,8 +9,8 @@
 
 > **TEMPLATE_INTENT:** Document build pipelines, deployment triggers, and automation. How code gets to production.
 
-> Last updated: 2026-09-23
-> Updated by: Copilot (hardening-release US-004)
+> Last updated: 2026-12-25
+> Updated by: Claude (transport-rollout US-006: transport smoke, two contract-smoke runs)
 
 ---
 
@@ -150,7 +150,7 @@ measurement run; "cold" means an empty GHA build cache.
 | `build-amd64` | reproducible amd64 image, saved as artifact | yes, required check | none | not a `searxng-v*` tag | 45 min | 1m39s (3m00s cold) |
 | `secret-grep` | grep the image's layer history for secrets | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 47 s |
 | `smoke` | run the candidate image, verify `/health`, `/metrics`, in-image contract | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 1m11s |
-| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all six gates | `lint, typecheck, test, build-amd64, secret-grep, smoke` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
+| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all seven gates | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
 | `searxng-build` | companion image (amd64), saved as artifact | gates `searxng-publish` | none | not a `v*` tag | 20 min | seconds (no `RUN` steps) |
 | `searxng-smoke` | `searxng_smoke.py` hermetic phases, plus advisory live probe | gates `searxng-publish` | `searxng-build` | not a `v*` tag | 30 min | not measured |
 | `searxng-publish` | multi-arch push of the companion image, layer parity | consumer | `test, searxng-build, searxng-smoke` | `push` of a `searxng-v*` tag | 30 min | not measured |
@@ -242,8 +242,19 @@ docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # no enviro
 uv run python contract_smoke.py \
   --base-url http://127.0.0.1:8020 \
   --timeout-seconds 120 \
-  --image forage:ci
+  --image forage:ci \
+  --expect-transport impersonate
+
+# Second contract-smoke run: the opt-out on the same image (own name and port)
+docker run -d --name forage-smoke-httpx -p 8022:8020 -e FORAGE_FETCH_TRANSPORT=httpx forage:ci
+uv run python contract_smoke.py \
+  --base-url http://127.0.0.1:8022 \
+  --timeout-seconds 120 \
+  --expect-transport httpx
 ```
+
+The two contract-smoke runs prove both transports boot in the candidate: the default run
+expects `/health.fetch_transport` to be `impersonate`, the second expects `httpx`.
 
 With no `HF_TOKEN` the container must come up **degraded and honest**: `/health` returns 200
 with `status: degraded`, `degraded_reasons: ["promptguard_unavailable"]`, no
@@ -265,6 +276,27 @@ layer's gzip size from `docker save` and fails above 5 GB, reporting the uncompr
 the largest layer. First CI run (2026-10-09, run 37962323278): parity `==` (7 scores
 identical); gzip sum 3,143,866,537 B, uncompressed 5,961,397,760 B, largest layer
 5,751,717,376 B.
+
+**Real-curl transport smoke** (step `timeout-minutes: 10`). `transport_smoke.py` is mounted
+read-only, never copied into the image, and runs under the image's own interpreter with
+`--network none` (loopback only). The step first generates a throwaway certificate for
+`pinned.invalid` with `openssl`, valid one day, and mounts it read-only for the TLS checks:
+
+```bash
+tls_dir="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj /CN=pinned.invalid -addext subjectAltName=DNS:pinned.invalid \
+  -keyout "${tls_dir}/key.pem" -out "${tls_dir}/cert.pem"
+chmod 755 "${tls_dir}"   # the image runs as a non-root user
+chmod 644 "${tls_dir}/key.pem" "${tls_dir}/cert.pem"
+docker run --rm --network none --memory 1g -e PYTHONPATH=/app \
+  -v "${PWD}/transport_smoke.py:/smoke/transport_smoke.py:ro" \
+  -v "${tls_dir}:/smoke/tls:ro" \
+  --entrypoint /app/.venv/bin/python forage:ci /smoke/transport_smoke.py
+```
+
+Every line must be `ok:`. The `smoke-arm64` job (`ubuntu-24.04-arm`) builds an arm64
+candidate and runs the identical command; it is in `publish`'s `needs:`.
 
 **Where the image's content checks run.** The Dockerfile's `scripts/image_content_check.py`
 step (torch suffix `+cu130`/`+cpu`; payload equals `scripts/cuda_payload_allowlist.txt` on
@@ -296,7 +328,7 @@ asset or the image's own copy.
 **Runs when:** `github.event_name == 'push'` and the ref is `refs/heads/main` or starts with
 `refs/tags/v`. Never on a PR, never on a `searxng-v*` tag.
 
-**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke]` — every gate
+**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64]` — every gate
 in the file at once. A tag pushed onto a red tree runs the gates, they fail, and this job
 never starts. Job permissions are `contents: write` and `packages: write`; the login is
 `docker/login-action` to `ghcr.io` with `secrets.GITHUB_TOKEN`.
@@ -474,7 +506,7 @@ of those bytes. The same file also verifies the checker can fail (a committed
 un-regenerated twin under `tests/fixtures/contract/`), that rendering is byte-stable across
 `PYTHONHASHSEED`s, and that `/extract` is in the document even though the route is off by default.
 
-The anchor (`49317d3f686b851e3d7a875f7d741ecf081b3a9b72e7d9c4d6321f0296426bf1` at HEAD) is
+The anchor (`2736d12ac3065838485cdd275786684d70b8902e03e7f23ed29740b8cccf1252` at HEAD) is
 the trust root every other copy is verified against: `smoke` hashes the in-image copy
 against it, `publish` hashes the Release assets against it, and consumers verify the copy
 they vendor against the anchor *at the same tag*, never against another copy. Whether a

@@ -279,6 +279,15 @@ async def test_health_healthy_when_classifier_loaded_and_cache_connected(
         app.state.classifier = PromptGuardClassifier()
 
 
+async def test_health_reports_the_transport_with_no_probed_version_without_a_lifespan(
+    client: httpx.AsyncClient,
+) -> None:
+    """Contract 1.8.0: a lifespan-free app reports the default, unprobed."""
+    data = (await client.get("/health")).json()
+    assert data["fetch_transport"] == "impersonate"
+    assert data["fetch_impersonation_version"] is None
+
+
 async def test_health_degraded_reports_promptguard_unavailable(
     client: httpx.AsyncClient,
 ) -> None:
@@ -3651,7 +3660,10 @@ class TestRetrieveSettingsReader:
         config = yaml.safe_load(
             (Path(__file__).resolve().parent.parent / "config.yaml").read_text()
         )
-        assert retrieve_settings_from_config(config) == RetrieveSettings()
+        # Only the source differs: the shipped file names the default transport.
+        assert retrieve_settings_from_config(config) == RetrieveSettings(
+            fetch_transport_source="config"
+        )
 
 
 async def test_lifespan_refuses_an_out_of_range_retrieve_bound(

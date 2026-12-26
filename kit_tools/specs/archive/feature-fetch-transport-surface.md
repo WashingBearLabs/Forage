@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: fetch-transport-surface
-status: active
+status: completed
 session_ready: true
 depends_on: [impersonated-transport]
 vision_ref: "T1.2 — Packaging, contract & operability (honest /health)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 3
 epic_final: false
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Fetch Transport Surface — Say on `/health` Which Transport Is Loaded
@@ -124,31 +125,31 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
   them (Poppy's call; nothing pushed).
 
 **Acceptance Criteria:**
-- [ ] `/health` includes `fetch_transport` (always) and `fetch_impersonation_version` (string for
+- [x] `/health` includes `fetch_transport` (always) and `fetch_impersonation_version` (string for
       `impersonate`, null for `httpx`), read via `_resolved_fetch_transport`; tests cover both
       transports with the lifespan and the lifespan-free default
-- [ ] With `FORAGE_FETCH_TRANSPORT` overriding config, `fetch_transport` reports the overridden
+- [x] With `FORAGE_FETCH_TRANSPORT` overriding config, `fetch_transport` reports the overridden
       value
-- [ ] The weights-free degraded app still reports both fields
-- [ ] The field descriptions state the open vocabulary and the deliberate version disclosure
-- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry that names both fields, pinned by a test in
+- [x] The weights-free degraded app still reports both fields
+- [x] The field descriptions state the open vocabulary and the deliberate version disclosure
+- [x] `CONTRACT_VERSION` is `1.8.0` with a change entry that names both fields, pinned by a test in
       the style of the 1.5.0/1.7.0 change-entry pins; GOVERNANCE classifies it as MINOR and updates
       the version line and the unpublished-window paragraph
-- [ ] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
-- [ ] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
+- [x] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
+- [x] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
       are regenerated; `tests/test_contract_export.py` and `tests/test_governance_docs.py` pass
-- [ ] Every live `1.7.0` reference is updated (README, releases, the four anchor pages, field
+- [x] Every live `1.7.0` reference is updated (README, releases, the four anchor pages, field
       tables, CLAUDE.md invariant 4); Implementation Notes list live and historical hits
-- [ ] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
+- [x] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
       `tests/test_contract_smoke.py` covers pass and each failure; the CI smoke passes
       `--expect-transport httpx` and a second run boots with `FORAGE_FETCH_TRANSPORT=impersonate`
       and `--expect-transport impersonate`, both pinned in `tests/test_ci_workflow.py`
-- [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
-- [ ] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The `sanitizer_revision` rotation is measured and recorded in all three places
+- [x] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ## Edge Cases
 
@@ -183,7 +184,22 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
 
 ## Implementation Notes
 
-_Filled in during execution._
+**US-001.** Contract 1.8.0, MINOR (classified in GOVERNANCE, no new ruling). `sanitizer_revision`
+`eb595614…` → `ffe615f7…`; only `contract.py` moved, and its whole-file reversal reproduces
+`eb595614…` under default, `config.yaml` and `bench/config.yaml`.
+
+- Live `1.7.0` references updated: `CONTRACT_VERSION`, `contract/openapi.yaml` (regenerated), GOVERNANCE
+  (current version, window paragraph, 1.8.0 classification), README, `docs/releases.md`, CLAUDE.md
+  invariant 4 and the rotation paragraph, `docs/configuration.md` and API_GUIDE `/health` tables, and the
+  anchor hash quoted in API_GUIDE, CI_CD, DEPLOYMENT and SERVICE_MAP.
+- Historical `1.7.0` references left: the 1.7.0 entry and classification, `fetch-outcome` notes and
+  rotations, `tests/golden/contract_1_7_0.json`, `docs/scorecard.md` (baseline record), SYNOPSIS,
+  PRODUCT_VISION, SESSION_LOG, DECISIONS, MILESTONES, archived specs. `MIN_CONTRACT` in
+  `scripts/retrieval_scorecard.py` stays 1.7.0 (a minimum).
+- CI: the default smoke run passes `--expect-transport httpx`; a new "Transport run" step boots
+  `FORAGE_FETCH_TRANSPORT=impersonate` on port 8022 and expects `impersonate`. Spec 4's flip swaps them.
+- `contract_smoke.py` uses `version_at_least` (which wraps the tuple parser) with `CURL_CFFI_FLOOR`.
+- The lifespan-free `/health` test lives in `tests/test_app.py` because the `client` fixture is defined there.
 
 ## Refinement Notes
 

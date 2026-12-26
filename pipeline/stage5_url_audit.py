@@ -14,15 +14,19 @@ that actually retrieves content from the internet.
 from __future__ import annotations
 
 import logging
-import random
-import ssl
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse, urlunparse
 
-import httpx
+import httpx as httpx  # re-exported: tests patch ``pipeline.stage5_url_audit.httpx``
 
-from pipeline.bounded_body import BodyTooLarge, read_bounded_body
+from pipeline.bounded_body import BodyTooLarge, read_bounded_stream
 from pipeline.contract import ChallengeSignal
+from pipeline.fetch_transport import (
+    FetchTransport,
+    HttpxTransport,
+    PinnedRequest,
+    default_port,
+)
 from url_validator import validate_url
 
 logger = logging.getLogger(__name__)
@@ -31,10 +35,8 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_MAX_CONTENT_BYTES = 10 * 1024 * 1024  # 10 MB
 
-# Exactly the encodings ``read_bounded_body`` decodes. Pinned rather than left
-# to httpx, whose default grows ``br`` / ``zstd`` when those packages happen to
-# be installed -- and a server that answers in one would then be refused.
-_ACCEPT_ENCODING = "gzip, deflate"
+# httpx's own ``is_redirect``: exactly these statuses, and only with a Location.
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
 class ContentTooLargeError(Exception):
@@ -76,10 +78,14 @@ class FetchResult:
 
 
 _CHALLENGE_MARKER_WINDOW = 65536
-_CHALLENGE_MARKERS = (
-    b"window._cf_chl_opt",  # Cloudflare challenge page
-    b'id="anubis_version"',  # Anubis
-    b'id="sec-if-cpt-container"',  # Akamai
+# Each entry is an all-of group: every part must appear inside the window.
+_CHALLENGE_MARKERS: tuple[tuple[bytes, ...], ...] = (
+    (b"window._cf_chl_opt",),  # Cloudflare challenge page
+    (b'id="anubis_version"',),  # Anubis
+    (b'id="sec-if-cpt-container"',),  # Akamai
+    (b'id="sec-if-container"',),  # Akamai, newer variant
+    (b'id="sec-cpt-if"',),  # Akamai, newer variant
+    (b"/__challenge_", b"/challenge.js"),  # AWS WAF challenge script
 )
 _WAF_CHALLENGE_ACTIONS = frozenset({"challenge", "captcha"})
 
@@ -96,7 +102,9 @@ def detect_challenge(
     if cf_challenge or waf_challenge:
         signals.append("challenge_header")
     window = body[:_CHALLENGE_MARKER_WINDOW]
-    if any(window.find(marker) != -1 for marker in _CHALLENGE_MARKERS):
+    if any(
+        all(window.find(part) != -1 for part in group) for group in _CHALLENGE_MARKERS
+    ):
         signals.append("challenge_marker")
     return tuple(signals)
 
@@ -123,6 +131,7 @@ async def fetch_url(
     timeout: float = DEFAULT_TIMEOUT,
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     max_content_bytes: int = DEFAULT_MAX_CONTENT_BYTES,
+    transport: FetchTransport | None = None,
 ) -> FetchResult:
     """Fetch a URL with RFC1918 validation, DNS pinning, and redirect tracking.
 
@@ -137,6 +146,8 @@ async def fetch_url(
         uses :data:`DEFAULT_USER_AGENTS`.
     timeout:
         Per-request timeout in seconds (default 30).
+    transport:
+        The HTTP client carrying each pinned hop (default: httpx).
     max_redirects:
         Maximum number of redirects to follow (default 5).
 
@@ -158,66 +169,33 @@ async def fetch_url(
     ua_pool = user_agents if user_agents is not None else DEFAULT_USER_AGENTS
     redirect_chain: list[str] = []
     current_url = url
+    active_transport: FetchTransport = (
+        transport if transport is not None else HttpxTransport()
+    )
 
-    # Select a User-Agent for this fetch (one per top-level call)
-    selected_ua = random.choice(ua_pool) if ua_pool else ""
-
-    # Use stdlib SSL context — httpx's default context builder doesn't
-    # always find system CA certs on all OpenSSL/Debian combinations.
-    ssl_context = ssl.create_default_context()
-
-    async with httpx.AsyncClient(
-        timeout=timeout,
-        follow_redirects=False,
-        verify=ssl_context,
-    ) as client:
+    async with active_transport.open(timeout=timeout, user_agents=ua_pool) as opener:
         while True:
             # Validate the current URL against RFC1918 + blocklist
             # and capture the resolved IP for DNS pinning
             resolved_ip, hostname = await validate_url(current_url, blocked_domains)
 
-            # DNS pinning: rewrite URL to connect to the validated IP
-            # and set Host header to the original hostname. This prevents
-            # DNS rebinding attacks where a second resolution returns a
-            # different (private) IP.
+            # DNS pinning: the transport connects to the validated IP and
+            # sends the original hostname as Host / SNI. This prevents DNS
+            # rebinding, where a second resolution returns a private IP.
             parsed = urlparse(current_url)
-            # For IPv6, wrap in brackets
-            ip_host = f"[{resolved_ip}]" if ":" in resolved_ip else resolved_ip
-            pinned_url = urlunparse(
-                (
-                    parsed.scheme,
-                    f"{ip_host}:{parsed.port}" if parsed.port else ip_host,
-                    parsed.path,
-                    parsed.params,
-                    parsed.query,
-                    parsed.fragment,
-                )
+            pinned = PinnedRequest(
+                scheme=parsed.scheme,
+                hostname=hostname,
+                ip=resolved_ip,
+                port=parsed.port or default_port(parsed.scheme),
+                target=urlunparse(
+                    ("", "", parsed.path or "/", parsed.params, parsed.query, "")
+                ),
             )
 
-            headers: dict[str, str] = {
-                "Host": hostname,
-                "Accept-Encoding": _ACCEPT_ENCODING,
-            }
-            if selected_ua:
-                headers["User-Agent"] = selected_ua
-
-            # TLS verification remains enabled. The SNI hostname extension
-            # tells the server which certificate to present, resolving the
-            # hostname/IP mismatch caused by DNS pinning. The Host header
-            # ensures correct virtual-host routing.
-            #
-            # Streaming mode: headers are read immediately; body is only
-            # read on demand via read_bounded_body(). This prevents a malicious
-            # server from OOM-ing the sidecar by sending a multi-GB body
-            # on any hop (redirect or final) before any size check runs.
-            async with client.stream(
-                "GET",
-                pinned_url,
-                headers=headers,
-                extensions={"sni_hostname": hostname},
-            ) as response:
-                location = response.headers.get("location", "")
-                if response.is_redirect and location:
+            async with opener.hop(pinned) as response:
+                location = response.header("location") or ""
+                if response.status_code in _REDIRECT_STATUSES and location:
                     # Bound check BEFORE the append and before ``current_url``
                     # is reassigned: the over-limit Location is never passed
                     # to validate_url, resolved or connected to.
@@ -228,16 +206,15 @@ async def fetch_url(
                     redirect_chain.append(current_url)
                     # Resolve relative redirects
                     current_url = urljoin(current_url, location)
-                    # Exit streaming context without reading body.
-                    # Closes the connection, discarding any body the
-                    # server is sending — no bytes are buffered.
+                    # Leaving the hop without reading the body closes the
+                    # connection, discarding anything the server is sending.
                     continue
                 # A 3xx without Location is final at any hop (its URL is not
                 # appended to the chain).
 
                 # Final response (non-redirect, or redirect with no Location).
                 # Fast-reject on Content-Length before reading any body bytes.
-                cl = response.headers.get("content-length")
+                cl = response.header("content-length")
                 if cl and cl.isdigit() and int(cl) > max_content_bytes:
                     raise ContentTooLargeError(
                         f"Content-Length {cl} exceeds "
@@ -246,15 +223,17 @@ async def fetch_url(
 
                 # Stream the raw body through Forage's own decoder, which
                 # bounds every decompress call's *output* as well as the
-                # accumulated total. httpx's aiter_bytes() decoder has no
-                # max_length, so a small gzip stream could allocate tens of
-                # MB in one chunk before a running count ever saw it. An
-                # encoding outside gzip/deflate, or a body that is not exactly
-                # one complete stream, raises UnsupportedEncoding /
-                # MalformedBody, which surface as fetch_error.
+                # accumulated total. An encoding outside the transport's set,
+                # or a body that is not exactly one complete stream, raises
+                # UnsupportedEncoding / MalformedBody, which surface as
+                # fetch_error.
                 try:
-                    response_body = await read_bounded_body(
-                        response, max_bytes=max_content_bytes
+                    response_body = await read_bounded_stream(
+                        response.aiter_raw(),
+                        content_encoding=response.header("content-encoding"),
+                        content_length=cl,
+                        max_bytes=max_content_bytes,
+                        accepted_encodings=active_transport.accepted_encodings,
                     )
                 except BodyTooLarge:
                     raise ContentTooLargeError(
@@ -270,14 +249,14 @@ async def fetch_url(
                         bool(redirect_chain) and source_domain != final_domain
                     ),
                     response_body=response_body,
-                    content_type=response.headers.get("content-type", ""),
+                    content_type=response.header("content-type") or "",
                     status_code=response.status_code,
                     cf_challenge=any(
                         v.strip().lower() == "challenge"
-                        for v in response.headers.get_list("cf-mitigated")
+                        for v in response.header_values("cf-mitigated")
                     ),
                     waf_challenge=any(
                         v.strip().lower() in _WAF_CHALLENGE_ACTIONS
-                        for v in response.headers.get_list("x-amzn-waf-action")
+                        for v in response.header_values("x-amzn-waf-action")
                     ),
                 )

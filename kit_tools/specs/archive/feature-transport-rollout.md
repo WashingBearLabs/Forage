@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: transport-rollout
-status: active
+status: completed
 session_ready: true
 depends_on: [fetch-transport-surface]
 vision_ref: "T2.2 — Forage hardening (fetch fidelity: reach the page a browser reaches)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 4
 epic_final: true
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Transport Rollout — Prove It on the Image, Then Make It the Default
@@ -81,23 +82,23 @@ cached through `/retrieve`.
 - `stage5_url_audit.py` is not hashed: confirm `sanitizer_revision` is unchanged.
 
 **Acceptance Criteria:**
-- [ ] `_CHALLENGE_MARKERS` supports all-of tuples; the AWS group `(b"/__challenge_",
+- [x] `_CHALLENGE_MARKERS` supports all-of tuples; the AWS group `(b"/__challenge_",
       b"/challenge.js")` and the two Akamai ids are added, each with a one-line vendor comment;
       `id="challenge-container"` is not added
-- [ ] `detect_challenge(cf_challenge=False, waf_challenge=False, body=<fixture>)` returns
+- [x] `detect_challenge(cf_challenge=False, waf_challenge=False, body=<fixture>)` returns
       `("challenge_marker",)` for the AWS fixture and for each Akamai fixture
-- [ ] Negatives return `()`: a page with only `/__challenge_` in prose, a page with only
+- [x] Negatives return `()`: a page with only `/__challenge_` in prose, a page with only
       `/challenge.js`, a page whose prose says "verify you're not a robot", a page mentioning
       "Akamai"
-- [ ] A marker beyond the 64 KiB window is not matched, for the new markers
-- [ ] Through `/retrieve`, a 202 response carrying the AWS group is served with
+- [x] A marker beyond the 64 KiB window is not matched, for the new markers
+- [x] Through `/retrieve`, a 202 response carrying the AWS group is served with
       `challenge_signals` and not cached (modelled on the test at `tests/test_orchestrator.py`
       ~7818)
-- [ ] `sanitizer_revision` is unchanged (measured)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged (measured)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Real-curl transport smoke in the CI `smoke` job
 
@@ -186,30 +187,30 @@ check reporting `fail:` against a deliberately wrong server or transport.
   extension order.
 
 **Acceptance Criteria:**
-- [ ] The CI `smoke` job runs `transport_smoke.py` through `docker run --rm --network none
+- [x] The CI `smoke` job runs `transport_smoke.py` through `docker run --rm --network none
       --memory 1g` with a read-only mount and the image's interpreter; `transport_smoke.py` is
       not in the image (a `tests/test_dockerfile.py` assertion)
-- [ ] It prints `ok:version:<v>` first and one token for each listed check
-- [ ] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
+- [x] It prints `ok:version:<v>` first and one token for each listed check
+- [x] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
       correctly
-- [ ] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
-- [ ] `ok:pin-applied`, `ok:pin-canonical`, `ok:pin-not-dns` and `ok:proxy-env-ignored` as
+- [x] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
+- [x] `ok:pin-applied`, `ok:pin-canonical`, `ok:pin-not-dns` and `ok:proxy-env-ignored` as
       specified
-- [ ] `ok:redirect-abort` (server bytes written < 16 MiB, exit within 2 s, RSS growth < 64 MiB)
+- [x] `ok:redirect-abort` (server bytes written < 16 MiB, exit within 2 s, RSS growth < 64 MiB)
       and `ok:raw-cap-abort`
-- [ ] `ok:tls-verify-refuses` and `ok:tls-http11-fallback` with a runner-generated throwaway
+- [x] `ok:tls-verify-refuses` and `ok:tls-http11-fallback` with a runner-generated throwaway
       certificate; the CI step generates and mounts it
-- [ ] `ok:profile-headers` (case-insensitive, `Chrome/`) and `ok:plaintext-http11` as specified
-- [ ] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
-- [ ] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
+- [x] `ok:profile-headers` (case-insensitive, `Chrome/`) and `ok:plaintext-http11` as specified
+- [x] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
+- [x] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
       `tests/test_ci_workflow.py` pins the step
-- [ ] An arm64 job builds the arm64 candidate and runs the same smoke with the same flags; every
+- [x] An arm64 job builds the arm64 candidate and runs the same smoke with the same flags; every
       `ok:` token is required on arm64 too. The job is in `publish`'s `needs:`, and
       `tests/test_ci_workflow.py` pins its runner, its command and its place in `needs:`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-003: Memory soak script for per-hop impersonated sessions
 
@@ -244,16 +245,16 @@ hermetically; on Linux it prints samples and a slope.
   compare against.
 
 **Acceptance Criteria:**
-- [ ] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
+- [x] `scripts/transport_soak.py` runs N per-hop fetches through `ImpersonateTransport` against a
       server in a separate process and prints `rss:` lines and `slope_kib_per_1000:`
-- [ ] On non-Linux it prints `fail:unsupported-platform` and exits 2; invalid `--fetches` or
+- [x] On non-Linux it prints `fail:unsupported-platform` and exits 2; invalid `--fetches` or
       `--sample-every` print `fail:bad-arguments` and exit 2
-- [ ] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
-- [ ] It is not invoked by `uv run pytest` or CI
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Hermetic tests cover argument validation, `VmRSS` parsing and the slope
+- [x] It is not invoked by `uv run pytest` or CI
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: The impersonation update runbook
 
@@ -296,9 +297,9 @@ named section with runnable commands.
     #677 (session memory with `RESOLVE`).
 
 **Acceptance Criteria:**
-- [ ] `docs/impersonation.md` exists, is linked from `README.md`, and has each section listed
+- [x] `docs/impersonation.md` exists, is linked from `README.md`, and has each section listed
       above, with the Tier 1 commands written out
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-005: Flip the shipped default to impersonate
 
@@ -335,22 +336,22 @@ Shipped `config.yaml` says `impersonate`, the CI smoke expects `impersonate`, an
 - Update `docs/configuration.md`'s default column and the boot-probe note.
 
 **Acceptance Criteria:**
-- [ ] `DEFAULT_FETCH_TRANSPORT` is `impersonate`; with no key and no env var, boot resolves
+- [x] `DEFAULT_FETCH_TRANSPORT` is `impersonate`; with no key and no env var, boot resolves
       `impersonate` with source `default` (test)
-- [ ] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
+- [x] Shipped `config.yaml` sets `impersonate` with an opt-out comment; `bench/config.yaml` stays
       `httpx`
-- [ ] The CI smoke's default run expects `impersonate` and the extra run expects `httpx`, both
+- [x] The CI smoke's default run expects `impersonate` and the extra run expects `httpx`, both
       pinned in `tests/test_ci_workflow.py`
-- [ ] The conftest default `FORAGE_FETCH_TRANSPORT=httpx` exists, one test asserts the real default,
+- [x] The conftest default `FORAGE_FETCH_TRANSPORT=httpx` exists, one test asserts the real default,
       and the full suite passes after the flip
-- [ ] The `fetch_transport_user_agents_ignored` INFO line is emitted when `impersonate` and a
+- [x] The `fetch_transport_user_agents_ignored` INFO line is emitted when `impersonate` and a
       non-empty pool coincide (test)
-- [ ] `sanitizer_revision` is unchanged under all three configs (measured)
-- [ ] `docs/configuration.md` shows the new default
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged under all three configs (measured)
+- [x] `docs/configuration.md` shows the new default
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-006: Docs, DECISIONS, GOTCHAS and handoff
 
@@ -399,15 +400,15 @@ written where the repo keeps them, so that nobody has to rediscover them.
   reopens it.
 
 **Acceptance Criteria:**
-- [ ] `docs/configuration.md` covers each checklist item
-- [ ] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
+- [x] `docs/configuration.md` covers each checklist item
+- [x] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
       `ENV_REFERENCE.md` and `CI_CD.md` are updated
-- [ ] `kit_tools/arch/DECISIONS.md` has the six entries, and its "Last updated" is current
-- [ ] `kit_tools/docs/GOTCHAS.md` has the four entries
-- [ ] The Poppy note and the scorecard pointer are written
-- [ ] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
-- [ ] `tests/test_governance_docs.py` and `tests/test_corpus_docs.py` pass
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] `kit_tools/arch/DECISIONS.md` has the six entries, and its "Last updated" is current
+- [x] `kit_tools/docs/GOTCHAS.md` has the four entries
+- [x] The Poppy note and the scorecard pointer are written
+- [x] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
+- [x] `tests/test_governance_docs.py` and `tests/test_corpus_docs.py` pass
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-007: [HUMAN] Thelab A/B on the shipped build
 
@@ -434,10 +435,10 @@ check, the image digest and the egress class.
   the owner's call).
 
 **Acceptance Criteria:**
-- [ ] `docs/scorecard.md` records date, host and egress class, the image digest, the env value per
+- [x] `docs/scorecard.md` records date, host and egress class, the image digest, the env value per
       arm, and both arms' outcome tables with the per-URL transition summary (counts only)
-- [ ] Every impersonated-arm `silent_miss` was hand-checked
-- [ ] Thelab scratch artefacts are cleaned up
+- [x] Every impersonated-arm `silent_miss` was hand-checked
+- [x] Thelab scratch artefacts are cleaned up
 
 ## Edge Cases
 
@@ -476,6 +477,20 @@ check, the image digest and the egress class.
 
 _Filled in during execution._
 
+**US-001.** Accepted residual: any page can plant a challenge marker in its first 64 KiB to be
+flagged and skip the cache. That is true of every marker. The cost is a flag and a refetch bounded
+by admission; sanitization is not affected. `sanitizer_revision` measured unchanged at
+`ffe615f7…` under default, `config.yaml` and `bench/config.yaml`.
+
+### US-002 notes
+
+- `transport_smoke.py` was run by hand in a `python:3.13-slim` arm64 Linux container with
+  curl_cffi 0.17.1: all 17 tokens were `ok:`. It was not run against a built Forage image, and
+  neither CI job has run yet.
+- New gate `smoke-arm64` (`ubuntu-24.04-arm`). Branch protection on `main` must add it (owner).
+- `publish` still rebuilds the arm64 leg under QEMU, so the published arm64 layers are not
+  checked against the smoked candidate (no parity gate for arm64).
+
 ## Refinement Notes
 
 ### Research Findings
@@ -513,3 +528,9 @@ round 1 found the original `docker exec` plan had nothing to exec.
   flip, user_agents notice, arm64 risk recorded. Owner re-ruled the round-2 defaults on 2026-12-23:
   flip before the A/B confirmed (`httpx` is a no-rebuild opt-out); h2c suppression confirmed;
   arm64 smoke in CI required (US-002).
+
+### US-004 notes
+
+- `docs/impersonation.md` states the pre-flip default (`httpx`). US-005 must update its
+  "Default and opt-out" section (and README's bullet if needed) when it flips the default.
+- Its "Soak baseline" says "not yet recorded"; fill it in if US-007 records a slope.
