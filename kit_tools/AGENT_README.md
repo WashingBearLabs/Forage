@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.1 -->
 # AGENT_README.md
 
-> Last updated: 2026-09-24
+> Last updated: 2026-12-26
 > Updated by: Copilot (hardening session close-out)
 
 Navigation guide for AI assistants working in Forage. Forage is a single
@@ -76,7 +76,7 @@ listed below exists, and nothing is listed that doesn't.
       Read the hardening archived handoff before consumer or corpus work
 - [ ] Scan `docs/GOTCHAS.md`
 - [ ] Confirm the environment: `uv sync --extra dev --extra cpu --group spike && uv run pytest` (expect ALL green, zero
-      failures — the current count lives in `testing/TESTING_GUIDE.md`; 6921 collected
+      failures — the current count lives in `testing/TESTING_GUIDE.md`; 7324 collected
       on 2026-11-12, with no expected failures)
 
 **Flag anything that looks like:**

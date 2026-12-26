@@ -869,3 +869,68 @@ the implementing agent's own calls to the owner. Corrected in this PR:
 - Stale local branches safe to delete: `plan/browser-egress-spike`, `docs/vision-llm-web-proxy`,
   `docs/close-session-2026-12-01` (all merged). `~/.kit/worktrees/Forage-55adbc9f` holds only shared run
   artefacts.
+
+## 2026-12-25 → 2026-12-26 — Policy core planned and validated; `epic-forage-tls-impersonation` executed and merged (contract 1.8.0)
+
+**Duration:** one long session (two days, four context compactions)
+**Focus:** T4.1 planning, then the TLS impersonation epic end to end.
+
+### Accomplished
+
+- **T4.1 policy core planned and validated** (`epic-forage-policy-core`, five specs / eighteen stories): three
+  validate-epic rounds, criticals 15 → 0, every spec at worst 6. Merged as PR #59. TLS plan rebased and merged
+  as PR #60.
+- **TLS epic executed** (guarded worktree run, supervisor cron, keep-awake): 17 stories ran autonomously over
+  45 sessions. Retries: US-002 and US-005 timed out once each, and US-004 failed once on the worktree
+  `AUDIT_FINDINGS.md` gotcha. The owner approved curl_cffi, brotli and zstandard.
+- **US-007 thelab A/B by hand** (owner go-ahead, loopback ports 8031/8034/8035; image built from `4350219`):
+  content 18 → 30 of 48, controls 4/4, no URL worse. Hand count of real pages ~16 → ~25, using a stricter
+  navigation-only rule than 12-01. Soak slope 0.000 KiB per 1000 fetches. Three scorecard phrases fixed.
+  Thelab fully cleaned and the shared BuildKit cache left untouched.
+- **PR #61** (68 files): cleanup `749879a` untracked the force-added `SESSION_SCRATCH.md` and fixed the
+  SERVICE_MAP and README transport rows. Findings pass `f80bb7d`:
+  - one curl_cffi version policy, where a pre-release is below its own release;
+  - curl `TIMEOUT_MS` for every caller;
+  - `PROXY ""` and `NOPROXY "*"` beside `trust_env=False`;
+  - the shared `RAW_BODY_CAP_FACTOR` constant;
+  - structural asserts in place of wall-clock asserts;
+  - the smoke script's `temp_environ` helper;
+  - US-005's close criterion amended to the shipped behaviour.
+  Merged `0f86bba` after CI was green on a rerun (one `test_inline_scan_form` timing flake).
+- **`smoke-arm64` added** to `main`'s required status checks.
+- **Dependency security bump opened as PR #62** (pypdf 7.4.2, transformers 5.27.1, python-multipart 0.0.37,
+  urllib3, soupsieve, filelock, lxml-html-clean, setuptools). transformers ≥5.25 brings huggingface-hub v2 and
+  six new transitive packages; owner approval is requested in the PR. Corpus: 0 outcomes moved, and the
+  baseline now records the soft `cassette_versions_differ` warning.
+
+### Documentation Updated
+
+- [x] `kit_tools/specs/epic-forage-tls-impersonation.md`: completed, with a completion note
+- [x] `kit_tools/roadmap/MILESTONES.md` and `BACKLOG.md`: TLS epic completed
+- [x] `kit_tools/SYNOPSIS.md`: tests row, planned-next row (contract 1.8.0, policy-core next at 1.9.0)
+- [x] Test count 7308 → 7324 in `CLAUDE.md`, `TESTING_GUIDE.md`, `AGENT_README.md` (was 6921), `SYNOPSIS.md`
+- [x] `kit_tools/docs/GOTCHAS.md`: worktree-created `AUDIT_FINDINGS.md` un-skips corpus tests; curl_cffi sets
+      no total timeout on a streamed request
+- [x] In PR #61: SERVICE_MAP open-web row, README stage 5 and transport bullet, `docs/configuration.md`
+      boot-probe rule, `docs/scorecard.md` shipped-build A/B, `docs/impersonation.md` baseline slope
+- [x] Local `AUDIT_FINDINGS.md`: the run's findings merged; spec 4 and epic findings renumbered 035–055;
+      16 marked resolved
+
+### Decisions
+
+- Pre-release policy: one helper for boot and smoke. `0.17.0rc1` fails the `0.17.0` floor, `0.18.0b1` passes,
+  and a `+local` label is ignored.
+- AUDIT 2026-12-25-016 (pass `max_content_bytes` through to the transport) is deferred: the fix is in
+  `orchestrator.py`, a hashed source, so it rides with the next change that rotates anyway.
+- python-multipart's exact pin had no recorded reason, so it became a security floor.
+
+### Open / Next
+
+- Owner: approve and merge PR #62 (the new transitive packages from huggingface-hub v2).
+- Before the next release: one real-weights cold download under huggingface-hub v2 on thelab, and re-record
+  the cassettes under transformers 5.27 to clear `cassette_versions_differ`.
+- Execute `epic-forage-policy-core` (`/kit-tools:execute-epic forage-policy-core`), contract 1.9.0.
+- Owner: v1.5.0 release decision (contracts 1.6.0–1.8.0 unreleased); Poppy handoff (impersonate default,
+  trusted lists via `FORAGE_CONFIG_OVERLAY`).
+- `tests/test_inline_scan_form.py` has a wall-clock assert that flaked on CI; convert it to a structural one.
+- Owner (optional): add a dependency audit step to CI (AUDIT 2026-12-25-051).
