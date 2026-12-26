@@ -1791,6 +1791,23 @@ class TestSmokeFailoverRuns:
         assert "-p 8021:8020" in run
         assert '--name "${SMOKE_CONTAINER}-cuda-cpu"' in run
 
+    def test_the_default_run_expects_the_shipped_transport(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Assert the degraded /health contract")
+        assert "--expect-transport httpx" in run
+        assert "FORAGE_FETCH_TRANSPORT" not in run
+
+    def test_the_transport_run_boots_impersonate_on_its_own_port(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Transport run")
+        assert "-e FORAGE_FETCH_TRANSPORT=impersonate" in run
+        assert "--expect-transport impersonate" in run
+        assert "-p 8022:8020" in run
+        assert '--name "${SMOKE_CONTAINER}-impersonate"' in run
+        assert "--timeout-seconds" in run and "SMOKE_TIMEOUT_SECONDS" in run
+
     def test_run_3_requires_a_nonzero_exit_within_the_budget(
         self, jobs: dict[str, Any]
     ) -> None:
@@ -1823,6 +1840,7 @@ class TestSmokeFailoverRuns:
                 and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
             )
             assert "-cuda-cpu" in text and "-cuda-refuse" in text, marker
+            assert "-impersonate" in text, marker
 
 
 # ---------------------------------------------------------------------------

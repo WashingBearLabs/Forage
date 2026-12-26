@@ -132,6 +132,12 @@ import yaml
 from pydantic import ValidationError
 
 from pipeline.contract import CONTRACT_VERSION, DEGRADED_PROMPTGUARD_UNAVAILABLE
+from pipeline.fetch_transport import (
+    CURL_CFFI_FLOOR,
+    HTTPX,
+    IMPERSONATE,
+    version_at_least,
+)
 from retrieval_app import CAPABILITY_SEARCH_SANITIZATION, HealthResponse
 from scripts.export_contract import ANCHOR_PATH, render_anchor
 
@@ -325,12 +331,59 @@ def _json_object(
     return cast(dict[str, object], parsed)
 
 
+def _evaluate_fetch_transport(
+    health: HealthResponse, expect_transport: str | None
+) -> list[str]:
+    """Shape checks for the 1.8.0 transport fields, plus the optional expectation.
+
+    The vocabulary is open: a value other than the two known ones is accepted,
+    provided its version is null.
+    """
+    failures: list[str] = []
+    transport = health.fetch_transport
+    version = health.fetch_impersonation_version
+    if not transport:
+        failures.append("/health fetch_transport is empty")
+    if transport == IMPERSONATE:
+        if version is None:
+            failures.append(
+                f"/health fetch_transport is {IMPERSONATE!r} but "
+                "fetch_impersonation_version is null"
+            )
+        else:
+            try:
+                ok = version_at_least(version, CURL_CFFI_FLOOR)
+            except ValueError:
+                failures.append(
+                    f"/health fetch_impersonation_version {version!r} does not parse"
+                )
+            else:
+                if not ok:
+                    floor = ".".join(str(part) for part in CURL_CFFI_FLOOR)
+                    failures.append(
+                        f"/health fetch_impersonation_version {version!r} is below "
+                        f"the floor {floor}"
+                    )
+    elif version is not None:
+        failures.append(
+            f"/health fetch_transport is {transport!r} but "
+            f"fetch_impersonation_version is {version!r}, expected null"
+        )
+    if expect_transport is not None and transport != expect_transport:
+        failures.append(
+            f"/health fetch_transport is {transport!r}, expected "
+            f"{expect_transport!r} (--expect-transport)"
+        )
+    return failures
+
+
 def evaluate_health(
     response: HttpResponse,
     *,
     expect_status: ExpectStatus = EXPECTED_STATUS,
     expect_requested_device: str | None = None,
     expect_device: str | None = None,
+    expect_transport: str | None = None,
 ) -> list[str]:
     """Return every way *response* violates the ``/health`` contract.
 
@@ -342,6 +395,8 @@ def evaluate_health(
 
     *expect_requested_device* and *expect_device* are ``None`` when not asserted;
     ``"null"`` asserts that ``promptguard_device`` is JSON null.
+    *expect_transport* is ``None`` when not asserted; without it only the shape
+    of ``fetch_transport`` / ``fetch_impersonation_version`` is checked.
     """
     failures: list[str] = []
     excerpt = response.body[:_BODY_EXCERPT_CHARS]
@@ -443,6 +498,7 @@ def evaluate_health(
                 f"/health promptguard_device is {health.promptguard_device!r}, "
                 f"expected {wanted!r} (--expect-device)"
             )
+    failures.extend(_evaluate_fetch_transport(health, expect_transport))
     if health.contract_version != CONTRACT_VERSION:
         failures.append(
             f"/health contract_version is {health.contract_version!r}, but this "
@@ -630,6 +686,7 @@ def run_smoke(
     expect_status: ExpectStatus = EXPECTED_STATUS,
     expect_requested_device: str | None = None,
     expect_device: str | None = None,
+    expect_transport: str | None = None,
     anchor_path: Path = ANCHOR_PATH,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
@@ -666,6 +723,7 @@ def run_smoke(
         expect_status=expect_status,
         expect_requested_device=expect_requested_device,
         expect_device=expect_device,
+        expect_transport=expect_transport,
     )
 
     metrics = fetch(f"{base_url.rstrip('/')}/metrics")
@@ -767,6 +825,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--expect-transport",
+        choices=(IMPERSONATE, HTTPX),
+        default=None,
+        help=(
+            "Assert /health fetch_transport (default: not asserted; the shape "
+            "of fetch_transport and fetch_impersonation_version is always checked)."
+        ),
+    )
+    parser.add_argument(
         "--anchor",
         type=Path,
         default=ANCHOR_PATH,
@@ -788,6 +855,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     expect_status: ExpectStatus = args.expect_status
     expect_requested_device: str | None = args.expect_requested_device
     expect_device: str | None = args.expect_device
+    expect_transport: str | None = args.expect_transport
     anchor_path: Path = args.anchor
 
     failures = run_smoke(
@@ -795,6 +863,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         expect_status=expect_status,
         expect_requested_device=expect_requested_device,
         expect_device=expect_device,
+        expect_transport=expect_transport,
         anchor_path=anchor_path,
         timeout_seconds=timeout_seconds,
         poll_interval_seconds=poll_interval_seconds,

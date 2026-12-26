@@ -43,3 +43,7 @@
 
 [18:25] validate-implementation: feature-impersonated-transport — 0 critical, 2 warning, 11 info; logged 2026-12-25-013..025 in AUDIT_FINDINGS
 - Decision: 3 test_corpus_docs failures are environmental (worktree AUDIT_FINDINGS.md lacks the gitignored 2026-10-04 entries), not regressions
+
+[now] fetch-transport-surface US-001: /health fetch_transport + fetch_impersonation_version, contract 1.8.0, rotation 72 (ffe615f7)
+- Files: retrieval_app.py, pipeline/contract.py, contract_smoke.py, ci.yml, golden 1_8_0, docs
+- Decision: unpublished-window MINOR, no new GOVERNANCE ruling

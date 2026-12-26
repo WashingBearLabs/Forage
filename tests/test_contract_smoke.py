@@ -53,6 +53,7 @@ from pipeline.contract import (
     DEGRADED_PROMPTGUARD_UNAVAILABLE,
 )
 from pipeline.extraction_limits import extraction_settings_from_config
+from pipeline.fetch_transport import CURL_CFFI_FLOOR, HTTPX, IMPERSONATE
 from promptguard.classifier import DEFAULT_MODEL_ID, PromptGuardClassifier
 from retrieval_app import CAPABILITY_SEARCH_SANITIZATION, HealthResponse
 from scripts.export_contract import ANCHOR_PATH, CONTRACT_PATH, render_anchor
@@ -77,6 +78,8 @@ def _health_body(**overrides: object) -> str:
         "capabilities": {},
         "sanitizer_revision": _REVISION,
         "contract_version": CONTRACT_VERSION,
+        "fetch_transport": HTTPX,
+        "fetch_impersonation_version": None,
         # The smoke runs the image with no `-e` of any kind, so the container
         # it reads has no `VALKEY_URL` and reports the memory backend
         # (`feature-forage-cache-fallback` US-002/US-003).
@@ -174,6 +177,8 @@ class TestSingleSourceOfTruth:
             CONTRACT_VERSION,
             DEGRADED_PROMPTGUARD_UNAVAILABLE,
             CAPABILITY_SEARCH_SANITIZATION,
+            HTTPX,
+            IMPERSONATE,
         ),
     )
     def test_no_wire_value_is_restated_as_a_code_literal(self, wire_value: str) -> None:
@@ -1281,3 +1286,75 @@ class TestDeviceExpectations:
     def test_an_unknown_device_is_a_usage_error(self) -> None:
         with pytest.raises(SystemExit):
             contract_smoke.main(["--expect-device", "tpu"])
+
+
+class TestFetchTransportChecks:
+    """The 1.8.0 ``/health`` fields: shape always, an exact value on request."""
+
+    @staticmethod
+    def _failures(expect: str | None = None, **overrides: object) -> list[str]:
+        return contract_smoke.evaluate_health(
+            _health_response(**overrides), expect_transport=expect
+        )
+
+    @staticmethod
+    def _floor() -> str:
+        return ".".join(str(part) for part in CURL_CFFI_FLOOR)
+
+    def test_httpx_with_null_version_passes_without_an_expectation(self) -> None:
+        assert not [f for f in self._failures() if "fetch_" in f]
+
+    def test_impersonate_at_the_floor_passes_and_matches_the_expectation(self) -> None:
+        failures = self._failures(
+            IMPERSONATE,
+            fetch_transport=IMPERSONATE,
+            fetch_impersonation_version=self._floor(),
+        )
+        assert not [f for f in failures if "fetch_" in f]
+
+    def test_impersonate_above_the_floor_passes(self) -> None:
+        failures = self._failures(
+            fetch_transport=IMPERSONATE, fetch_impersonation_version="0.100.0"
+        )
+        assert not [f for f in failures if "fetch_" in f]
+
+    def test_impersonate_below_the_floor_fails(self) -> None:
+        failures = self._failures(
+            fetch_transport=IMPERSONATE, fetch_impersonation_version="0.16.9"
+        )
+        assert "below the floor" in _joined(failures)
+
+    def test_impersonate_with_null_version_fails(self) -> None:
+        failures = self._failures(fetch_transport=IMPERSONATE)
+        assert "fetch_impersonation_version is null" in _joined(failures)
+
+    def test_impersonate_with_an_unparseable_version_fails(self) -> None:
+        failures = self._failures(
+            fetch_transport=IMPERSONATE, fetch_impersonation_version="0.17.0rc1"
+        )
+        assert "does not parse" in _joined(failures)
+
+    def test_httpx_with_a_version_fails(self) -> None:
+        failures = self._failures(fetch_impersonation_version="0.17.0")
+        assert "expected null" in _joined(failures)
+
+    def test_an_unknown_transport_is_accepted_with_a_null_version(self) -> None:
+        failures = self._failures(fetch_transport="wreq")
+        assert not [f for f in failures if "fetch_" in f]
+
+    def test_an_unknown_transport_with_a_version_fails(self) -> None:
+        failures = self._failures(
+            fetch_transport="wreq", fetch_impersonation_version="1.0.0"
+        )
+        assert "expected null" in _joined(failures)
+
+    def test_an_empty_transport_fails(self) -> None:
+        assert "fetch_transport is empty" in _joined(self._failures(fetch_transport=""))
+
+    def test_the_expectation_fails_on_a_mismatch(self) -> None:
+        failures = self._failures(IMPERSONATE)
+        assert "--expect-transport" in _joined(failures)
+
+    def test_the_cli_accepts_only_the_two_known_transports(self) -> None:
+        with pytest.raises(SystemExit):
+            contract_smoke.main(["--expect-transport", "wreq"])

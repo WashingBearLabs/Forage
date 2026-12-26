@@ -3003,3 +3003,22 @@ an unrecognised challenge yields `[]`. Treat a non-2xx `upstream_status`, a non-
 unknown list member as "do not use as content". Non-2xx and flagged responses are no longer cached.
 `/metrics.retrieve` gains `upstream_non_2xx` and `challenge_flagged`. `/extract` is unchanged. No
 rotation: documentation only. Not replayed to Poppy.
+
+### The seventy-second rotation: `/health.fetch_transport` and contract 1.8.0 (`fetch-transport-surface` US-001)
+
+`eb595614…` → `ffe615f7…` (`ffe615f70ec3537d30f8cdc292655b295cf884ee2e859df8ba0833d69c6cfba9`).
+**Not a sanitization-behaviour change**: served text is unchanged. One hashed source moves:
+`pipeline/contract.py` (`CONTRACT_VERSION` `1.7.0` → `1.8.0` and the 1.8.0 change entry). No hashed
+input joins; `retrieval_app.py` and `models.py` are not hashed. A read-only whole-file reversal of
+`contract.py` against `HEAD` reproduces `eb595614…` under default, `config.yaml` and
+`bench/config.yaml`, and it is also the all-reverted control, since it is the only hashed file that
+moved. Old cache keys invalidate. `contract/openapi.yaml` and its anchor are regenerated
+(`2736d12a…`) and the four quoted copies updated. Not replayed to Poppy.
+
+### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
+
+Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`
+or `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when the transport is
+`impersonate`, otherwise null). A consumer that refuses only on a major mismatch activates
+unchanged at `1.8.0`. Poppy's `CoreRetrievalSettings` may show them; that is Poppy's call, and
+nothing was pushed. A consumer should tolerate a `fetch_transport` value it does not know.

@@ -183,7 +183,22 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
 
 ## Implementation Notes
 
-_Filled in during execution._
+**US-001.** Contract 1.8.0, MINOR (classified in GOVERNANCE, no new ruling). `sanitizer_revision`
+`eb595614…` → `ffe615f7…`; only `contract.py` moved, and its whole-file reversal reproduces
+`eb595614…` under default, `config.yaml` and `bench/config.yaml`.
+
+- Live `1.7.0` references updated: `CONTRACT_VERSION`, `contract/openapi.yaml` (regenerated), GOVERNANCE
+  (current version, window paragraph, 1.8.0 classification), README, `docs/releases.md`, CLAUDE.md
+  invariant 4 and the rotation paragraph, `docs/configuration.md` and API_GUIDE `/health` tables, and the
+  anchor hash quoted in API_GUIDE, CI_CD, DEPLOYMENT and SERVICE_MAP.
+- Historical `1.7.0` references left: the 1.7.0 entry and classification, `fetch-outcome` notes and
+  rotations, `tests/golden/contract_1_7_0.json`, `docs/scorecard.md` (baseline record), SYNOPSIS,
+  PRODUCT_VISION, SESSION_LOG, DECISIONS, MILESTONES, archived specs. `MIN_CONTRACT` in
+  `scripts/retrieval_scorecard.py` stays 1.7.0 (a minimum).
+- CI: the default smoke run passes `--expect-transport httpx`; a new "Transport run" step boots
+  `FORAGE_FETCH_TRANSPORT=impersonate` on port 8022 and expects `impersonate`. Spec 4's flip swaps them.
+- `contract_smoke.py` uses `version_at_least` (which wraps the tuple parser) with `CURL_CFFI_FLOOR`.
+- The lifespan-free `/health` test lives in `tests/test_app.py` because the `client` fixture is defined there.
 
 ## Refinement Notes
 

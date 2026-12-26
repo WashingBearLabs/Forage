@@ -394,6 +394,25 @@ def _resolved_sanitizer_revision(state: State) -> str:
     return derive_sanitizer_revision(config) if config is not None else "unknown"
 
 
+def _resolved_fetch_transport(state: State) -> tuple[str, str | None]:
+    """Read the boot-resolved fetch transport and its probed library version.
+
+    The lifespan publishes ``fetch_transport_state`` once; nothing re-resolves
+    per request. A lifespan-free app (``httpx.ASGITransport``) carries the
+    module-level fallback state built from the default settings, with a null
+    version because no boot probe ran. A missing or malformed state falls back
+    the same way, so this is total.
+    """
+    published: object = getattr(state, "fetch_transport_state", None)
+    if isinstance(published, FetchTransportState):
+        return published.transport, published.version
+    settings: object = getattr(state, "retrieve_settings", None)
+    transport = getattr(settings, "fetch_transport", None)
+    if isinstance(transport, str) and transport:
+        return transport, None
+    return retrieve_settings_from_config({}).fetch_transport, None
+
+
 def _resolved_promptguard_model(state: State) -> str:
     """Read the boot selection; lifespan-free transports use the default id."""
     model_id: str = getattr(state, "promptguard_model", DEFAULT_MODEL_ID)
@@ -642,6 +661,33 @@ class HealthResponse(BaseModel):
     )
     sanitizer_revision: str
     contract_version: str
+    fetch_transport: str = Field(
+        description=(
+            "The fetch transport this start resolved and loaded, always "
+            "present: 'impersonate' or 'httpx' today. An open vocabulary: a "
+            "consumer reads the values it knows and tolerates the rest, so a "
+            "future transport is an additive MINOR change. Added in contract "
+            "1.8.0."
+        )
+    )
+    fetch_impersonation_version: str | None = Field(
+        description=(
+            "The curl_cffi version read at boot by the transport probe, when "
+            "fetch_transport is 'impersonate'; it identifies the bundled "
+            "native stack (libcurl, BoringSSL, Brotli, zstd, nghttp2) for "
+            "update tracking. Null when the transport is 'httpx', and null in "
+            "a lifespan-free app that never ran the boot probe; under a real "
+            "boot it is non-null exactly when the transport is "
+            "'impersonate'. Version only, never paths or build flags. "
+            "Publishing it is a deliberate disclosure, following "
+            "promptguard_model and sanitizer_revision: /health is "
+            "unauthenticated, but the impersonated fingerprint is already "
+            "visible to every site Forage fetches through its TLS and HTTP/2 "
+            "handshake, so the version adds little, and operability outweighs "
+            "the marginal help to an attacker who can already reach this "
+            "service. Added in contract 1.8.0."
+        )
+    )
     cache_backend: CacheBackend = Field(
         description=(
             "Which storage the content cache selected at start: 'valkey' when "
@@ -2363,6 +2409,9 @@ async def health(request: Request) -> HealthResponse:
     ):
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
 
+    fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
+        request.app.state
+    )
     return HealthResponse(
         status="degraded" if degraded_reasons else "healthy",
         promptguard_loaded=classifier_loaded,
@@ -2373,6 +2422,8 @@ async def health(request: Request) -> HealthResponse:
         capabilities=capabilities,
         sanitizer_revision=sanitizer_revision,
         contract_version=CONTRACT_VERSION,
+        fetch_transport=fetch_transport,
+        fetch_impersonation_version=fetch_impersonation_version,
         cache_backend=cache_backend,
         search_providers=[
             provider.name for provider in _resolved_search_providers(request.app.state)

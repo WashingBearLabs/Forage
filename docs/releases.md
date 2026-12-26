@@ -12,7 +12,11 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-Contract **1.7.0** (MINOR, additive; carries 1.6.0 too), awaiting the next image tag:
+Contract **1.8.0** (MINOR, additive; carries 1.6.0 and 1.7.0 too), awaiting the next image tag:
+
+- `GET /health` gains `fetch_transport` (always present, an open vocabulary: `impersonate` or
+  `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when the transport is
+  `impersonate`, else null). The shipped default transport is still `httpx`.
 
 - `POST /retrieve` responses gain `upstream_status` (the final upstream HTTP status) and
   `challenge_signals` (closed list: `challenge_header`, `challenge_marker`), on every fetched
