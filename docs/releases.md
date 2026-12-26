@@ -551,7 +551,7 @@ versions" above for what each tag serves.
 ## What has to be green first
 
 `publish` declares `needs: [lint, typecheck, test, build-amd64, secret-grep,
-smoke]` — every other job in the workflow. This is the reason all of them live
+smoke, smoke-arm64]` — every other job in the workflow. This is the reason all of them live
 in one file: `needs:` cannot span workflow files, so a split would turn the
 release gates into wishful thinking.
 
@@ -925,11 +925,14 @@ in [`docs/bootstrap-notes.md`](bootstrap-notes.md)) ended at the US-008 public
 flip, and the settings were applied then; this section was simply not updated
 with them.
 
+`smoke-arm64` joined the `publish` gates after that measurement: it has to be added
+to branch protection by the owner.
+
 On `main`:
 
 | Setting | Value |
 |---|---|
-| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` — the six `publish` hangs off |
+| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke`, `smoke-arm64` — the seven `publish` hangs off |
 | Pull request required | yes (`required_approving_review_count: 0` — a solo maintainer cannot approve their own PR) |
 | Force pushes / deletions | blocked |
 | Strict (up-to-date before merge) | off |

@@ -481,6 +481,15 @@ flagged and skip the cache. That is true of every marker. The cost is a flag and
 by admission; sanitization is not affected. `sanitizer_revision` measured unchanged at
 `ffe615f7…` under default, `config.yaml` and `bench/config.yaml`.
 
+### US-002 notes
+
+- `transport_smoke.py` was run by hand in a `python:3.13-slim` arm64 Linux container with
+  curl_cffi 0.17.1: all 17 tokens were `ok:`. It was not run against a built Forage image, and
+  neither CI job has run yet.
+- New gate `smoke-arm64` (`ubuntu-24.04-arm`). Branch protection on `main` must add it (owner).
+- `publish` still rebuilds the arm64 leg under QEMU, so the published arm64 layers are not
+  checked against the smoked candidate (no parity gate for arm64).
+
 ## Refinement Notes
 
 ### Research Findings

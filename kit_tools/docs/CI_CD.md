@@ -150,7 +150,7 @@ measurement run; "cold" means an empty GHA build cache.
 | `build-amd64` | reproducible amd64 image, saved as artifact | yes, required check | none | not a `searxng-v*` tag | 45 min | 1m39s (3m00s cold) |
 | `secret-grep` | grep the image's layer history for secrets | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 47 s |
 | `smoke` | run the candidate image, verify `/health`, `/metrics`, in-image contract | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 1m11s |
-| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all six gates | `lint, typecheck, test, build-amd64, secret-grep, smoke` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
+| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all seven gates | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
 | `searxng-build` | companion image (amd64), saved as artifact | gates `searxng-publish` | none | not a `v*` tag | 20 min | seconds (no `RUN` steps) |
 | `searxng-smoke` | `searxng_smoke.py` hermetic phases, plus advisory live probe | gates `searxng-publish` | `searxng-build` | not a `v*` tag | 30 min | not measured |
 | `searxng-publish` | multi-arch push of the companion image, layer parity | consumer | `test, searxng-build, searxng-smoke` | `push` of a `searxng-v*` tag | 30 min | not measured |
@@ -296,7 +296,7 @@ asset or the image's own copy.
 **Runs when:** `github.event_name == 'push'` and the ref is `refs/heads/main` or starts with
 `refs/tags/v`. Never on a PR, never on a `searxng-v*` tag.
 
-**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke]` — every gate
+**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64]` — every gate
 in the file at once. A tag pushed onto a red tree runs the gates, they fail, and this job
 never starts. Job permissions are `contents: write` and `packages: write`; the login is
 `docker/login-action` to `ghcr.io` with `secrets.GITHUB_TOKEN`.
