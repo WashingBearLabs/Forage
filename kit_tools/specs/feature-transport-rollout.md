@@ -81,23 +81,23 @@ cached through `/retrieve`.
 - `stage5_url_audit.py` is not hashed: confirm `sanitizer_revision` is unchanged.
 
 **Acceptance Criteria:**
-- [ ] `_CHALLENGE_MARKERS` supports all-of tuples; the AWS group `(b"/__challenge_",
+- [x] `_CHALLENGE_MARKERS` supports all-of tuples; the AWS group `(b"/__challenge_",
       b"/challenge.js")` and the two Akamai ids are added, each with a one-line vendor comment;
       `id="challenge-container"` is not added
-- [ ] `detect_challenge(cf_challenge=False, waf_challenge=False, body=<fixture>)` returns
+- [x] `detect_challenge(cf_challenge=False, waf_challenge=False, body=<fixture>)` returns
       `("challenge_marker",)` for the AWS fixture and for each Akamai fixture
-- [ ] Negatives return `()`: a page with only `/__challenge_` in prose, a page with only
+- [x] Negatives return `()`: a page with only `/__challenge_` in prose, a page with only
       `/challenge.js`, a page whose prose says "verify you're not a robot", a page mentioning
       "Akamai"
-- [ ] A marker beyond the 64 KiB window is not matched, for the new markers
-- [ ] Through `/retrieve`, a 202 response carrying the AWS group is served with
+- [x] A marker beyond the 64 KiB window is not matched, for the new markers
+- [x] Through `/retrieve`, a 202 response carrying the AWS group is served with
       `challenge_signals` and not cached (modelled on the test at `tests/test_orchestrator.py`
       ~7818)
-- [ ] `sanitizer_revision` is unchanged (measured)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] `sanitizer_revision` is unchanged (measured)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-002: Real-curl transport smoke in the CI `smoke` job
 
