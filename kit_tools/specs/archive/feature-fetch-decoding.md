@@ -1,7 +1,7 @@
 <!-- Template Version: 2.6.0 -->
 ---
 feature: fetch-decoding
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T2.2 — Forage hardening (bounded decoding for every fetched byte)"
@@ -11,7 +11,8 @@ epic: forage-tls-impersonation
 epic_seq: 1
 epic_final: false
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Feature Spec: Fetch Decoding — One Bounded Decoder, Per-Caller Encodings, Brotli and zstd
