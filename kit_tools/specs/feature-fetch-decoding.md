@@ -226,24 +226,24 @@ accepted at exactly the stated bounds, with the largest single call's output ass
 - Build every fixture in-test with `brotli.compress`; commit no binaries.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` decodes `br` when `"br"` is in `accepted_encodings`, using the
+- [x] `read_bounded_stream` decodes `br` when `"br"` is in `accepted_encodings`, using the
       limit, authoritative total check, drain loop and `is_finished()` rule above
-- [ ] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
+- [x] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
       ≥ 1000 × raw, raw ≤ `4 × max_bytes`) raises `BodyTooLarge`, with the largest single call's
       output at most `limit + BROTLI_CALL_SLACK` (recorded via the fakes pattern)
-- [ ] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
+- [x] Tests: a truncated stream, trailing data and an empty (zero-byte) body each raise
       `MalformedBody`; a stream reaching the cap with input still pending raises `BodyTooLarge`
-- [ ] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
+- [x] Tests: a stream fed in 7-byte chunks decodes completely, and a body of at least 6 MiB
       decoded, compressed at least 20× (the test asserts the ratio as a precondition, since a
       low-ratio fixture does not reproduce the failure), decodes completely when fed in 4 KiB,
       16 KiB and 64 KiB chunks (the per-chunk drain)
-- [ ] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
-- [ ] ` BR ` (padded, mixed case) decodes
-- [ ] Implementation Notes record the measured per-call overshoot and the native-window statement
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The live-buffer test bound for Brotli is `max_bytes + 1 + BROTLI_CALL_SLACK`
+- [x] ` BR ` (padded, mixed case) decodes
+- [x] Implementation Notes record the measured per-call overshoot and the native-window statement
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-004: zstd decoding with an 8 MiB window cap
 
