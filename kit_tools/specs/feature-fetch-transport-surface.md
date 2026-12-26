@@ -124,31 +124,31 @@ the smoke's new check passes and fails correctly in `tests/test_contract_smoke.p
   them (Poppy's call; nothing pushed).
 
 **Acceptance Criteria:**
-- [ ] `/health` includes `fetch_transport` (always) and `fetch_impersonation_version` (string for
+- [x] `/health` includes `fetch_transport` (always) and `fetch_impersonation_version` (string for
       `impersonate`, null for `httpx`), read via `_resolved_fetch_transport`; tests cover both
       transports with the lifespan and the lifespan-free default
-- [ ] With `FORAGE_FETCH_TRANSPORT` overriding config, `fetch_transport` reports the overridden
+- [x] With `FORAGE_FETCH_TRANSPORT` overriding config, `fetch_transport` reports the overridden
       value
-- [ ] The weights-free degraded app still reports both fields
-- [ ] The field descriptions state the open vocabulary and the deliberate version disclosure
-- [ ] `CONTRACT_VERSION` is `1.8.0` with a change entry that names both fields, pinned by a test in
+- [x] The weights-free degraded app still reports both fields
+- [x] The field descriptions state the open vocabulary and the deliberate version disclosure
+- [x] `CONTRACT_VERSION` is `1.8.0` with a change entry that names both fields, pinned by a test in
       the style of the 1.5.0/1.7.0 change-entry pins; GOVERNANCE classifies it as MINOR and updates
       the version line and the unpublished-window paragraph
-- [ ] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
-- [ ] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
+- [x] `tests/golden/contract_1_8_0.json` exists, and no older golden changed
+- [x] `contract/openapi.yaml`, its anchor and `tests/fixtures/contract/unregenerated_openapi.yaml`
       are regenerated; `tests/test_contract_export.py` and `tests/test_governance_docs.py` pass
-- [ ] Every live `1.7.0` reference is updated (README, releases, the four anchor pages, field
+- [x] Every live `1.7.0` reference is updated (README, releases, the four anchor pages, field
       tables, CLAUDE.md invariant 4); Implementation Notes list live and historical hits
-- [ ] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
+- [x] `contract_smoke.py` gains `--expect-transport` and shape checks using imported constants;
       `tests/test_contract_smoke.py` covers pass and each failure; the CI smoke passes
       `--expect-transport httpx` and a second run boots with `FORAGE_FETCH_TRANSPORT=impersonate`
       and `--expect-transport impersonate`, both pinned in `tests/test_ci_workflow.py`
-- [ ] The `sanitizer_revision` rotation is measured and recorded in all three places
-- [ ] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The `sanitizer_revision` rotation is measured and recorded in all three places
+- [x] A Poppy consumer note is recorded in `docs/bootstrap-notes.md`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ## Edge Cases
 
