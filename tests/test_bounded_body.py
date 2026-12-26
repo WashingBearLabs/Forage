@@ -1,15 +1,19 @@
 """Hermetic bounded decoding tests; no provider, network, or real waits."""
 
 import gzip
+import os
 import zlib
 from collections.abc import AsyncIterator
 from unittest.mock import patch
 
+import brotli
 import httpx
 import pytest
 
 from pipeline import bounded_body
 from pipeline.bounded_body import (
+    BROTLI_CALL_LIMIT,
+    BROTLI_CALL_SLACK,
     HTTPX_ENCODINGS,
     IMPERSONATE_ENCODINGS,
     BodyTooLarge,
@@ -22,6 +26,7 @@ from tests.fakes import (
     ChunkStream,
     RecordingDecompressor,
     make_response,
+    record_brotli_decompressors,
     record_decoded_buffers,
     record_decompressors,
 )
@@ -428,12 +433,13 @@ async def _read_stream(
     max_bytes: int = 100,
     accepted: frozenset[str] = HTTPX_ENCODINGS,
     pulled: list[bytes] | None = None,
+    chunk_size: int = 7,
 ) -> bytes:
     """Drive the core from a bare async generator: no httpx response involved."""
 
     async def chunks() -> AsyncIterator[bytes]:
-        for start in range(0, len(raw), 7):
-            chunk = raw[start : start + 7]
+        for start in range(0, len(raw), chunk_size):
+            chunk = raw[start : start + chunk_size]
             if pulled is not None:
                 pulled.append(chunk)
             yield chunk
@@ -514,3 +520,92 @@ def test_decoding_libraries_import_and_factories_build() -> None:
         bounded_body._zstd_decompressobj(),
         type(zstandard.ZstdDecompressor().decompressobj()),
     )
+
+
+_BR = IMPERSONATE_ENCODINGS
+
+
+async def _read_br(raw: bytes, *, max_bytes: int = 100, chunk_size: int = 7) -> bytes:
+    return await _read_stream(
+        raw,
+        encoding="br",
+        accepted=_BR,
+        max_bytes=max_bytes,
+        chunk_size=chunk_size,
+    )
+
+
+async def test_brotli_accepts_the_exact_cap_and_refuses_one_byte_over() -> None:
+    body = b"x" * 100
+    assert await _read_br(brotli.compress(body)) == body
+    with pytest.raises(BodyTooLarge):
+        await _read_br(brotli.compress(body + b"x"))
+
+
+async def test_brotli_bomb_is_refused_with_bounded_calls() -> None:
+    cap = 1_048_576
+    raw = brotli.compress(b"\0" * (64 * 1024 * 1024))
+    assert len(raw) <= 4 * cap
+    assert 1000 * len(raw) <= 64 * 1024 * 1024
+    with record_brotli_decompressors() as recording, pytest.raises(BodyTooLarge):
+        await _read_br(raw, max_bytes=cap, chunk_size=16 * 1024)
+    assert recording.largest_output <= BROTLI_CALL_LIMIT + BROTLI_CALL_SLACK
+
+
+@pytest.mark.parametrize("shape", ["truncated", "trailing", "empty"])
+async def test_brotli_requires_exactly_one_complete_stream(shape: str) -> None:
+    raw = brotli.compress(b"{}" * 20)
+    raw = {"truncated": raw[:-1], "trailing": raw + b"trailing", "empty": b""}[shape]
+    with pytest.raises(MalformedBody):
+        await _read_br(raw)
+
+
+async def test_brotli_garbage_is_malformed() -> None:
+    with pytest.raises(MalformedBody):
+        await _read_br(os.urandom(64) + b"\xff" * 64)
+
+
+async def test_brotli_reaching_the_cap_with_input_pending_is_too_large() -> None:
+    raw = brotli.compress(b"a" * 5000)
+    with pytest.raises(BodyTooLarge):
+        await _read_br(raw, max_bytes=100, chunk_size=1)
+
+
+async def test_brotli_one_byte_chunks_decode_completely() -> None:
+    body = bytes(range(256)) * 4
+    assert await _read_br(brotli.compress(body), max_bytes=2000, chunk_size=7) == body
+
+
+@pytest.mark.parametrize("chunk_size", [4096, 16384, 65536])
+async def test_brotli_large_high_ratio_page_decodes_across_chunks(
+    chunk_size: int,
+) -> None:
+    unit = os.urandom(512) + b"<p>forage</p>" * 200
+    body = (unit * (6 * 1024 * 1024 // len(unit) + 1))[: 6 * 1024 * 1024 + 123]
+    raw = brotli.compress(body)
+    assert len(body) >= 6 * 1024 * 1024
+    assert len(body) >= 20 * len(raw)
+    assert await _read_br(raw, max_bytes=len(body), chunk_size=chunk_size) == body
+
+
+async def test_brotli_encoding_header_is_padded_and_case_insensitive() -> None:
+    body = b"hello"
+    result = await _read_stream(
+        brotli.compress(body), encoding=" BR ", accepted=_BR, max_bytes=100
+    )
+    assert result == body
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+async def test_brotli_live_buffers_stay_within_the_slack_bound(extra: int) -> None:
+    cap = 1_048_576
+    body = b"x" * (cap + extra)
+    raw = brotli.compress(body)
+    with record_decoded_buffers() as live:
+        if extra:
+            with pytest.raises(BodyTooLarge):
+                await _read_br(raw, max_bytes=cap, chunk_size=4096)
+        else:
+            assert await _read_br(raw, max_bytes=cap, chunk_size=4096) == body
+    assert live.accumulation_peak <= cap + 1 + BROTLI_CALL_SLACK
+    assert live.return_peak <= cap + 1 + BROTLI_CALL_SLACK

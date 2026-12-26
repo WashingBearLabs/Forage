@@ -16,6 +16,13 @@ _decompressobj = zlib.decompressobj
 ZSTD_MAX_WINDOW = 8 * 1024 * 1024
 
 
+# Brotli's ``output_buffer_limit`` is soft: brotli 1.2.1 returned 32,752 bytes for
+# limits of 1, 100 and 4096, 98,272 for 64 KiB, and about 2 MiB for 1 MiB. The
+# accumulated-total check after every call is the authoritative bound; this is the
+# library-granularity allowance a single call may exceed its limit by.
+BROTLI_CALL_SLACK = 128 * 1024
+BROTLI_CALL_LIMIT = 64 * 1024
+
 # Seams for the Brotli and zstd decoders, as ``_decompressobj`` is for zlib.
 _brotli_decompressor = brotli.Decompressor
 
@@ -125,6 +132,52 @@ class _BoundedDecoder(_BufferedDecoder):
             data = tail
 
 
+class _BrotliDecoder(_BufferedDecoder):
+    """Brotli under the decoded cap.
+
+    Native window memory (up to 16 MiB by format) is bounded by the format and
+    incurred once per fetch; fetches are single-flight (``fetch_concurrency: 1``).
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        super().__init__(max_bytes)
+        self.decoder = _brotli_decompressor()
+
+    @property
+    def complete(self) -> bool:
+        # A truncated Brotli stream is silent; only is_finished() proves the end.
+        return self.decoder.is_finished()
+
+    def _call(self, data: bytes) -> int:
+        limit = max(1, min(self.max_bytes + 1 - self.body.tell(), BROTLI_CALL_LIMIT))
+        try:
+            output = self.decoder.process(data, output_buffer_limit=limit)
+        except brotli.error:
+            raise MalformedBody() from None
+        size = len(output)
+        try:
+            # The limit is soft, so this accumulated check is the real bound.
+            if self.body.tell() + size > self.max_bytes:
+                raise BodyTooLarge()
+            self.body.write(output)
+        finally:
+            del output
+        return size
+
+    def feed(self, data: bytes | bytearray) -> None:
+        if self.decoder.is_finished():
+            raise MalformedBody()
+        produced = self._call(bytes(data))
+        # Drain before any new input: after a limited call the decoder refuses
+        # input until it has been called with none and returned nothing.
+        while not self.decoder.is_finished():
+            if not produced:
+                if self.decoder.can_accept_more_data():
+                    return
+                raise MalformedBody()
+            produced = self._call(b"")
+
+
 def read_bounded_body(
     response: httpx.Response, *, max_bytes: int
 ) -> Coroutine[Any, Any, bytes]:
@@ -169,13 +222,13 @@ async def read_bounded_stream(
     ):
         raise BodyTooLarge()
 
-    decoder: _BufferedDecoder | None = (
-        _BoundedDecoder(
+    decoder: _BufferedDecoder | None = None
+    if encoding == "br":
+        decoder = _BrotliDecoder(max_bytes)
+    elif compressed:
+        decoder = _BoundedDecoder(
             zlib.MAX_WBITS | 16 if encoding == "gzip" else zlib.MAX_WBITS, max_bytes
         )
-        if compressed
-        else None
-    )
     # Raw deflate can share a valid zlib header and fail the wrapped interpretation
     # only after emitting output. Keep a raw-budget-bounded replay until it is
     # validated, rather than letting transport chunk boundaries choose the format.

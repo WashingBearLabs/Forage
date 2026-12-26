@@ -402,6 +402,20 @@ in-test, each get the specified verdict, with the largest single call's output a
   reads `decoder.complete` instead of `decoder.decoder.eof`. `sanitizer_revision` is unchanged
   (`bounded_body.py` is not a hashed source).
 
+### US-003
+
+- `_BrotliDecoder` (subclass of `_BufferedDecoder`, owns `body`) is dispatched for `br`; each call
+  passes `limit = max(1, min(remaining + 1, 64 KiB))`, the accumulated total is checked after every
+  call, and the decoder is drained with `process(b"")` after each chunk before the next is fed.
+  Completeness is `is_finished()`; any `brotli.error` is `MalformedBody`.
+- Measured per-call overshoot on brotli 1.2.1: limit 1 returns 32,752 bytes; limit 64 KiB returns
+  98,272 (34,736 over); limit 1 MiB returns 2,064,288. With the 64 KiB limit used here the largest
+  call is 98,272, well inside `BROTLI_CALL_SLACK` (128 KiB) over the limit.
+- Native window memory (up to 16 MiB by format) is bounded by the format and incurred once per
+  fetch; fetches are single-flight (`fetch_concurrency: 1`). Not proven by `tracemalloc`, which
+  cannot see it; the `body` buffer is covered by `record_decoded_buffers`.
+- `sanitizer_revision` unchanged (`bounded_body.py` is not a hashed source).
+
 ## Refinement Notes
 
 ### Research Findings
