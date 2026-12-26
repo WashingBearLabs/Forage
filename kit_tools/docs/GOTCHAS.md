@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-25
-> Updated by: Claude (transport-rollout US-006: impersonation gotchas)
+> Last updated: 2026-12-26
+> Updated by: Claude (close-session 2026-12-26: worktree AUDIT_FINDINGS, curl_cffi stream timeout)
 
 ## Overview
 
@@ -149,6 +149,13 @@ merge — the findings existed nowhere else. The re-derivation tests in `tests/t
 skip in CI (file absent) but run in the owner's checkout, which is how the loss surfaced. Before
 tearing down an execution worktree, copy any gitignored working records it wrote (audit findings,
 scratch notes) back into the main checkout.
+
+The reverse also bites (TLS epic, 2026-12-25): a validation pass in a worktree **creates** a fresh
+`AUDIT_FINDINGS.md` from the template, which makes those corpus tests run there and fail (no
+`2026-10-04-*` entries). That is not a regression; move the worktree copy aside before judging the
+suite, and merge its blocks into the main copy by hand (renumber: runs reuse IDs). Run agents have
+also force-added the gitignored `kit_tools/SESSION_SCRATCH.md` on an epic branch; check the PR diff
+for it before merging.
 
 ### The Prompt Guard tokenizers pack ~5 characters per token — author `windows_min` with margin
 
@@ -346,6 +353,14 @@ body**, so abandoning a redirect that carries 300 MiB would download it. A hop e
 would hold the admission slot, so `session.close()` is shielded and bounded by
 `CLOSE_BOUND_SECONDS` (5 s); an abandoned close task is kept referenced until it finishes.
 Recheck on every upgrade (`docs/impersonation.md`).
+
+### curl_cffi sets no total timeout on a streamed request
+
+With `stream=True`, curl_cffi's `timeout=` becomes only a connect timeout plus a 1 byte/s
+low-speed floor, so a slow drip never ends on its own. `_ImpersonateOpener` therefore sets
+`CurlOpt.TIMEOUT_MS` in `curl_options`, which curl_cffi applies **after** its own options, so it
+wins. `CONNECTTIMEOUT` is whole seconds and `0` means libcurl's 300 s default, hence the
+round-up-never-zero (`TIMEOUT_MS` likewise). A curl timeout (code 28) maps to `fetch_timeout`.
 
 ### A cache read bound depends on binary replies, not a client keyword alone
 

@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # BACKLOG.md
 
-> Last updated: 2026-12-25
+> Last updated: 2026-12-26
 > Updated by: Claude (plan-epic: forage-policy-core)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
@@ -34,7 +34,7 @@ live in `MILESTONES.md` instead.
   - [feature-spike-browser-control.md](../specs/archive/feature-spike-browser-control.md) — 6 stories (4 × P1, 2 × P2; depends on: spike-egress-containment)
   - Deletion step (findings: [docs/spikes/browser-egress.md](../../docs/spikes/browser-egress.md)): the T4.4 epic deletes `spikes/`, `tests/spike_browser_egress/` and the `spike` dependency group, and restores the documented sync commands.
 
-## Forage TLS Impersonation (Planned 2026-12-01)
+## Forage TLS Impersonation (Completed 2026-12-26, PR #61; unreleased)
 - [Epic Overview](../specs/epic-forage-tls-impersonation.md) — `/retrieve` fetches with Chrome's TLS/HTTP2 fingerprint (curl_cffi ≥ 0.17.0, on by default, `httpx` opt-out) behind a transport seam that keeps every SSRF/redirect/bounds rule; Forage decodes Brotli and zstd itself (libcurl decoding off); `/health` reports the transport (contract 1.8.0); two challenge-marker gaps; real-curl CI smoke; runbook; `[HUMAN]` thelab A/B. Depends on web fidelity merging first
   - [feature-fetch-decoding.md](../specs/feature-fetch-decoding.md) — 4 stories (4 × P1)
   - [feature-impersonated-transport.md](../specs/feature-impersonated-transport.md) — 6 stories (6 × P1; depends on: fetch-decoding)

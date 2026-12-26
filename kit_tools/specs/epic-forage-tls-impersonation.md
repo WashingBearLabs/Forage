@@ -1,11 +1,11 @@
 <!-- Template Version: 2.1.0 -->
 ---
 epic: forage-tls-impersonation
-status: active
+status: completed
 vision_ref: "T2.2 — Forage hardening (fetch fidelity: reach the page a browser reaches)"
 depends_on_epic: forage-web-fidelity
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-26
 ---
 
 # Epic: TLS Impersonation — Fetch Pages With a Browser's Handshake, Keep Every Bound
@@ -14,6 +14,14 @@ updated: 2026-12-01
 > `docs/scorecard.md` (on `epic/forage-web-fidelity`, `f4123e2`). Landscape research the same day
 > changed the design (see "Research that shaped this epic"). Validate with
 > `/kit-tools:validate-epic` before executing.
+
+> **Completed 2026-12-26, merged as PR #61 (`0f86bba`); contract 1.8.0, unreleased.** Executed
+> guarded in a worktree: 18/18 stories (US-007, the thelab A/B, done by hand with the owner's
+> go-ahead: content 18 → 30 of 48 on the shipped build, no URL worse, soak slope 0.000 KiB per
+> 1000 fetches; `docs/scorecard.md`). Pre-merge findings pass `f80bb7d` (one pre-release-strict
+> version policy, curl `TIMEOUT_MS`, `PROXY`/`NOPROXY`, `RAW_BODY_CAP_FACTOR`). `smoke-arm64` is a
+> required check on `main`. Deferred: passing `max_content_bytes` through to the transport
+> (AUDIT 2026-12-25-016; `orchestrator.py` is hashed).
 
 ## Goal
 
