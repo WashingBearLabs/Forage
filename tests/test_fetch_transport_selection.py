@@ -72,8 +72,8 @@ def test_the_shipped_default_is_impersonate() -> None:
 @pytest.mark.parametrize(
     ("config", "env", "expected"),
     [
-        ({}, None, ("httpx", "default")),
-        ({"retrieve": {}}, None, ("httpx", "default")),
+        ({}, None, ("impersonate", "default")),
+        ({"retrieve": {}}, None, ("impersonate", "default")),
         (_retrieve_config("httpx"), None, ("httpx", "config")),
         (_retrieve_config("impersonate"), None, ("impersonate", "config")),
         ({}, "impersonate", ("impersonate", "env")),
@@ -171,7 +171,10 @@ def test_the_module_level_fallback_app_builds_with_impersonate() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "httpx default None httpx default"
+    assert (
+        result.stdout.strip().splitlines()[-1]
+        == "impersonate default None impersonate default"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +348,7 @@ async def _booted(
 @pytest.mark.parametrize(
     ("config", "env", "transport", "source"),
     [
-        ({}, None, "httpx", "default"),
+        ({}, None, "impersonate", "default"),
         (_retrieve_config("httpx"), None, "httpx", "config"),
         ({}, "httpx", "httpx", "env"),
         (_retrieve_config("impersonate"), None, "impersonate", "config"),
@@ -443,7 +446,7 @@ async def test_boot_says_the_user_agent_pool_is_ignored(
 @pytest.mark.parametrize(
     ("config", "env", "expected_type"),
     [
-        ({}, None, HttpxTransport),
+        ({}, None, ImpersonateTransport),
         (_retrieve_config("httpx"), None, HttpxTransport),
         (_retrieve_config("impersonate"), None, ImpersonateTransport),
         ({}, "impersonate", ImpersonateTransport),

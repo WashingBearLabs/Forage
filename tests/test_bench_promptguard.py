@@ -936,8 +936,11 @@ def test_benchmark_config_is_full_valid_reference_copy() -> None:
     shipped: dict[str, Any] = yaml.safe_load((ROOT / "config.yaml").read_text())
     assert config.keys() == shipped.keys()
     assert {key for key in config if config[key] != shipped[key]} == {
-        "extract_route_enabled"
+        "extract_route_enabled",
+        "retrieve",
     }
+    # Benchmarks stay on `httpx`; nothing else in the block may differ.
+    assert config["retrieve"] == {**shipped["retrieve"], "fetch_transport": "httpx"}
     assert extraction_settings_from_config(config).route_enabled is True
     cache_settings_from_config(config)
     brave_settings_from_config(config)

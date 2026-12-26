@@ -282,9 +282,9 @@ async def test_health_healthy_when_classifier_loaded_and_cache_connected(
 async def test_health_reports_the_transport_with_no_probed_version_without_a_lifespan(
     client: httpx.AsyncClient,
 ) -> None:
-    """Contract 1.8.0: a lifespan-free app reports httpx and a null version."""
+    """Contract 1.8.0: a lifespan-free app reports the default, unprobed."""
     data = (await client.get("/health")).json()
-    assert data["fetch_transport"] == "httpx"
+    assert data["fetch_transport"] == "impersonate"
     assert data["fetch_impersonation_version"] is None
 
 

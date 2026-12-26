@@ -76,6 +76,9 @@ from tests.fakes import (
     make_response,
 )
 from tests.test_ci_workflow import _slice_entry
+from tests.test_fetch_transport_selection import (
+    _inject_session,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _CONFIGURATION_DOC = _REPO_ROOT / "docs" / "configuration.md"
@@ -969,6 +972,9 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
     """Pin the shipped baseline, not an operator's later hardened replacement."""
     shipped: dict[str, Any] = yaml.safe_load((_REPO_ROOT / "config.yaml").read_text())
     empty_config: dict[str, Any] = {}
+    # The real default, with a fake session behind the impersonate boot probe.
+    monkeypatch.delenv("FORAGE_FETCH_TRANSPORT")
+    _inject_session(monkeypatch)
     monkeypatch.setattr(retrieval_app, "_load_config", lambda: empty_config)
     monkeypatch.setattr(retrieval_app, "spool_dir", lambda: tmp_path)
     monkeypatch.setattr(WeightAcquisition, "run", AsyncMock(return_value=False))

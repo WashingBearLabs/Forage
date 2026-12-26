@@ -1840,7 +1840,7 @@ class TestSmokeFailoverRuns:
                 and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
             )
             assert "-cuda-cpu" in text and "-cuda-refuse" in text, marker
-            assert "-impersonate" in text, marker
+            assert "-httpx" in text, marker
 
 
 # ---------------------------------------------------------------------------

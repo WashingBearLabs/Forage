@@ -103,7 +103,7 @@ def test_the_helper_is_total_over_a_missing_or_malformed_state(
     state = State()
     for key, value in state_attrs.items():
         setattr(state, key, value)
-    assert _resolved_fetch_transport(state) == (HTTPX, None)
+    assert _resolved_fetch_transport(state) == (IMPERSONATE, None)
 
 
 # -- The endpoint ------------------------------------------------------------
@@ -137,7 +137,7 @@ async def test_the_env_overrides_the_config_value(
 async def test_a_real_boot_under_httpx_reports_a_null_version(
     monkeypatch: pytest.MonkeyPatch, restore_state: None
 ) -> None:
-    monkeypatch.delenv(FETCH_TRANSPORT_ENV_VAR, raising=False)
+    monkeypatch.setenv(FETCH_TRANSPORT_ENV_VAR, HTTPX)
     async with _booted(monkeypatch, {}) as booted:
         data = await _health(booted)
     assert data["fetch_transport"] == HTTPX
