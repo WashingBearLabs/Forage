@@ -186,30 +186,30 @@ check reporting `fail:` against a deliberately wrong server or transport.
   extension order.
 
 **Acceptance Criteria:**
-- [ ] The CI `smoke` job runs `transport_smoke.py` through `docker run --rm --network none
+- [x] The CI `smoke` job runs `transport_smoke.py` through `docker run --rm --network none
       --memory 1g` with a read-only mount and the image's interpreter; `transport_smoke.py` is
       not in the image (a `tests/test_dockerfile.py` assertion)
-- [ ] It prints `ok:version:<v>` first and one token for each listed check
-- [ ] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
+- [x] It prints `ok:version:<v>` first and one token for each listed check
+- [x] `ok:undecoded-gzip|br|zstd`: the raw bytes equal the served compressed bytes and decode
       correctly
-- [ ] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
-- [ ] `ok:pin-applied`, `ok:pin-canonical`, `ok:pin-not-dns` and `ok:proxy-env-ignored` as
+- [x] `ok:bomb-refused-gzip|br|zstd` within the stated bomb bounds
+- [x] `ok:pin-applied`, `ok:pin-canonical`, `ok:pin-not-dns` and `ok:proxy-env-ignored` as
       specified
-- [ ] `ok:redirect-abort` (server bytes written < 16 MiB, exit within 2 s, RSS growth < 64 MiB)
+- [x] `ok:redirect-abort` (server bytes written < 16 MiB, exit within 2 s, RSS growth < 64 MiB)
       and `ok:raw-cap-abort`
-- [ ] `ok:tls-verify-refuses` and `ok:tls-http11-fallback` with a runner-generated throwaway
+- [x] `ok:tls-verify-refuses` and `ok:tls-http11-fallback` with a runner-generated throwaway
       certificate; the CI step generates and mounts it
-- [ ] `ok:profile-headers` (case-insensitive, `Chrome/`) and `ok:plaintext-http11` as specified
-- [ ] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
-- [ ] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
+- [x] `ok:profile-headers` (case-insensitive, `Chrome/`) and `ok:plaintext-http11` as specified
+- [x] Each check has a 20 s timeout mapping to `fail:<check>`; any failure exits non-zero
+- [x] `tests/test_transport_smoke.py` covers the vocabulary, the exit logic and the negative cases;
       `tests/test_ci_workflow.py` pins the step
-- [ ] An arm64 job builds the arm64 candidate and runs the same smoke with the same flags; every
+- [x] An arm64 job builds the arm64 candidate and runs the same smoke with the same flags; every
       `ok:` token is required on arm64 too. The job is in `publish`'s `needs:`, and
       `tests/test_ci_workflow.py` pins its runner, its command and its place in `needs:`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-003: Memory soak script for per-hop impersonated sessions
 
