@@ -310,31 +310,31 @@ in-test, each get the specified verdict, with the largest single call's output a
   `tracemalloc`. State that native window memory is at most 8 MiB per fetch.
 
 **Acceptance Criteria:**
-- [ ] `read_bounded_stream` decodes `zstd` when `"zstd"` is in `accepted_encodings`, using
+- [x] `read_bounded_stream` decodes `zstd` when `"zstd"` is in `accepted_encodings`, using
       `decompressobj` with the 8 MiB `max_window_size`, slice-bounded input and an authoritative
       total check
-- [ ] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
+- [x] Tests: an exact-cap body is accepted; one byte over raises `BodyTooLarge`; a bomb (decoded
       ≥ 1000 × raw) raises `BodyTooLarge`, with the largest single call's output at most
       `remaining + ZSTD_CALL_SLACK`
-- [ ] Tests: a truncated frame, a second concatenated frame, trailing junk and an empty body each
+- [x] Tests: a truncated frame, a second concatenated frame, trailing junk and an empty body each
       raise `MalformedBody`
-- [ ] Tests: a frame whose header declares a window over 8 MiB (asserted via
+- [x] Tests: a frame whose header declares a window over 8 MiB (asserted via
       `get_frame_parameters`) raises `MalformedBody`; a frame declaring exactly 8 MiB decodes
-- [ ] ` ZSTD ` (padded, mixed case) decodes
-- [ ] A leading skippable frame and a skippable-only body raise `MalformedBody`
-- [ ] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
-- [ ] A frame filling the cap and then zero-output padding up to the raw cap is refused with
+- [x] ` ZSTD ` (padded, mixed case) decodes
+- [x] A leading skippable frame and a skippable-only body raise `MalformedBody`
+- [x] Consumption is offset-based: a 10 MiB incompressible zstd body decodes in under 1 s (test)
+- [x] A frame filling the cap and then zero-output padding up to the raw cap is refused with
       `MalformedBody` in under 0.5 s (`ZSTD_MAX_IDLE_CALLS`)
-- [ ] The largest single call's output is `<= remaining // 2 + ZSTD_CALL_SLACK` (the tight bound,
+- [x] The largest single call's output is `<= remaining // 2 + ZSTD_CALL_SLACK` (the tight bound,
       so a regression to full-remaining slices fails; `<=` because the refusing call meets it with
       equality)
-- [ ] A valid frame fed in 1-byte chunks decodes; a complete frame followed by a separate extra
+- [x] A valid frame fed in 1-byte chunks decodes; a complete frame followed by a separate extra
       chunk raises `MalformedBody`
-- [ ] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] The live-buffer test bound for zstd is `max_bytes + 1 + ZSTD_CALL_SLACK`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### Story-level housekeeping (done in US-004)
 
