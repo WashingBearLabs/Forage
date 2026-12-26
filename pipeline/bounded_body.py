@@ -23,6 +23,14 @@ ZSTD_MAX_WINDOW = 8 * 1024 * 1024
 BROTLI_CALL_SLACK = 128 * 1024
 BROTLI_CALL_LIMIT = 64 * 1024
 
+# zstd: one block yields at most 128 KiB and needs at least ~4 input bytes, so a
+# bounded input slice bounds a call's output. The tested per-call bound is
+# ``remaining // 2 + ZSTD_CALL_SLACK``; the accumulated check is authoritative.
+ZSTD_CALL_SLACK = 128 * 1024
+ZSTD_BLOCK_OUTPUT = 128 * 1024
+ZSTD_MAX_IDLE_CALLS = 65536
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
 # Seams for the Brotli and zstd decoders, as ``_decompressobj`` is for zlib.
 _brotli_decompressor = brotli.Decompressor
 
@@ -178,6 +186,71 @@ class _BrotliDecoder(_BufferedDecoder):
             produced = self._call(b"")
 
 
+class _ZstdDecoder(_BufferedDecoder):
+    """Exactly one zstd frame under the decoded cap, via ``decompressobj``.
+
+    ``decompressobj().decompress`` has no output limit, so each call gets a
+    bounded input slice, walked by offset (re-slicing bytes is quadratic and a
+    hostile server could trigger it). Native window memory is at most 8 MiB
+    per fetch (``ZSTD_MAX_WINDOW``).
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        super().__init__(max_bytes)
+        self.decoder = _zstd_decompressobj()
+        self.head = bytearray()
+        self.idle = 0
+
+    @property
+    def complete(self) -> bool:
+        return self.decoder.eof and self.body.tell() > 0
+
+    def feed(self, data: bytes | bytearray) -> None:
+        if self.decoder.eof:
+            raise MalformedBody()
+        view = memoryview(data)
+        if len(self.head) < len(ZSTD_MAGIC):
+            take = len(ZSTD_MAGIC) - len(self.head)
+            self.head.extend(view[:take])
+            view = view[take:]
+            if len(self.head) < len(ZSTD_MAGIC):
+                return  # gather the magic across chunks before judging it
+            if bytes(self.head) != ZSTD_MAGIC:
+                raise MalformedBody()
+            self._run(memoryview(bytes(self.head)))
+        if view:
+            self._run(view)
+
+    def _run(self, view: memoryview) -> None:
+        index = 0
+        while index < len(view):
+            remaining = self.max_bytes + 1 - self.body.tell()
+            step = 4 * max(1, (remaining // 2) // ZSTD_BLOCK_OUTPUT)
+            piece = view[index : index + step]
+            index += len(piece)
+            try:
+                output = self.decoder.decompress(piece)
+            except zstandard.ZstdError:
+                raise MalformedBody() from None
+            size = len(output)
+            try:
+                if self.body.tell() + size > self.max_bytes:
+                    raise BodyTooLarge()
+                self.body.write(output)
+            finally:
+                del output
+            if self.decoder.eof:
+                if self.decoder.unused_data or index < len(view):
+                    raise MalformedBody()
+                return
+            if size:
+                self.idle = 0
+            else:
+                self.idle += 1
+                if self.idle >= ZSTD_MAX_IDLE_CALLS:
+                    raise MalformedBody()
+
+
 def read_bounded_body(
     response: httpx.Response, *, max_bytes: int
 ) -> Coroutine[Any, Any, bytes]:
@@ -225,6 +298,8 @@ async def read_bounded_stream(
     decoder: _BufferedDecoder | None = None
     if encoding == "br":
         decoder = _BrotliDecoder(max_bytes)
+    elif encoding == "zstd":
+        decoder = _ZstdDecoder(max_bytes)
     elif compressed:
         decoder = _BoundedDecoder(
             zlib.MAX_WBITS | 16 if encoding == "gzip" else zlib.MAX_WBITS, max_bytes

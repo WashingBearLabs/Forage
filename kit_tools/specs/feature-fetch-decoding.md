@@ -416,6 +416,20 @@ in-test, each get the specified verdict, with the largest single call's output a
   cannot see it; the `body` buffer is covered by `record_decoded_buffers`.
 - `sanitizer_revision` unchanged (`bounded_body.py` is not a hashed source).
 
+### US-004
+
+- `_ZstdDecoder` uses `decompressobj` with input slices of `4 * max(1, (remaining // 2) // 128 KiB)`
+  bytes, walked by `memoryview` offset; magic gathered across chunks; `ZSTD_MAX_IDLE_CALLS = 65536`.
+- Native window memory is at most 8 MiB per fetch (`ZSTD_MAX_WINDOW`); the `body` buffer is
+  covered by `record_decoded_buffers` (bound `max_bytes + 1 + ZSTD_CALL_SLACK`).
+- The zero-output fixture is a frame header (no content size, 1 MiB window), non-last RLE blocks
+  totalling the cap, then repeated empty non-last raw blocks (3-byte header, type 0, size 0), which
+  the library accepts without error. A control patches `ZSTD_MAX_IDLE_CALLS` huge and shows the same
+  input then reaches the raw cap (`BodyTooLarge`), proving the guard is what refuses it.
+- Deliberate limitations: multi-frame bodies, and a single-segment frame whose content exceeds
+  8 MiB (its window equals its size), are refused.
+- `sanitizer_revision` unchanged (`bounded_body.py` is not a hashed source).
+
 ## Refinement Notes
 
 ### Research Findings

@@ -225,11 +225,11 @@ class RecordingZstdDecompressObj:
     def __init__(self) -> None:
         from pipeline import bounded_body
 
-        self._decoder = bounded_body._zstd_decompressobj()
+        self._decoder = bounded_body.new_zstd_decompressobj()
         self.output_sizes: list[int] = []
         self.calls = 0
 
-    def decompress(self, data: bytes) -> bytes:
+    def decompress(self, data: bytes | memoryview) -> bytes:
         self.calls += 1
         out = self._decoder.decompress(data)
         self.output_sizes.append(len(out))

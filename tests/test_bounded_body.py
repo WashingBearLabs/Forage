@@ -2,6 +2,7 @@
 
 import gzip
 import os
+import time
 import zlib
 from collections.abc import AsyncIterator
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import brotli
 import httpx
 import pytest
+import zstandard
 
 from pipeline import bounded_body
 from pipeline.bounded_body import (
@@ -16,6 +18,7 @@ from pipeline.bounded_body import (
     BROTLI_CALL_SLACK,
     HTTPX_ENCODINGS,
     IMPERSONATE_ENCODINGS,
+    ZSTD_CALL_SLACK,
     BodyTooLarge,
     MalformedBody,
     UnsupportedEncoding,
@@ -29,6 +32,7 @@ from tests.fakes import (
     record_brotli_decompressors,
     record_decoded_buffers,
     record_decompressors,
+    record_zstd_decompressobjs,
 )
 
 
@@ -609,3 +613,186 @@ async def test_brotli_live_buffers_stay_within_the_slack_bound(extra: int) -> No
             assert await _read_br(raw, max_bytes=cap, chunk_size=4096) == body
     assert live.accumulation_peak <= cap + 1 + BROTLI_CALL_SLACK
     assert live.return_peak <= cap + 1 + BROTLI_CALL_SLACK
+
+
+_ZSTD = IMPERSONATE_ENCODINGS
+_MIB = 1024 * 1024
+_ZSTD_MAGIC_BYTES = b"\x28\xb5\x2f\xfd"
+
+
+def _zstd(data: bytes, level: int = 3, window_log: int | None = None) -> bytes:
+    if window_log is None:
+        return zstandard.ZstdCompressor(level=level).compress(data)
+    params = zstandard.ZstdCompressionParameters(
+        compression_level=level, window_log=window_log
+    )
+    return zstandard.ZstdCompressor(compression_params=params).compress(data)
+
+
+async def _read_zstd(
+    raw: bytes,
+    *,
+    max_bytes: int = 100,
+    chunk_size: int = 7,
+    encoding: str = "zstd",
+) -> bytes:
+    return await _read_stream(
+        raw,
+        encoding=encoding,
+        accepted=_ZSTD,
+        max_bytes=max_bytes,
+        chunk_size=chunk_size,
+    )
+
+
+def _zstd_block_header(*, last: bool, block_type: int, size: int) -> bytes:
+    return (int(last) | block_type << 1 | size << 3).to_bytes(3, "little")
+
+
+def _zstd_padded_frame(cap: int, padding: int) -> bytes:
+    """Fill the cap with RLE blocks, then add error-free zero-output padding.
+
+    Header: no content size, not single-segment, 1 MiB window. Each non-last RLE
+    block is 4 raw bytes for 128 KiB of output; an empty non-last raw block is
+    3 bytes of header and no output at all.
+    """
+    block = 128 * 1024
+    assert cap % block == 0
+    frame = _ZSTD_MAGIC_BYTES + b"\x00\x50"
+    frame += (_zstd_block_header(last=False, block_type=1, size=block) + b"\0") * (
+        cap // block
+    )
+    empty = _zstd_block_header(last=False, block_type=0, size=0)
+    return frame + empty * (padding // len(empty))
+
+
+async def test_zstd_accepts_the_exact_cap_and_refuses_one_byte_over() -> None:
+    body = b"x" * 100
+    assert await _read_zstd(_zstd(body)) == body
+    with pytest.raises(BodyTooLarge):
+        await _read_zstd(_zstd(body + b"x"))
+
+
+async def test_zstd_bomb_is_refused_with_bounded_calls() -> None:
+    cap = _MIB
+    raw = _zstd(b"\0" * (64 * _MIB), window_log=21)
+    assert zstandard.get_frame_parameters(raw).window_size <= 2 * _MIB
+    assert 1000 * len(raw) <= 64 * _MIB
+    with record_zstd_decompressobjs() as recording, pytest.raises(BodyTooLarge):
+        await _read_zstd(raw, max_bytes=cap, chunk_size=16 * 1024)
+    assert recording.largest_output <= (cap + 1) // 2 + ZSTD_CALL_SLACK
+
+
+@pytest.mark.parametrize(
+    "shape", ["truncated", "second_frame", "trailing_junk", "empty", "empty_frame"]
+)
+@pytest.mark.parametrize("chunk_size", [1, 7, 4096])
+async def test_zstd_requires_exactly_one_complete_nonempty_frame(
+    shape: str, chunk_size: int
+) -> None:
+    frame = _zstd(b"{}" * 20)
+    raw = {
+        "truncated": frame[:-1],
+        "second_frame": frame + frame,
+        "trailing_junk": frame + b"trailing",
+        "empty": b"",
+        "empty_frame": _zstd(b""),
+    }[shape]
+    with pytest.raises(MalformedBody):
+        await _read_zstd(raw, chunk_size=chunk_size)
+
+
+async def test_zstd_garbage_is_malformed() -> None:
+    with pytest.raises(MalformedBody):
+        await _read_zstd(b"\xff" * 128)
+    with pytest.raises(MalformedBody):
+        await _read_zstd(_ZSTD_MAGIC_BYTES + b"\xff" * 64)
+
+
+async def test_zstd_window_over_8_mib_is_malformed_and_exactly_8_mib_decodes() -> None:
+    body = b"\0" * (17 * _MIB)
+    big = _zstd(body, window_log=24)
+    assert zstandard.get_frame_parameters(big).window_size == 16 * _MIB
+    with pytest.raises(MalformedBody):
+        await _read_zstd(big, max_bytes=20 * _MIB, chunk_size=64 * 1024)
+
+    exact_body = b"\0" * (9 * _MIB)
+    exact = _zstd(exact_body, window_log=23)
+    assert zstandard.get_frame_parameters(exact).window_size == 8 * _MIB
+    result = await _read_zstd(exact, max_bytes=9 * _MIB, chunk_size=64 * 1024)
+    assert result == exact_body
+
+
+async def test_zstd_encoding_header_is_padded_and_case_insensitive() -> None:
+    assert await _read_zstd(_zstd(b"hello"), encoding=" ZSTD ") == b"hello"
+
+
+@pytest.mark.parametrize("chunk_size", [1, 3, 5, 4096])
+@pytest.mark.parametrize("shape", ["leading", "only"])
+async def test_zstd_skippable_frames_are_malformed(shape: str, chunk_size: int) -> None:
+    skippable = b"\x50\x2a\x4d\x18" + (4).to_bytes(4, "little") + b"abcd"
+    raw = skippable + _zstd(b"hello") if shape == "leading" else skippable
+    with pytest.raises(MalformedBody):
+        await _read_zstd(raw, chunk_size=chunk_size)
+
+
+async def test_zstd_consumption_is_by_offset_not_by_reslicing() -> None:
+    body = os.urandom(10 * _MIB)
+    raw = _zstd(body, level=1)
+    started = time.perf_counter()
+    result = await _read_zstd(raw, max_bytes=10 * _MIB, chunk_size=64 * 1024)
+    assert time.perf_counter() - started < 1.0
+    assert result == body
+
+
+async def test_zstd_zero_output_padding_is_refused_by_the_idle_guard() -> None:
+    cap = 256 * 1024
+    raw = _zstd_padded_frame(cap, 4 * cap)
+    # The fixture is a well-formed prefix: it fills the cap, then only empty blocks.
+    started = time.perf_counter()
+    with pytest.raises(MalformedBody):
+        await _read_zstd(raw, max_bytes=cap, chunk_size=64 * 1024)
+    assert time.perf_counter() - started < 0.5
+
+
+async def test_zstd_zero_output_fixture_is_only_refused_because_of_the_guard() -> None:
+    cap = 256 * 1024
+    raw = _zstd_padded_frame(cap, 4 * cap)
+    # Control: without the guard the same input is not malformed to the library;
+    # it runs to the raw cap and is refused as too large instead.
+    with (
+        patch.object(bounded_body, "ZSTD_MAX_IDLE_CALLS", 10**9),
+        pytest.raises(BodyTooLarge),
+    ):
+        await _read_zstd(raw[: 4 * cap], max_bytes=cap, chunk_size=64 * 1024)
+
+
+async def test_zstd_one_byte_chunks_decode_and_a_separate_extra_chunk_is_refused() -> (
+    None
+):
+    body = bytes(range(256)) * 4
+    frame = _zstd(body)
+    assert await _read_zstd(frame, max_bytes=2000, chunk_size=1) == body
+    with pytest.raises(MalformedBody):
+        await _read_zstd(frame + b"x", max_bytes=2000, chunk_size=len(frame))
+
+
+async def test_zstd_reaching_the_cap_with_input_pending_is_too_large() -> None:
+    raw = _zstd(b"a" * 5000)
+    with pytest.raises(BodyTooLarge):
+        await _read_zstd(raw, max_bytes=100, chunk_size=1)
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+async def test_zstd_live_buffers_stay_within_the_slack_bound(extra: int) -> None:
+    cap = _MIB
+    body = b"x" * (cap + extra)
+    raw = _zstd(body)
+    with record_decoded_buffers() as live:
+        if extra:
+            with pytest.raises(BodyTooLarge):
+                await _read_zstd(raw, max_bytes=cap, chunk_size=4096)
+        else:
+            assert await _read_zstd(raw, max_bytes=cap, chunk_size=4096) == body
+    assert live.accumulation_peak <= cap + 1 + ZSTD_CALL_SLACK
+    assert live.return_peak <= cap + 1 + ZSTD_CALL_SLACK
