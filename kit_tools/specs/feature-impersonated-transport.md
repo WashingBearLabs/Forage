@@ -306,20 +306,20 @@ abandoned after its bound, and a cookie set on a 302 is sent on the next hop.
   a cookie on a 302.
 
 **Acceptance Criteria:**
-- [ ] On each exit path listed above, the hop's session is closed exactly once and neither
+- [x] On each exit path listed above, the hop's session is closed exactly once and neither
       `aclose()` nor a `stream()` exit is used (asserted on the fake)
-- [ ] Cancellation during connect, while awaiting headers, during a body read, between hops and
+- [x] Cancellation during connect, while awaiting headers, during a body read, between hops and
       during close propagates `CancelledError` after cleanup
-- [ ] `quit_now` is set before every close; a fake whose `close()` never returns is abandoned after
+- [x] `quit_now` is set before every close; a fake whose `close()` never returns is abandoned after
       `CLOSE_BOUND_SECONDS`, logging `fetch_transport_close_timeout`, the abandoned task stays
       referenced, and `fetch_url` still returns or raises
-- [ ] A slow-drip fake ends via the orchestrator's deadline, not a hang
-- [ ] A `Set-Cookie` on hop 1's 302 is present in hop 2's session; a second `fetch_url` call starts
+- [x] A slow-drip fake ends via the orchestrator's deadline, not a hang
+- [x] A `Set-Cookie` on hop 1's 302 is present in hop 2's session; a second `fetch_url` call starts
       with an empty jar
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes with zero errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` passes with zero errors
 
 ### US-005: Closed-vocabulary transport errors
 
