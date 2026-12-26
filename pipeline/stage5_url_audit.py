@@ -31,9 +31,13 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_MAX_CONTENT_BYTES = 10 * 1024 * 1024  # 10 MB
 
-# Exactly the encodings ``read_bounded_body`` decodes. Pinned rather than left
-# to httpx, whose default grows ``br`` / ``zstd`` when those packages happen to
-# be installed -- and a server that answers in one would then be refused.
+# What this caller advertises, pinned per caller and independent of what is
+# installed. httpx's own default grows ``br`` / ``zstd`` whenever those packages
+# are importable -- and they now always are -- so leaving it to httpx would make
+# the header follow the lockfile. ``read_bounded_body`` hands this caller only
+# identity, gzip and deflate; a server that answered in ``br`` or ``zstd`` would
+# be refused as an unsupported encoding. The impersonating transport pins its
+# own, larger set.
 _ACCEPT_ENCODING = "gzip, deflate"
 
 

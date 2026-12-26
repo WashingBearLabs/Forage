@@ -5,9 +5,32 @@ from collections.abc import AsyncIterator, Coroutine
 from io import BytesIO
 from typing import Any
 
+import brotli
 import httpx
+import zstandard
 
 _decompressobj = zlib.decompressobj
+
+# RFC 9659: a zstd decoder for ``Content-Encoding: zstd`` must accept windows up
+# to 8 MiB, and a compliant encoder never exceeds it.
+ZSTD_MAX_WINDOW = 8 * 1024 * 1024
+
+
+# Seams for the Brotli and zstd decoders, as ``_decompressobj`` is for zlib.
+_brotli_decompressor = brotli.Decompressor
+
+
+def new_zstd_decompressobj() -> "zstandard.ZstdDecompressionObj":
+    """A fresh zstd decoder capped at RFC 9659's 8 MiB window.
+
+    Fresh each time: a ``ZstdDecompressor`` owns one decompression context, so
+    two concurrent fetches must not share one.
+    """
+    return zstandard.ZstdDecompressor(max_window_size=ZSTD_MAX_WINDOW).decompressobj()
+
+
+_zstd_decompressobj = new_zstd_decompressobj
+
 
 # The content encodings a caller may name as acceptable. A caller gets only what
 # it passes, whatever decoding libraries happen to be installed.
@@ -42,11 +65,34 @@ UnsupportedEncoding = UnsupportedEncodingError
 MalformedBody = MalformedBodyError
 
 
-class _BoundedDecoder:
-    def __init__(self, wbits: int, max_bytes: int) -> None:
-        self.decoder = _decompressobj(wbits)
+class _BufferedDecoder:
+    """Owns the decoded payload; subclasses decode into ``body`` under the cap."""
+
+    def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
         self.body = BytesIO()
+
+    def feed(self, data: bytes | bytearray) -> None:
+        raise NotImplementedError
+
+    @property
+    def complete(self) -> bool:
+        """Whether the input so far is exactly one finished compressed stream."""
+        raise NotImplementedError
+
+    def finish(self) -> None:
+        if not self.complete:
+            raise MalformedBody()
+
+
+class _BoundedDecoder(_BufferedDecoder):
+    def __init__(self, wbits: int, max_bytes: int) -> None:
+        super().__init__(max_bytes)
+        self.decoder = _decompressobj(wbits)
+
+    @property
+    def complete(self) -> bool:
+        return self.decoder.eof and not self.decoder.unconsumed_tail
 
     def feed(self, data: bytes | bytearray) -> None:
         if self.decoder.eof:
@@ -77,10 +123,6 @@ class _BoundedDecoder:
             if not has_output and len(tail) == len(data):
                 raise MalformedBody()
             data = tail
-
-    def finish(self) -> None:
-        if not self.decoder.eof or self.decoder.unconsumed_tail:
-            raise MalformedBody()
 
 
 def read_bounded_body(
@@ -127,7 +169,7 @@ async def read_bounded_stream(
     ):
         raise BodyTooLarge()
 
-    decoder = (
+    decoder: _BufferedDecoder | None = (
         _BoundedDecoder(
             zlib.MAX_WBITS | 16 if encoding == "gzip" else zlib.MAX_WBITS, max_bytes
         )
@@ -174,7 +216,7 @@ async def read_bounded_stream(
 
         # An incomplete stream has spent its entire raw budget. Do not wait for
         # another chunk from a zero-output trickler just to discover an overrun.
-        if raw_total == raw_limit and not decoder.decoder.eof:
+        if raw_total == raw_limit and not decoder.complete:
             if replay is not None:
                 decoder.body.close()
                 decoder = _BoundedDecoder(-zlib.MAX_WBITS, max_bytes)
@@ -183,7 +225,7 @@ async def read_bounded_stream(
                 except MalformedBody:
                     raise BodyTooLarge() from None
                 replay = None
-            if not decoder.decoder.eof:
+            if not decoder.complete:
                 raise BodyTooLarge()
 
     if decoder is not None:

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from pipeline import bounded_body
 from pipeline.bounded_body import (
     HTTPX_ENCODINGS,
     IMPERSONATE_ENCODINGS,
@@ -502,3 +503,14 @@ async def test_stream_refuses_an_encoding_the_caller_did_not_name(
     with pytest.raises(UnsupportedEncoding):
         await _read_stream(b"{}", encoding=encoding, accepted=accepted, pulled=pulled)
     assert not pulled
+
+
+def test_decoding_libraries_import_and_factories_build() -> None:
+    import brotli
+    import zstandard
+
+    assert isinstance(bounded_body._brotli_decompressor(), brotli.Decompressor)
+    assert isinstance(
+        bounded_body._zstd_decompressobj(),
+        type(zstandard.ZstdDecompressor().decompressobj()),
+    )

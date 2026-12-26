@@ -386,6 +386,22 @@ in-test, each get the specified verdict, with the largest single call's output a
 - `read_bounded_stream` has decoders for gzip and deflate only. Until US-003 and US-004 add theirs,
   `br` or `zstd` under `IMPERSONATE_ENCODINGS` falls into the zlib path; no caller passes that set.
 
+### US-002
+
+- Locked `brotli 1.2.1` and `zstandard 0.26.0` (`>=0.25.0` floor). Both have cp312 wheels for
+  linux x86_64 and aarch64 (`manylinux2014`/`manylinux_2_17`, glibc 2.17 ≤ bookworm's 2.36) and for
+  macOS arm64 (brotli `universal2`, zstandard `macosx_11_0_arm64`). Neither falls back to an sdist.
+- Image size delta (wheel sizes from the lock; installed size not measured on a built image):
+  brotli x86_64 1.42 MB / aarch64 1.40 MB; zstandard x86_64 5.57 MB / aarch64 5.07 MB. About
+  7 MB per architecture.
+- `zstandard.ZstdDecompressionObj` exists only in the `.pyi`, not at runtime; the factory's
+  annotation is a string. `new_zstd_decompressobj()` builds a fresh `ZstdDecompressor` per call
+  (one decompression context each) with `max_window_size=8 MiB`; `_zstd_decompressobj` aliases it,
+  because pyright flags an unused private function. `_brotli_decompressor` aliases `brotli.Decompressor`.
+- `_BufferedDecoder` owns `body` and declares `feed`, `complete` and `finish`; the lifted core now
+  reads `decoder.complete` instead of `decoder.decoder.eof`. `sanitizer_revision` is unchanged
+  (`bounded_body.py` is not a hashed source).
+
 ## Refinement Notes
 
 ### Research Findings

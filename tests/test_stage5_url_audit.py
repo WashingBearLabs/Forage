@@ -810,7 +810,7 @@ class TestBoundedDecoding:
             await fetch_url("https://example.com/")
 
     @pytest.mark.asyncio
-    async def test_accept_encoding_is_pinned_to_decodable_set(self) -> None:
+    async def test_accept_encoding_is_pinned_to_advertised_set(self) -> None:
         with (
             patch("url_validator.socket.getaddrinfo", return_value=_fake_addrinfo()),
             patch(
