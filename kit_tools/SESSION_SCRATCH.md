@@ -47,3 +47,5 @@
 [now] fetch-transport-surface US-001: /health fetch_transport + fetch_impersonation_version, contract 1.8.0, rotation 72 (ffe615f7)
 - Files: retrieval_app.py, pipeline/contract.py, contract_smoke.py, ci.yml, golden 1_8_0, docs
 - Decision: unpublished-window MINOR, no new GOVERNANCE ruling
+
+[18:45] validate-implementation fetch-transport-surface: 0 critical, 9 info (AUDIT_FINDINGS 2026-12-25-026..034); suite 7233 pass / 3 env-only corpus_docs fails; ruff+pyright clean
