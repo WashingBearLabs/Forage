@@ -227,10 +227,14 @@ class RecordingZstdDecompressObj:
 
         self._decoder = bounded_body.new_zstd_decompressobj()
         self.output_sizes: list[int] = []
+        self.input_sizes: list[int] = []
+        self.input_views = 0
         self.calls = 0
 
     def decompress(self, data: bytes | memoryview) -> bytes:
         self.calls += 1
+        self.input_sizes.append(len(data))
+        self.input_views += isinstance(data, memoryview)
         out = self._decoder.decompress(data)
         self.output_sizes.append(len(out))
         return out

@@ -23,6 +23,7 @@ import pytest
 from curl_cffi import CurlHttpVersion, CurlOpt
 
 from pipeline import fetch_transport
+from pipeline.bounded_body import RAW_BODY_CAP_FACTOR
 from pipeline.fetch_transport import (
     FetchTransport,
     FetchTransportError,
@@ -260,8 +261,11 @@ async def test_one_session_per_hop_with_exactly_the_listed_arguments(
             CurlOpt.PROTOCOLS_STR: "http,https",
             CurlOpt.REDIR_PROTOCOLS_STR: "http,https",
             CurlOpt.NETRC: 0,
-            CurlOpt.MAXFILESIZE_LARGE: 4 * MAX_BYTES,
+            CurlOpt.MAXFILESIZE_LARGE: RAW_BODY_CAP_FACTOR * MAX_BYTES,
             CurlOpt.CONNECTTIMEOUT: 8,
+            CurlOpt.TIMEOUT_MS: 7500,
+            CurlOpt.PROXY: "",
+            CurlOpt.NOPROXY: "*",
         },
     }
     assert second.options["curl_options"][CurlOpt.RESOLVE] == [
@@ -289,8 +293,23 @@ async def test_maxfilesize_is_the_raw_limit_and_connecttimeout_the_open_timeout(
         max_content_bytes=2500,
     )
     options = fake.sessions[0].options["curl_options"]
-    assert options[CurlOpt.MAXFILESIZE_LARGE] == 4 * 2500
+    assert options[CurlOpt.MAXFILESIZE_LARGE] == RAW_BODY_CAP_FACTOR * 2500
     assert options[CurlOpt.CONNECTTIMEOUT] == 30
+    assert options[CurlOpt.TIMEOUT_MS] == 30_000
+
+
+@pytest.mark.asyncio
+async def test_the_total_timeout_rounds_up_never_to_zero(
+    curl: Callable[[list[Hop]], FakeCurl], dns: dict[str, str]
+) -> None:
+    """TIMEOUT_MS 0 would mean no limit, so a tiny timeout becomes 1 ms."""
+    fake = curl([Hop(), Hop()])
+    await fetch_url("http://a.example/", transport=_transport(), timeout=0.0001)
+    await fetch_url("http://a.example/", transport=_transport(), timeout=0.2501)
+    assert [s.options["curl_options"][CurlOpt.TIMEOUT_MS] for s in fake.sessions] == [
+        1,
+        251,
+    ]
 
 
 @pytest.mark.asyncio
@@ -740,6 +759,22 @@ async def test_the_session_options_are_accepted_by_a_real_session() -> None:
         await session.close()
 
 
+def test_every_curl_option_is_accepted_by_a_real_handle() -> None:
+    """Session construction defers ``curl_options`` to the first request, so
+    set each one on a real libcurl handle here (no transfer is performed): a
+    wrong value type for PROXY, NOPROXY or TIMEOUT_MS fails here, not live."""
+    from curl_cffi import Curl
+
+    opener = fetch_transport._ImpersonateOpener(timeout=5, max_content_bytes=MAX_BYTES)
+    request = PinnedRequest("https", "a.example", PUBLIC, 443, "/")
+    handle = Curl()
+    try:
+        for option, value in opener._session_options(request)["curl_options"].items():
+            handle.setopt(option, value)
+    finally:
+        handle.close()
+
+
 # ---------------------------------------------------------------------------
 # Hop lifecycle: abort, cancellation, bounded close, cookies
 # ---------------------------------------------------------------------------
@@ -944,8 +979,8 @@ async def test_a_slow_drip_body_ends_by_the_absolute_deadline_not_a_hang(
 ) -> None:
     fake = curl([Hop(slow_drip=True)])
     # The orchestrator's shape: asyncio.wait_for(fetch_url(...), DEFAULT_TIMEOUT).
-    # curl_cffi's stream mode has no total timeout, only CONNECTTIMEOUT and a
-    # 1 byte/s low-speed floor, so the deadline's cancellation is what stops it.
+    # The fake ignores TIMEOUT_MS (libcurl enforces it live), so here the
+    # deadline's cancellation is what stops the drip, and the abort holds.
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(
             fetch_url(

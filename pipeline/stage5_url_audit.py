@@ -17,8 +17,6 @@ import logging
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse, urlunparse
 
-import httpx as httpx  # re-exported: tests patch ``pipeline.stage5_url_audit.httpx``
-
 from pipeline.bounded_body import BodyTooLarge, read_bounded_stream
 from pipeline.contract import ChallengeSignal
 from pipeline.fetch_transport import (
@@ -163,8 +161,9 @@ async def fetch_url(
         If any URL's domain is on the blocklist.
     TooManyRedirectsError
         If the redirect chain exceeds *max_redirects*.
-    httpx.TimeoutException
-        If any individual request exceeds *timeout*.
+    httpx.TimeoutException or TimeoutError
+        If any individual request exceeds *timeout* (the httpx transport
+        raises the former, the impersonate transport the latter).
     """
     ua_pool = user_agents if user_agents is not None else DEFAULT_USER_AGENTS
     redirect_chain: list[str] = []

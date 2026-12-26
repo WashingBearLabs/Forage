@@ -1370,7 +1370,8 @@ source=<env/config/default>`, naming the transport and the source only.
 **Boot probe.** With `impersonate` resolved (the default), boot imports `curl_cffi` for real (which loads its
 bundled native libcurl; package metadata alone would not prove that), checks that
 `curl_cffi.__version__` looks like a version and is at or above the floor (`0.17.0`; a
-pre-release compares as its release), and constructs a session without making a request. Any
+pre-release counts as below its own release, so `0.17.0rc1` refuses while `0.18.0b1` passes,
+and a `+local` label is ignored; `contract_smoke` applies the same rule), and constructs a session without making a request. Any
 failure **refuses boot** with `FetchTransportConfigurationError` and a fixed message. There is
 **no fallback to `httpx`**: a process runs exactly the transport it was asked for, proven
 loadable, or does not start. To opt out without rebuilding, set `FORAGE_FETCH_TRANSPORT=httpx`.

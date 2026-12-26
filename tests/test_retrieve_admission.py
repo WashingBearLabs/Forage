@@ -491,7 +491,7 @@ async def test_total_fetch_deadline_stops_periodic_stream_and_unblocks_queue(
         finally:
             await response.aclose()
 
-    monkeypatch.setattr("pipeline.stage5_url_audit.httpx.AsyncClient.stream", stream)
+    monkeypatch.setattr("pipeline.fetch_transport.httpx.AsyncClient.stream", stream)
     monkeypatch.setattr(
         "pipeline.stage5_url_audit.validate_url",
         _async_return(("93.184.216.34", "example.com")),

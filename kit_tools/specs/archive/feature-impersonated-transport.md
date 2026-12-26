@@ -352,9 +352,13 @@ text (hosts, IPs, ports, URLs) ever reaches a response or a log.
 
 **Acceptance Criteria:**
 - [x] `FetchTransportError` exists with the closed token set; `str()` is the token
-- [x] A fake curl error (at construction, request, mid-body and close) whose text includes a
+- [x] A fake curl error (at construction, request and mid-body) whose text includes a
       hostname, an IP, a port and a curl.se URL produces a `fetch_error` response whose `reason` is
-      exactly `Failed to fetch <requested url>: <token>` (test through `/retrieve`)
+      exactly `Failed to fetch <requested url>: <token>` (test through `/retrieve`). A curl error
+      at `close()` is logged as the fixed token `fetch_transport_close_failed` (no curl text) and
+      swallowed, so it cannot mask an in-flight error or fail a fetch whose body was already read
+      *(amended 2026-12-26 to match the shipped behaviour, audit finding on US-005: US-004's
+      bounded close made this the safer rule)*
 - [x] `FetchTransportError` is raised `from None` (its `__cause__` is `None`)
 - [x] A curl timeout maps to `fetch_timeout`; the four pass-through errors keep their codes
 - [x] No log record at WARNING or above contains curl exception text (`caplog` test)

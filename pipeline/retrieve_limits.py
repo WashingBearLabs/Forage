@@ -20,10 +20,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+# Module import, not a name import: probe_fetch_transport looks up
+# new_curl_session at call time so the suite's socket guard (which patches the
+# module attribute) applies to it.
 from pipeline import fetch_transport as transport_module
 from pipeline.config_bounds import bounded_bool, bounded_float, bounded_int
 from pipeline.extraction_limits import max_extracted_characters
-from pipeline.fetch_transport import CURL_CFFI_FLOOR, HTTPX, IMPERSONATE
+from pipeline.fetch_transport import (
+    CURL_CFFI_FLOOR,
+    HTTPX,
+    IMPERSONATE,
+    version_at_least,
+)
 from pipeline.stage5_url_audit import DEFAULT_MAX_CONTENT_BYTES
 
 # The default is 64 chunks (owner ruling 2026-10-07, measured; closed in 1.4.0,
@@ -93,7 +101,6 @@ FetchTransportSource = Literal["env", "config", "default"]
 # ``curl_cffi.__version__`` must look like a version before it is parsed:
 # ``fullmatch``, so a trailing newline fails too.
 _CURL_CFFI_VERSION_SHAPE = re.compile(r"[0-9][0-9A-Za-z.+-]{0,31}")
-_LEADING_DIGITS = re.compile(r"[0-9]+")
 
 
 class RetrieveConfigurationError(ValueError):
@@ -188,29 +195,6 @@ def resolve_fetch_transport(
     return configured, "config" if present else "default"
 
 
-def _leading_version(version: str) -> tuple[int, ...]:
-    """The leading integers of a dotted version: ``0.18.0b1`` is ``(0, 18, 0)``.
-
-    Reads each dot-separated part's leading digits and stops at the first part
-    that has a non-digit suffix or no digits, so a pre-release compares as its
-    release. The shape is checked first by ``_CURL_CFFI_VERSION_SHAPE``.
-    """
-    parts: list[int] = []
-    for part in version.split("."):
-        match = _LEADING_DIGITS.match(part)
-        if match is None:
-            break
-        parts.append(int(match.group()))
-        if match.end() != len(part):
-            break
-    return tuple(parts)
-
-
-def _at_least(got: tuple[int, ...], floor: tuple[int, ...]) -> bool:
-    width = max(len(got), len(floor))
-    return got + (0,) * (width - len(got)) >= floor + (0,) * (width - len(floor))
-
-
 async def probe_fetch_transport(transport: str) -> str | None:
     """Prove the selected transport loads; return the curl_cffi version.
 
@@ -244,7 +228,13 @@ async def probe_fetch_transport(transport: str) -> str | None:
         raise FetchTransportConfigurationError(
             "fetch_transport impersonate: curl_cffi version unreadable"
         )
-    if not _at_least(_leading_version(version), CURL_CFFI_FLOOR):
+    try:
+        meets_floor = version_at_least(version, CURL_CFFI_FLOOR)
+    except ValueError:
+        raise FetchTransportConfigurationError(
+            "fetch_transport impersonate: curl_cffi version unreadable"
+        ) from None
+    if not meets_floor:
         raise FetchTransportConfigurationError(
             "fetch_transport impersonate: curl_cffi is below the version floor"
         )

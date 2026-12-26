@@ -31,21 +31,29 @@ import ssl
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import suppress
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Generator,
+    Mapping,
+    Sequence,
+)
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
 
 import brotli
 import zstandard
 
 from pipeline.bounded_body import (
     IMPERSONATE_ENCODINGS,
+    RAW_BODY_CAP_FACTOR,
     BodyTooLarge,
     read_bounded_stream,
 )
 from pipeline.fetch_transport import (
+    CurlHopResponse,
     FetchTransportError,
     ImpersonateTransport,
     PinnedRequest,
@@ -84,7 +92,7 @@ REDIRECT_MAX_WRITTEN = 16 * MIB
 REDIRECT_MAX_SECONDS = 2.0
 REDIRECT_MAX_RSS_GROWTH = 64 * MIB
 
-RAW_CAP_MAX_BYTES = 4 * MIB  # raw limit is four times this
+RAW_CAP_MAX_BYTES = 4 * MIB  # the transport's raw limit is RAW_BODY_CAP_FACTOR x this
 RAW_CAP_RSS_HEADROOM = 64 * MIB
 RAW_CAP_SERVER_LIMIT = 256 * MIB  # "endless", but a regression still ends
 
@@ -233,8 +241,9 @@ async def fetch(
         transport.open(timeout=HOP_TIMEOUT_SECONDS, user_agents=()) as opener,
         opener.hop(request) as response,
     ):
-        curl_response = cast("Any", response)._response
-        primary_ip = str(curl_response.primary_ip)
+        if not isinstance(response, CurlHopResponse):
+            raise CheckFailedError
+        primary_ip = response.primary_ip
         raw = b"".join([chunk async for chunk in response.aiter_raw()])
         return response.status_code, raw, primary_ip
 
@@ -320,7 +329,9 @@ async def check_bomb_refused(
     encoding: str, *, fetcher: Fetcher = served_fetch, decoder: Decoder = decode
 ) -> None:
     body = compress(bytes(BOMB_MAX_BYTES + 1), encoding)
-    require(len(body) <= 4 * MIB)
+    # The bomb must fit under the transport's raw cap, or MAXFILESIZE (not the
+    # decoder) would be what refuses it.
+    require(len(body) <= RAW_BODY_CAP_FACTOR * BOMB_MAX_BYTES)
     raw = await fetcher(body, encoding)
     require(raw == body)
     try:
@@ -359,19 +370,36 @@ async def check_pin_not_dns() -> None:
     require(server.seen.connections >= 1 and decoy.seen.connections == 0)
 
 
+@contextmanager
+def temp_environ(
+    set_vars: Mapping[str, str] | None = None, unset: Sequence[str] = ()
+) -> Generator[None]:
+    """Set and unset environment variables, restoring every touched name.
+
+    The checks run in one process, so a missed restore would leak into the
+    checks after it; this is the only place that mutates ``os.environ``.
+    """
+    to_set = dict(set_vars or {})
+    names = {*to_set, *unset}
+    saved = {name: os.environ.get(name) for name in names}
+    try:
+        for name in unset:
+            os.environ.pop(name, None)
+        os.environ.update(to_set)
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 async def check_proxy_env_ignored() -> None:
-    saved = {name: os.environ.get(name) for name in PROXY_VARIABLES}
     with Server(respond(FIXTURE)) as server, Server(respond(b"proxy")) as proxy:
-        try:
-            for name in PROXY_VARIABLES:
-                os.environ[name] = f"http://127.0.0.1:{proxy.port}"
+        proxy_url = f"http://127.0.0.1:{proxy.port}"
+        with temp_environ(dict.fromkeys(PROXY_VARIABLES, proxy_url)):
             _, raw, _ = await fetch(pinned(server.port))
-        finally:
-            for name, value in saved.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
     require(raw == FIXTURE and proxy.seen.connections == 0)
 
 
@@ -399,7 +427,7 @@ async def check_redirect_abort() -> None:
 
 
 async def check_raw_cap_abort() -> None:
-    raw_limit = 4 * RAW_CAP_MAX_BYTES
+    raw_limit = RAW_BODY_CAP_FACTOR * RAW_CAP_MAX_BYTES
     transport = ImpersonateTransport(max_content_bytes=RAW_CAP_MAX_BYTES)
     consumed = 0
     aborted = False
@@ -427,31 +455,24 @@ def _tls_context(tls_dir: Path) -> ssl.SSLContext:
 
 
 async def check_tls_verify_refuses(tls_dir: Path) -> None:
-    saved = os.environ.pop("CURL_CA_BUNDLE", None)
-    try:
-        with Server(respond(FIXTURE), tls=_tls_context(tls_dir)) as server:
-            try:
-                await fetch(pinned(server.port, scheme="https"))
-            except FetchTransportError as exc:
-                require(exc.token == "tls_failed" and server.seen.connections >= 1)
-                return
-        raise CheckFailedError
-    finally:
-        if saved is not None:
-            os.environ["CURL_CA_BUNDLE"] = saved
+    with (
+        temp_environ(unset=("CURL_CA_BUNDLE",)),
+        Server(respond(FIXTURE), tls=_tls_context(tls_dir)) as server,
+    ):
+        try:
+            await fetch(pinned(server.port, scheme="https"))
+        except FetchTransportError as exc:
+            require(exc.token == "tls_failed" and server.seen.connections >= 1)
+            return
+    raise CheckFailedError
 
 
 async def check_tls_http11_fallback(tls_dir: Path) -> None:
-    saved = os.environ.get("CURL_CA_BUNDLE")
-    os.environ["CURL_CA_BUNDLE"] = str(tls_dir / "cert.pem")
-    try:
-        with Server(respond(FIXTURE), tls=_tls_context(tls_dir)) as server:
-            status, raw, _ = await fetch(pinned(server.port, scheme="https"))
-    finally:
-        if saved is None:
-            os.environ.pop("CURL_CA_BUNDLE", None)
-        else:
-            os.environ["CURL_CA_BUNDLE"] = saved
+    with (
+        temp_environ({"CURL_CA_BUNDLE": str(tls_dir / "cert.pem")}),
+        Server(respond(FIXTURE), tls=_tls_context(tls_dir)) as server,
+    ):
+        status, raw, _ = await fetch(pinned(server.port, scheme="https"))
     require(status == 200 and raw == FIXTURE and server.seen.alpn == "http/1.1")
 
 

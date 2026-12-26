@@ -2,7 +2,6 @@
 
 import gzip
 import os
-import time
 import zlib
 from collections.abc import AsyncIterator
 from unittest.mock import patch
@@ -18,7 +17,10 @@ from pipeline.bounded_body import (
     BROTLI_CALL_SLACK,
     HTTPX_ENCODINGS,
     IMPERSONATE_ENCODINGS,
+    ZSTD_BLOCK_OUTPUT,
     ZSTD_CALL_SLACK,
+    ZSTD_MAGIC,
+    ZSTD_MAX_IDLE_CALLS,
     BodyTooLarge,
     MalformedBody,
     UnsupportedEncoding,
@@ -617,7 +619,6 @@ async def test_brotli_live_buffers_stay_within_the_slack_bound(extra: int) -> No
 
 _ZSTD = IMPERSONATE_ENCODINGS
 _MIB = 1024 * 1024
-_ZSTD_MAGIC_BYTES = b"\x28\xb5\x2f\xfd"
 
 
 def _zstd(data: bytes, level: int = 3, window_log: int | None = None) -> bytes:
@@ -656,9 +657,9 @@ def _zstd_padded_frame(cap: int, padding: int) -> bytes:
     block is 4 raw bytes for 128 KiB of output; an empty non-last raw block is
     3 bytes of header and no output at all.
     """
-    block = 128 * 1024
+    block = ZSTD_BLOCK_OUTPUT
     assert cap % block == 0
-    frame = _ZSTD_MAGIC_BYTES + b"\x00\x50"
+    frame = ZSTD_MAGIC + b"\x00\x50"
     frame += (_zstd_block_header(last=False, block_type=1, size=block) + b"\0") * (
         cap // block
     )
@@ -706,7 +707,7 @@ async def test_zstd_garbage_is_malformed() -> None:
     with pytest.raises(MalformedBody):
         await _read_zstd(b"\xff" * 128)
     with pytest.raises(MalformedBody):
-        await _read_zstd(_ZSTD_MAGIC_BYTES + b"\xff" * 64)
+        await _read_zstd(ZSTD_MAGIC + b"\xff" * 64)
 
 
 async def test_zstd_window_over_8_mib_is_malformed_and_exactly_8_mib_decodes() -> None:
@@ -737,22 +738,35 @@ async def test_zstd_skippable_frames_are_malformed(shape: str, chunk_size: int) 
 
 
 async def test_zstd_consumption_is_by_offset_not_by_reslicing() -> None:
+    """Structural, not wall-clock: every slice handed to the decoder is a
+    zero-copy view, and the slices partition the input exactly once (re-slicing
+    would copy, and re-feeding would push the total past the input length)."""
     body = os.urandom(10 * _MIB)
     raw = _zstd(body, level=1)
-    started = time.perf_counter()
-    result = await _read_zstd(raw, max_bytes=10 * _MIB, chunk_size=64 * 1024)
-    assert time.perf_counter() - started < 1.0
+    with record_zstd_decompressobjs() as recording:
+        result = await _read_zstd(raw, max_bytes=10 * _MIB, chunk_size=64 * 1024)
     assert result == body
+    (decoder,) = recording.instances
+    assert decoder.input_views == decoder.calls
+    assert sum(decoder.input_sizes) == len(raw)
 
 
 async def test_zstd_zero_output_padding_is_refused_by_the_idle_guard() -> None:
     cap = 256 * 1024
     raw = _zstd_padded_frame(cap, 4 * cap)
     # The fixture is a well-formed prefix: it fills the cap, then only empty blocks.
-    started = time.perf_counter()
-    with pytest.raises(MalformedBody):
+    with record_zstd_decompressobjs() as recording, pytest.raises(MalformedBody):
         await _read_zstd(raw, max_bytes=cap, chunk_size=64 * 1024)
-    assert time.perf_counter() - started < 0.5
+    # Structural, not wall-clock: the guard trips after its idle budget, long
+    # before the padding is consumed.
+    (decoder,) = recording.instances
+    idle_tail = 0
+    for size in reversed(decoder.output_sizes):
+        if size:
+            break
+        idle_tail += 1
+    assert idle_tail == ZSTD_MAX_IDLE_CALLS
+    assert sum(decoder.input_sizes) < len(raw)
 
 
 async def test_zstd_zero_output_fixture_is_only_refused_because_of_the_guard() -> None:

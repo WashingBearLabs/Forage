@@ -28,6 +28,13 @@ BROTLI_CALL_LIMIT = 64 * 1024
 # ``remaining // 2 + ZSTD_CALL_SLACK``; the accumulated check is authoritative.
 ZSTD_CALL_SLACK = 128 * 1024
 ZSTD_BLOCK_OUTPUT = 128 * 1024
+ZSTD_MIN_BLOCK_INPUT = 4
+
+# Compressed bytes allowed per decoded byte of the cap: a compressed body may
+# carry up to this many times ``max_bytes`` on the wire before it is refused.
+# Shared with the impersonate transport's libcurl MAXFILESIZE so the two raw
+# caps cannot drift apart.
+RAW_BODY_CAP_FACTOR = 4
 ZSTD_MAX_IDLE_CALLS = 65536
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
@@ -225,7 +232,7 @@ class _ZstdDecoder(_BufferedDecoder):
         index = 0
         while index < len(view):
             remaining = self.max_bytes + 1 - self.body.tell()
-            step = 4 * max(1, (remaining // 2) // ZSTD_BLOCK_OUTPUT)
+            step = ZSTD_MIN_BLOCK_INPUT * max(1, (remaining // 2) // ZSTD_BLOCK_OUTPUT)
             piece = view[index : index + step]
             index += len(piece)
             try:
@@ -287,7 +294,7 @@ async def read_bounded_stream(
         raise UnsupportedEncoding()
 
     compressed = encoding != "identity"
-    raw_limit = 4 * max_bytes
+    raw_limit = RAW_BODY_CAP_FACTOR * max_bytes
     announced_limit = raw_limit if compressed else max_bytes
     if content_length is not None and (
         len(content_length) > 20

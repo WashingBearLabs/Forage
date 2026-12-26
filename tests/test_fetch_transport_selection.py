@@ -247,7 +247,9 @@ async def test_a_failing_import_refuses_with_no_fallback(
     assert isinstance(excinfo.value, RetrieveConfigurationError)
 
 
-@pytest.mark.parametrize("version", ["0.16.9", "0.15.0", "0.16.99b1", "0"])
+@pytest.mark.parametrize(
+    "version", ["0.16.9", "0.15.0", "0.16.99b1", "0", "0.17.0rc1", "0.17.0.dev0"]
+)
 async def test_a_version_below_the_floor_refuses(
     monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:

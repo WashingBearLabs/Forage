@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-import httpx
 import pytest
 
 from pipeline import fetch_transport
@@ -243,35 +242,32 @@ def test_module_imports_without_curl_cffi() -> None:
     assert out.stdout.strip() == "httpx"
 
 
-def test_httpx_attribute_still_reachable_from_stage5() -> None:
-    import pipeline.stage5_url_audit as stage5
-
-    assert stage5.httpx is httpx
-
-
 # --- curl_cffi pin, version floor and the hermetic session guard (US-002) ---
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("0.17.0", (0, 17, 0)),
-        ("0.17.1", (0, 17, 1)),
-        ("0.9.10", (0, 9, 10)),
-        ("1", (1,)),
+        ("0.17.0", ((0, 17, 0), False)),
+        ("0.17.1", ((0, 17, 1), False)),
+        ("0.9.10", ((0, 9, 10), False)),
+        ("1", ((1,), False)),
+        ("0.17.0+local", ((0, 17, 0), False)),
+        ("0.17.0.post1", ((0, 17, 0), False)),
+        ("0.18.0b1", ((0, 18, 0), True)),
+        ("0.17.0rc1", ((0, 17, 0), True)),
+        ("0.17.0.dev0", ((0, 17, 0), True)),
     ],
 )
-def test_parse_version_reads_integer_tuples(
-    text: str, expected: tuple[int, ...]
+def test_parse_version_splits_release_and_pre_release(
+    text: str, expected: tuple[tuple[int, ...], bool]
 ) -> None:
     assert fetch_transport.parse_version(text) == expected
 
 
-@pytest.mark.parametrize(
-    "text", ["", "0.17.0rc1", "0.17.0.dev0", "a.b", "0..1", "-1.0"]
-)
-def test_parse_version_rejects_non_release_strings(text: str) -> None:
-    with pytest.raises(ValueError, match="not a plain dotted"):
+@pytest.mark.parametrize("text", ["", "a.b", "-1.0", "+local", "v0.17.0"])
+def test_parse_version_rejects_strings_with_no_release_number(text: str) -> None:
+    with pytest.raises(ValueError, match="no release number"):
         fetch_transport.parse_version(text)
 
 
@@ -284,6 +280,27 @@ def test_version_at_least_compares_numerically_not_lexically() -> None:
     assert not fetch_transport.version_at_least("0.16.9", floor)
     assert not fetch_transport.version_at_least("0.9.0", floor)
     assert not fetch_transport.version_at_least("0.15", floor)
+
+
+@pytest.mark.parametrize(
+    ("text", "passes"),
+    [
+        ("0.17.0rc1", False),
+        ("0.17.0b1", False),
+        ("0.17.0.dev0", False),
+        ("0.16.99b1", False),
+        ("0.18.0b1", True),
+        ("0.17.1rc1", True),
+        ("0.17.0+local", True),
+        ("0.17.0.post1", True),
+    ],
+)
+def test_a_pre_release_is_below_its_own_release(text: str, passes: bool) -> None:
+    """One policy for boot and smoke: a pre-release of the floor fails it."""
+    assert (
+        fetch_transport.version_at_least(text, fetch_transport.CURL_CFFI_FLOOR)
+        is passes
+    )
 
 
 def test_curl_cffi_floor_value() -> None:

@@ -17,6 +17,7 @@ import ipaddress
 import logging
 import math
 import random
+import re
 import ssl
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -25,12 +26,18 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import httpx
 
-from pipeline.bounded_body import HTTPX_ENCODINGS, IMPERSONATE_ENCODINGS
+from pipeline.bounded_body import (
+    HTTPX_ENCODINGS,
+    IMPERSONATE_ENCODINGS,
+    RAW_BODY_CAP_FACTOR,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from curl_cffi.requests import AsyncSession, Response
+
+logger = logging.getLogger(__name__)
 
 # Wire values for ``retrieve.fetch_transport`` and ``/health``. Shared so no
 # consumer restates them as literals.
@@ -50,26 +57,58 @@ HTTPX_ACCEPT_ENCODING = "gzip, deflate"
 CURL_CFFI_FLOOR = (0, 17, 0)
 
 
-def parse_version(version: str) -> tuple[int, ...]:
-    """Parse a dotted release version (``"0.17.1"``) into an integer tuple.
+_LEADING_DIGITS = re.compile(r"[0-9]+")
 
-    ``packaging`` is only a transitive dependency, so this compares plain
-    tuples. Anything that is not dot-separated decimal integers (a ``rc1`` or
-    ``.dev0`` tag, an empty string) raises ``ValueError``: a floor check on a
-    pre-release must fail loudly, not pass as its final release.
+
+def parse_version(version: str) -> tuple[tuple[int, ...], bool]:
+    """Split a version into its release integers and a pre-release flag.
+
+    The single version policy for the curl_cffi floor, used by the boot probe
+    and by ``contract_smoke``. ``packaging`` is only a transitive dependency,
+    so this is a small PEP 440 subset:
+
+    - a ``+local`` label is dropped (``0.17.0+local`` is ``0.17.0``);
+    - the release is the leading run of dot-separated integers;
+    - a part with a non-digit suffix (``0b1``, ``0rc1``) or a trailing part
+      with no leading digits (``.dev0``) ends the release and marks a
+      pre-release, except a ``post`` suffix, which follows its release;
+    - no leading integer at all (``""``, ``a.b``, ``-1.0``) raises
+      ``ValueError``.
+
+    ``0.18.0b1`` is ``((0, 18, 0), True)``.
     """
-    parts = version.strip().split(".")
-    if not parts or not all(p.isascii() and p.isdecimal() for p in parts):
-        raise ValueError(f"not a plain dotted release version: {version!r}")
-    return tuple(int(p) for p in parts)
+    public = version.strip().split("+", 1)[0]
+    release: list[int] = []
+    pre = False
+    for part in public.split("."):
+        match = _LEADING_DIGITS.match(part)
+        if match is None:
+            pre = bool(release) and not part.startswith("post")
+            break
+        release.append(int(match.group()))
+        suffix = part[match.end() :]
+        if suffix:
+            pre = not suffix.lstrip("-_").startswith("post")
+            break
+    if not release:
+        raise ValueError(f"no release number in version: {version!r}")
+    return tuple(release), pre
 
 
 def version_at_least(version: str, floor: tuple[int, ...]) -> bool:
-    """``True`` when *version* is at or above *floor* (zero-padded compare)."""
-    got = parse_version(version)
+    """``True`` when *version* is at or above *floor* (zero-padded compare).
+
+    A pre-release counts as below its own release, so ``0.17.0rc1`` fails a
+    ``(0, 17, 0)`` floor while ``0.18.0b1`` passes it. Raises ``ValueError``
+    for a version with no release number (see :func:`parse_version`).
+    """
+    got, pre = parse_version(version)
     width = max(len(got), len(floor))
-    pad = (0,) * width
-    return (got + pad[len(got) :]) >= (floor + pad[len(floor) :])
+    padded = got + (0,) * (width - len(got))
+    padded_floor = floor + (0,) * (width - len(floor))
+    if padded == padded_floor:
+        return not pre
+    return padded > padded_floor
 
 
 def new_curl_session(**options: Any) -> AsyncSession[Response]:
@@ -113,7 +152,8 @@ class PinnedRequest:
         construction, so a spelling the table does not cover (a trailing dot,
         a Unicode IDN, an uppercase host) cannot reach live DNS.
         """
-        return f"{self.scheme}://{self.resolve_host(by_name=by_name)}:{self.port}{self.target}"
+        host = self.resolve_host(by_name=by_name)
+        return f"{self.scheme}://{host}:{self.port}{self.target}"
 
     def resolve_host(self, *, by_name: bool = True) -> str:
         """The URL host: the bracketed-if-IPv6 hostname, or the IP."""
@@ -328,8 +368,6 @@ class HttpxTransport:
 
 _IMPERSONATE_PROFILE = "chrome"
 
-logger = logging.getLogger(__name__)
-
 # Upper bound on one session close. curl_cffi issue #908 (open) can lose a
 # cancellation raised during ``close()``, and a stuck close would hold the
 # admission slot. The worst-case hold is the orchestrator's 30 s deadline plus
@@ -416,7 +454,7 @@ class _CurlStream(Protocol):
     def aiter_content(self) -> AsyncIterator[bytes]: ...
 
 
-class _CurlHopResponse:
+class CurlHopResponse:
     """:class:`HopResponse` over a streaming ``curl_cffi`` response."""
 
     def __init__(self, response: _CurlStream) -> None:
@@ -425,6 +463,11 @@ class _CurlHopResponse:
     @property
     def status_code(self) -> int:
         return self._response.status_code
+
+    @property
+    def primary_ip(self) -> str:
+        """The address libcurl actually connected to (the pin check's input)."""
+        return str(self._response.primary_ip)
 
     def header(self, name: str) -> str | None:
         value = self._response.headers.get(name)
@@ -482,8 +525,18 @@ class _ImpersonateOpener:
                 # Raw bytes (decoding is off): aborts the transfer at the raw
                 # cap however slowly Forage reads. curl_cffi's stream queue is
                 # otherwise unbounded.
-                CurlOpt.MAXFILESIZE_LARGE: 4 * self._max_content_bytes,
+                CurlOpt.MAXFILESIZE_LARGE: RAW_BODY_CAP_FACTOR
+                * self._max_content_bytes,
+                # Whole-second option: rounded up, never 0 (which means 300 s).
                 CurlOpt.CONNECTTIMEOUT: max(1, math.ceil(self._timeout)),
+                # A total bound for any caller, not only the orchestrator's
+                # deadline. curl_cffi sets no TIMEOUT in stream mode; these
+                # options are applied after its own, so this one holds.
+                CurlOpt.TIMEOUT_MS: max(1, math.ceil(self._timeout * 1000)),
+                # Defense in depth beside trust_env=False: an empty PROXY and a
+                # "*" NOPROXY stop libcurl using any proxy, env or otherwise.
+                CurlOpt.PROXY: "",
+                CurlOpt.NOPROXY: "*",
             },
         }
 
@@ -516,7 +569,7 @@ class _ImpersonateOpener:
             # connection to anything but the validated IP reads no body.
             if not _same_address(response.primary_ip, request.ip):
                 raise FetchTransportError("pin_mismatch")
-            yield _CurlHopResponse(response)
+            yield CurlHopResponse(response)
         finally:
             # A Set-Cookie on a 302 reaches the next hop, as httpx's single
             # client would carry it.

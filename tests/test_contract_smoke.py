@@ -1330,9 +1330,16 @@ class TestFetchTransportChecks:
 
     def test_impersonate_with_an_unparseable_version_fails(self) -> None:
         failures = self._failures(
-            fetch_transport=IMPERSONATE, fetch_impersonation_version="0.17.0rc1"
+            fetch_transport=IMPERSONATE, fetch_impersonation_version="a.b"
         )
         assert "does not parse" in _joined(failures)
+
+    def test_impersonate_with_a_pre_release_of_the_floor_fails(self) -> None:
+        failures = self._failures(
+            fetch_transport=IMPERSONATE,
+            fetch_impersonation_version=f"{self._floor()}rc1",
+        )
+        assert "below the floor" in _joined(failures)
 
     def test_httpx_with_a_version_fails(self) -> None:
         failures = self._failures(fetch_impersonation_version="0.17.0")

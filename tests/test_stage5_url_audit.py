@@ -592,7 +592,7 @@ class TestTimeoutEnforcement:
                 return_value=_fake_addrinfo(),
             ),
             patch(
-                "pipeline.stage5_url_audit.httpx.AsyncClient",
+                "pipeline.fetch_transport.httpx.AsyncClient",
             ) as mock_client_cls,
         ):
             mock_client = MagicMock()
