@@ -1027,12 +1027,15 @@ async def _retrieve_through(
     from retrieval_app import ExtractionAdmissionController, RetrieveMetrics
     from tests.fakes import make_mock_classifier
 
-    settings = RetrieveSettings(admission_queue_depth=0)
+    settings = RetrieveSettings(admission_queue_depth=0, fetch_transport="impersonate")
     metrics = RetrieveMetrics()
     admission = ExtractionAdmissionController.from_retrieve_settings(settings, metrics)
     monkeypatch.setattr(orchestrator, "validate_url", AsyncMock())
 
     async def real_fetch(target: str, **kw: Any) -> Any:
+        # The orchestrator selects the impersonating transport from settings;
+        # it is swapped for the fake-session one this test drives.
+        assert isinstance(kw.pop("transport"), ImpersonateTransport)
         return await fetch_url(target, transport=_transport(), **kw)
 
     monkeypatch.setattr(orchestrator, "fetch_url", real_fetch)

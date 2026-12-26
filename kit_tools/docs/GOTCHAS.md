@@ -814,7 +814,7 @@ the pass-list advice; the baked image still ships `limiter: false`.
 forty-seventh rotation) plus repo-root `url_validator.py` — plus the model identity, the
 `idna` version (`idna@<version>`: UTS-46 tables decide which hosts are dropped), the
 `unicodedata` version (`unicodedata@<version>`: NFKC's tables decide what the fold forms
-see) and the active threshold. Forage's revision has moved seventy times. The twenty-sixth was
+see) and the active threshold. Forage's revision has moved seventy-one times. The twenty-sixth was
 reconciled from the preceding validation commit during US-001's pre-flight; the rest
 were recorded at their implementation boundaries:
 
@@ -891,11 +891,12 @@ were recorded at their implementation boundaries:
 | `fetch-outcome` US-002 | `3dfcae79…` | Sixty-eighth, **not a sanitization-behaviour change**: `contract.py` gains the closed `ChallengeSignal` Literal; reverting it alone reproduces `d0e548b7…` under default, `config.yaml` and `bench/config.yaml`. The detector and header booleans are in unhashed `stage5_url_audit.py`. Not replayed to Poppy. |
 | `fetch-outcome` US-003 | `691e18dd…` | Sixty-ninth, **not a sanitization-behaviour change**: contract `1.7.0`, `RetrievedContent` gains `upstream_status` and `challenge_signals` (captured before `del fetch_result`). `contract.py`, `stage4_structuring.py` and `orchestrator.py` move; each reverted alone gives `517229b4…` / `bbae3aef…` / `c35556fb…`, all-reverted reproduces `3dfcae79…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 | `fetch-outcome` US-004 | `d9e4be3f…` | Seventieth, **not a sanitization-behaviour change**: `orchestrator.py` (step 8 caches only a 2xx `upstream_status` with no `challenge_signals`) and `contract.py` (1.7.0 entry names the two counters and the cache rule) move; each reverted alone gives `cb00002e…` / `9af86c3f…`, all-reverted reproduces `691e18dd…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
+| `impersonated-transport` US-006 | `eb595614…` | Seventy-first, **not a sanitization-behaviour change**: only `orchestrator.py` moves (`_fetch_transport` maps `settings.fetch_transport` to the transport passed to `fetch_url`; the shipped value is `httpx`). A read-only whole-file reversal of it alone, which is also the all-reverted control, reproduces `d9e4be3f…` under default, `config.yaml` and `bench/config.yaml`. `retrieve.fetch_transport` is not a hashed input. Not replayed to Poppy. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.
 
-**Forty-seven of the seventy rotations changed no sanitization policy or algorithm at shipped defaults; the
+**Forty-eight of the seventy-one rotations changed no sanitization policy or algorithm at shipped defaults; the
 fifteenth, sixteenth, eighteenth and nineteenth (`hardening-search-sanitization`
 US-001, US-002, US-003 and its validation fix) and the twenty-seventh
 through thirtieth (`hardening-hostname-and-config` US-001, US-007, US-002 and US-005),

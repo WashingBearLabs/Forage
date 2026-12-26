@@ -36,3 +36,7 @@
 [US-005] Closed-vocabulary transport errors
 - Files: pipeline/fetch_transport.py, tests/test_impersonate_transport.py
 - Decision: FetchTransportError(token) with TOKENS set; translate_curl_error wraps construct/request/body iteration, `from None`; curl timeout (code 28 or curl_cffi Timeout) -> builtin TimeoutError. close() failures stay swallowed (logged as fetch_transport_close_failed) per US-004, so they cannot surface as fetch_error. Orchestrator unchanged. sanitizer_revision unchanged.
+
+[US-006 attempt 2] Fetch transport selection + boot probe (impersonated-transport)
+- Files: pipeline/retrieve_limits.py, pipeline/orchestrator.py, retrieval_app.py, config.yaml, bench/config.yaml, compose/{minimal,full}.yml, docs/configuration.md, docs/bootstrap-notes.md, GOTCHAS.md, CLAUDE.md, tests
+- Decision: rotation 71 d9e4be3f -> eb595614 (orchestrator.py only); CA-store paragraph added to docs per verifier

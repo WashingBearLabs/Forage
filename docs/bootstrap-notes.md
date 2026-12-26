@@ -2977,6 +2977,22 @@ never for a cache hit, and not for a fetch that ends in a coded 422. `contract/o
 its anchor are regenerated (`0bd93860…`) and the four quoted copies updated. Consumer note:
 `/metrics.retrieve` gains two integer fields. Not replayed to Poppy.
 
+### The seventy-first rotation: transport selection (`impersonated-transport` US-006)
+
+`d9e4be3f…` → `eb595614…` (`eb5956143b132082a7e0b2750c546ccdb7d3ce441fa25f983e387ba157aebdfd`).
+**Not a sanitization-behaviour change**: served text is unchanged. One hashed source moves:
+`orchestrator.py` gains `_fetch_transport`, which maps `settings.fetch_transport` to the transport
+instance passed to `fetch_url` (the shipped value is `httpx`, so the default fetch is unchanged).
+No hashed input joins: `retrieve.fetch_transport` is read by `retrieve_limits.py` (not hashed) and
+is not a `derive_sanitizer_revision` config input. Read-only whole-file reversal against `HEAD`,
+identical under default, `config.yaml` and `bench/config.yaml`: `d9e4be3f…` with only the
+orchestrator reverted, which is also what the all-reverted control reproduces (it is the only
+hashed file that moved). The transport is not a cache-key or `cache_policy_fingerprint` input; web
+fidelity caches only 2xx responses without challenge signals, and entries cached under httpx serve
+until their TTL. The boot probe checks the import, the version shape and floor, and session
+construction, but cannot prove the `chrome` profile alias exists (an unknown profile fails only at
+the first request); spec 4's in-image smoke proves it. Not replayed to Poppy.
+
 ### Poppy consumer note: contract 1.7.0 (`fetch-outcome` US-005)
 
 The fields are additive and the `contract_version` major is unchanged (`1.7.0`, MINOR). Poppy may

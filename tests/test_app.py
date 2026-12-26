@@ -3651,7 +3651,10 @@ class TestRetrieveSettingsReader:
         config = yaml.safe_load(
             (Path(__file__).resolve().parent.parent / "config.yaml").read_text()
         )
-        assert retrieve_settings_from_config(config) == RetrieveSettings()
+        # Only the source differs: the shipped file names the default transport.
+        assert retrieve_settings_from_config(config) == RetrieveSettings(
+            fetch_transport_source="config"
+        )
 
 
 async def test_lifespan_refuses_an_out_of_range_retrieve_bound(

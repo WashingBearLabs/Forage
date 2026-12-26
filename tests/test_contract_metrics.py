@@ -924,6 +924,7 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "extraction.max_promptguard_chunks",
         "retrieve.max_promptguard_chunks",
         "retrieve.html_worker_threshold_bytes",
+        "retrieve.fetch_transport",
     }
 )
 _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(

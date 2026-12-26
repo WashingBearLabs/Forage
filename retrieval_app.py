@@ -90,8 +90,11 @@ from pipeline.orchestrator import (
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
 from pipeline.retrieve_limits import (
+    FetchTransportState,
     RetrieveConfigurationError,
     RetrieveSettings,
+    probe_fetch_transport,
+    resolve_fetch_transport,
     retrieve_settings_from_config,
 )
 from pipeline.sanitizer_revision import derive_sanitizer_revision
@@ -488,6 +491,7 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "retrieve.admission_queue_depth",
         "retrieve.max_queued_fetch_bytes",
         "retrieve.html_worker_threshold_bytes",
+        "retrieve.fetch_transport",
     }
 )
 
@@ -1915,7 +1919,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         route_source,
         EXTRACT_ROUTE_ENV_VAR,
     )
-    retrieve_settings = retrieve_settings_from_config(config)
+    fetch_transport, fetch_transport_source = resolve_fetch_transport(
+        config, os.environ
+    )
+    logger.info(
+        "fetch_transport_resolved — transport=%s source=%s",
+        fetch_transport,
+        fetch_transport_source,
+    )
+    retrieve_settings = retrieve_settings_from_config(
+        config, fetch_transport=(fetch_transport, fetch_transport_source)
+    )
+    # Refuses boot (FetchTransportConfigurationError) if `impersonate` cannot
+    # load; never falls back to httpx. The version is kept for `/health`.
+    app.state.fetch_transport_state = FetchTransportState(
+        transport=fetch_transport,
+        source=fetch_transport_source,
+        version=await probe_fetch_transport(fetch_transport),
+    )
     app.state.retrieve_settings = retrieve_settings
     app.state.search_targets = search_targets_from_config(config)
     # The spool directory is checked once here so a planted symlink, a foreign
@@ -2140,6 +2161,11 @@ app.state.extraction_settings = _initial_extraction_settings
 # fires lifespan events. Deliberately silent: boot logging belongs to the
 # lifespan, so a lifespan-free test does not emit a record nobody configured.
 app.state.retrieve_settings = retrieve_settings_from_config({})
+app.state.fetch_transport_state = FetchTransportState(
+    transport=app.state.retrieve_settings.fetch_transport,
+    source=app.state.retrieve_settings.fetch_transport_source,
+    version=None,
+)
 # The search handler also supports transports that never fire lifespan events.
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
