@@ -399,15 +399,15 @@ written where the repo keeps them, so that nobody has to rediscover them.
   reopens it.
 
 **Acceptance Criteria:**
-- [ ] `docs/configuration.md` covers each checklist item
-- [ ] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
+- [x] `docs/configuration.md` covers each checklist item
+- [x] `kit_tools/arch/SECURITY.md`'s UA-rotation statement is replaced as described;
       `ENV_REFERENCE.md` and `CI_CD.md` are updated
-- [ ] `kit_tools/arch/DECISIONS.md` has the six entries, and its "Last updated" is current
-- [ ] `kit_tools/docs/GOTCHAS.md` has the four entries
-- [ ] The Poppy note and the scorecard pointer are written
-- [ ] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
-- [ ] `tests/test_governance_docs.py` and `tests/test_corpus_docs.py` pass
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] `kit_tools/arch/DECISIONS.md` has the six entries, and its "Last updated" is current
+- [x] `kit_tools/docs/GOTCHAS.md` has the four entries
+- [x] The Poppy note and the scorecard pointer are written
+- [x] CLAUDE.md and the TESTING_GUIDE delta match `--collect-only`, done as the last step
+- [x] `tests/test_governance_docs.py` and `tests/test_corpus_docs.py` pass
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-007: [HUMAN] Thelab A/B on the shipped build
 
