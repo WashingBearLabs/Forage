@@ -1023,3 +1023,46 @@ class TestBenignPages:
             )
             == ()
         )
+
+
+# Synthetic pages: the AWS src is absolute and its path segment is a placeholder.
+_AWS_SCRIPT = '<script src="https://example.com/__challenge_x/y/challenge.js"></script>'
+_NEW_CHALLENGE_PAGES: list[bytes] = [
+    _page("", _AWS_SCRIPT),
+    _page('<div id="sec-if-container"></div>'),
+    _page('<iframe id="sec-cpt-if"></iframe>'),
+]
+_NEW_NEAR_MISS_PAGES: list[bytes] = [
+    _page("<p>Paths under /__challenge_ are reserved.</p>"),
+    _page('<script src="/static/challenge.js"></script>'),
+    _page("<p>Please verify you're not a robot.</p>"),
+    _page("<p>This site is served by Akamai.</p>"),
+    _page('<div id="challenge-container"></div>'),
+]
+
+
+class TestNewChallengeMarkers:
+    @pytest.mark.parametrize("body", _NEW_CHALLENGE_PAGES)
+    def test_flagged(self, body: bytes) -> None:
+        assert detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == (
+            "challenge_marker",
+        )
+
+    @pytest.mark.parametrize("body", _NEW_NEAR_MISS_PAGES)
+    def test_near_miss_is_empty(self, body: bytes) -> None:
+        assert (
+            detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == ()
+        )
+
+    @pytest.mark.parametrize("body", _NEW_CHALLENGE_PAGES)
+    def test_beyond_window_does_not_count(self, body: bytes) -> None:
+        padded = b" " * 65536 + body
+        assert (
+            detect_challenge(cf_challenge=False, waf_challenge=False, body=padded) == ()
+        )
+
+    def test_all_of_group_split_by_window_does_not_count(self) -> None:
+        body = b"/__challenge_".ljust(65536, b" ") + b"/challenge.js"
+        assert (
+            detect_challenge(cf_challenge=False, waf_challenge=False, body=body) == ()
+        )

@@ -476,6 +476,11 @@ check, the image digest and the egress class.
 
 _Filled in during execution._
 
+**US-001.** Accepted residual: any page can plant a challenge marker in its first 64 KiB to be
+flagged and skip the cache. That is true of every marker. The cost is a flag and a refetch bounded
+by admission; sanitization is not affected. `sanitizer_revision` measured unchanged at
+`ffe615f7…` under default, `config.yaml` and `bench/config.yaml`.
+
 ## Refinement Notes
 
 ### Research Findings

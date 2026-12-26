@@ -78,10 +78,14 @@ class FetchResult:
 
 
 _CHALLENGE_MARKER_WINDOW = 65536
-_CHALLENGE_MARKERS = (
-    b"window._cf_chl_opt",  # Cloudflare challenge page
-    b'id="anubis_version"',  # Anubis
-    b'id="sec-if-cpt-container"',  # Akamai
+# Each entry is an all-of group: every part must appear inside the window.
+_CHALLENGE_MARKERS: tuple[tuple[bytes, ...], ...] = (
+    (b"window._cf_chl_opt",),  # Cloudflare challenge page
+    (b'id="anubis_version"',),  # Anubis
+    (b'id="sec-if-cpt-container"',),  # Akamai
+    (b'id="sec-if-container"',),  # Akamai, newer variant
+    (b'id="sec-cpt-if"',),  # Akamai, newer variant
+    (b"/__challenge_", b"/challenge.js"),  # AWS WAF challenge script
 )
 _WAF_CHALLENGE_ACTIONS = frozenset({"challenge", "captcha"})
 
@@ -98,7 +102,9 @@ def detect_challenge(
     if cf_challenge or waf_challenge:
         signals.append("challenge_header")
     window = body[:_CHALLENGE_MARKER_WINDOW]
-    if any(window.find(marker) != -1 for marker in _CHALLENGE_MARKERS):
+    if any(
+        all(window.find(part) != -1 for part in group) for group in _CHALLENGE_MARKERS
+    ):
         signals.append("challenge_marker")
     return tuple(signals)
 
