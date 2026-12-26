@@ -51,3 +51,6 @@
 [18:45] validate-implementation fetch-transport-surface: 0 critical, 9 info (AUDIT_FINDINGS 2026-12-25-026..034); suite 7233 pass / 3 env-only corpus_docs fails; ruff+pyright clean
 [18:51] transport-rollout US-001: challenge markers (AWS WAF all-of group, two Akamai ids)
 - Files: pipeline/stage5_url_audit.py, tests
+
+[19:41] US-004: added docs/impersonation.md (update runbook) + README link
+- Moved the worktree AUDIT_FINDINGS.md to ../forage-tls-impersonation.AUDIT_FINDINGS.aside.md (intact); merge into the owner file, do not overwrite it

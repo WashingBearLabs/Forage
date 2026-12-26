@@ -527,3 +527,9 @@ round 1 found the original `docker exec` plan had nothing to exec.
   flip, user_agents notice, arm64 risk recorded. Owner re-ruled the round-2 defaults on 2026-12-23:
   flip before the A/B confirmed (`httpx` is a no-rebuild opt-out); h2c suppression confirmed;
   arm64 smoke in CI required (US-002).
+
+### US-004 notes
+
+- `docs/impersonation.md` states the pre-flip default (`httpx`). US-005 must update its
+  "Default and opt-out" section (and README's bullet if needed) when it flips the default.
+- Its "Soak baseline" says "not yet recorded"; fill it in if US-007 records a slope.
