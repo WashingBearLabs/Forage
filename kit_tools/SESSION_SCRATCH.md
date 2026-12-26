@@ -56,3 +56,7 @@
 - Moved the worktree AUDIT_FINDINGS.md to ../forage-tls-impersonation.AUDIT_FINDINGS.aside.md (intact); merge into the owner file, do not overwrite it
 
 [20:20] transport-rollout US-006: transport docs, six DECISIONS, four GOTCHAS, test count 7308
+
+[22:45] validate-implementation transport-rollout (autonomous, b5f7fd3..f15fe95): 0 critical / 3 warning / 8 info; pytest 7302p+6s, ruff+pyright clean; no fix loop
+- Files: kit_tools/AUDIT_FINDINGS.md (gitignored)
+- Decision: scoped diff to this spec (earlier epic specs already validated); downgraded US-007 cleanup warning to info (commit msg records cleanup)
