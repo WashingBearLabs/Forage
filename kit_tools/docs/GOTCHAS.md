@@ -288,6 +288,21 @@ Keep threads × classification concurrency within a non-zero `FORAGE_CPUS`.
 See [`Sizing the container`](../../docs/configuration.md#sizing-the-container);
 mount the complete config, since a short replacement silently resets these knobs.
 
+### huggingface_hub 2.x's shared blob store fails weight verification; Forage turns it off
+
+huggingface_hub 2.x (brought in by transformers 5.27) moves Xet-backed files into a
+cache-wide store, `hub/blobs/<xx>/<xet hash>`, and links the model's `blobs/<etag>` to it.
+`verify_weights` requires every snapshot link to resolve inside the model's own directory,
+so that layout reads as `symlink_escape`: the cold download completes, is quarantined, and
+retries forever while `/health` stays `degraded` / `promptguard_unavailable`. CI cannot see
+this because it has no weights. Only the real-weights candidate smoke on thelab caught it
+(v1.5.0 prep, 2026-12-27). `_download_from_hub()` sets
+`huggingface_hub.constants.HF_HUB_DISABLE_SHARED_BLOBS = True` before every download (the
+variable is read at import, the same lesson as `_offline_hub`). Keep the containment rule:
+quarantine moves the model directory so that corrupt bytes cannot be re-linked, and a store
+outside that directory would defeat it. **On any huggingface_hub or transformers bump, run
+the cold-download candidate smoke**, because cache-layout changes reach only that path.
+
 ### A healthy container is not a classifying container
 
 Both Compose fragments ship a status-only `/health` probe that discards the body.

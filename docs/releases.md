@@ -106,7 +106,9 @@ What ships (draft, pending the owner cut):
    while it is open.
 
 **Dependencies:** security floors for pypdf (7.4.2), transformers (5.27.1, which brings
-huggingface-hub v2) and python-multipart (0.0.37), plus urllib3, soupsieve, filelock,
+huggingface-hub v2; its cache-wide shared blob store is turned off for the weight download,
+because it places blobs outside the model directory the verifier contains, which the candidate
+smoke caught on a cold cache) and python-multipart (0.0.37), plus urllib3, soupsieve, filelock,
 lxml-html-clean and setuptools (PR #62). A daily `pip-audit` workflow watches the lock.
 
 ### v1.4.0 — 2026-10-11
