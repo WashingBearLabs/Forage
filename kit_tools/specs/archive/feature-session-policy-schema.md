@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: session-policy-schema
-status: active
+status: completed
 session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — read/act schema and how policy travels"
@@ -11,7 +11,8 @@ epic: forage-policy-core
 epic_seq: 4
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Session Policy Schema — Read/Act Origin Sets and the Per-Session Snapshot
