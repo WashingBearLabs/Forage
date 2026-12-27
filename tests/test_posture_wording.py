@@ -96,10 +96,9 @@ ALLOWLIST: tuple[str, ...] = (
     "kit_tools/specs/archive/",
     # quotes the old wording as what is replaced
     "kit_tools/PRODUCT_VISION.md",
-    # this epic's wrapper and its last live spec record the sentences they remove
-    # (its other feature specs are archived, and covered by the directory above)
+    # this epic's wrapper records the sentences it removes
+    # (its feature specs are archived, and covered by the directory above)
     "kit_tools/specs/epic-forage-policy-core.md",
-    "kit_tools/specs/feature-posture-rewrite.md",
     # an earlier epic wrapper, quoted as it was written
     "kit_tools/specs/epic-forage-injection-corpus.md",
     # the guard itself
