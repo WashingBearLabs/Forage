@@ -3106,3 +3106,17 @@ configured `user_agents` pool is ignored. Poppy needs no config change. To opt o
 by the system store stops verifying under `impersonate`
 ([`configuration.md` § Fetch transport](configuration.md#fetch-transport)). No contract change
 and no rotation. Not replayed to Poppy.
+
+### The seventy-sixth rotation: ignored-input counters (`policy-core` US-006)
+
+`949655f2…` → `88983ce9…` (`88983ce90b3d5d7c47a0fed27fcb5dc3b0dd5cc96806fc0a18450af1451466ea`).
+Only `pipeline/contract.py` moves (a continuation line on the held 1.9.0 entry naming
+`policy.ignored.fail_closed_floor`, `threshold_ceiling`, `trusted_not_granted` and
+`verified_not_granted`; `CONTRACT_VERSION` stays `1.9.0`). A read-only whole-file reversal of
+`contract.py` against `HEAD` — also the all-reverted control, since `retrieval_app.py` is not
+hashed — reproduces `949655f2…` under default, `config.yaml` and `bench/config.yaml`. **Not a
+sanitization-behaviour change.** `GET /metrics` gains the additive `policy` section with its
+`ignored` object, so `contract/openapi.yaml` is regenerated and the anchor moves `ff435be4…` →
+`050ed420…` (`050ed420f9b6b06eff64e0ad5fd040e6f7f6136ca2a6d18d70e0c267fe2f52d6`) across the four
+quoted copies. `retrieve.policy_suffix_trusted_skip`'s description now says it counts only
+operator-granted suffix matches. Not replayed to Poppy.

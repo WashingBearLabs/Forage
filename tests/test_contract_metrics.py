@@ -50,6 +50,7 @@ from model_fetcher import ModelMetrics, WeightAcquisition
 from models import SearchRequest
 from pipeline.contract import CONTRACT_VERSION
 from pipeline.extraction_limits import extraction_settings_from_config
+from pipeline.policy_core import IGNORED_TOKENS
 from pipeline.search_providers.base import ProviderFailure, ProviderSearchResult
 from pipeline.search_providers.brave import BraveApiProvider, BraveSettings
 from pipeline.search_providers.searxng import SearxngProvider, SearxngSettings
@@ -64,6 +65,8 @@ from retrieval_app import (
     ExtractionMetricsResponse,
     MetricsResponse,
     ModelMetricsResponse,
+    PolicyIgnoredMetricsResponse,
+    PolicyMetricsResponse,
     RetrieveMetricsResponse,
     SearchMetricsResponse,
     app,
@@ -124,7 +127,12 @@ _SECTION_MODELS = {
     "retrieve": RetrieveMetricsResponse,
     "cache": CacheMetricsResponse,
     "model": ModelMetricsResponse,
+    "policy": PolicyMetricsResponse,
 }
+
+# Sections that did not exist at 1.2.0; each is named by its own entry
+# (``policy`` by 1.9.0, tested below).
+_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy"})
 
 # Field sets from v1.1.0's published contract 1.2.0, without editing old goldens.
 _ONE_TWO_ZERO_SECTION_FIELDS = {
@@ -287,10 +295,55 @@ async def test_html_worker_counters_are_typed_and_emitted(
     assert after["html_worker_refusals"] == 2
 
 
+def test_policy_ignored_model_carries_exactly_the_tokens() -> None:
+    """One required, described ``int`` per ``ignored_policy_inputs`` token."""
+    fields = PolicyIgnoredMetricsResponse.model_fields
+    assert list(fields) == list(IGNORED_TOKENS)
+    for name, field in fields.items():
+        assert field.is_required(), name
+        assert field.annotation is int, name
+        assert field.description, name
+    assert PolicyIgnoredMetricsResponse.model_config.get("extra") == "forbid"
+    assert list(PolicyMetricsResponse.model_fields) == ["ignored"]
+    assert PolicyMetricsResponse.model_fields["ignored"].is_required()
+    assert PolicyMetricsResponse.model_fields["ignored"].description
+
+
+def test_every_policy_ignored_counter_is_named_in_the_1_9_0_entry() -> None:
+    entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.9.0")
+    for token in IGNORED_TOKENS:
+        assert f"``policy.ignored.{token}``" in entry, token
+
+
+async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
+    client: httpx.AsyncClient,
+) -> None:
+    payload = (await client.get("/metrics")).json()
+    assert list(payload)[-1] == "policy"
+    assert payload["policy"] == {"ignored": dict.fromkeys(IGNORED_TOKENS, 0)}
+
+    policy_metrics: retrieval_app.PolicyMetrics = app.state.policy_metrics
+    policy_metrics.record_ignored(["fail_closed_floor", "trusted_not_granted"])
+    policy_metrics.record_ignored(["fail_closed_floor", "fail_closed_floor"])
+    policy_metrics.record_ignored(["not_a_token"])
+    response = await client.get("/metrics")
+    assert response.status_code == 200
+    assert response.json()["policy"]["ignored"] == {
+        "fail_closed_floor": 2,
+        "threshold_ceiling": 0,
+        "trusted_not_granted": 1,
+        "verified_not_granted": 0,
+    }
+
+
 def test_every_1_3_0_metric_addition_is_named_in_the_contract_entry() -> None:
     entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.3.0")
-    assert set(_ONE_TWO_ZERO_SECTION_FIELDS) == set(_SECTION_MODELS)
+    assert set(_ONE_TWO_ZERO_SECTION_FIELDS) == (
+        set(_SECTION_MODELS) - _POST_ONE_TWO_ZERO_SECTIONS
+    )
     for section, model in _SECTION_MODELS.items():
+        if section in _POST_ONE_TWO_ZERO_SECTIONS:
+            continue
         previous = _ONE_TWO_ZERO_SECTION_FIELDS[section]
         # Fields 1.4.0 added are named in its entry, not this one.
         later = frozenset[str]()
@@ -349,6 +402,7 @@ def client() -> Iterator[httpx.AsyncClient]:
     app.state.retrieve_metrics = retrieval_app.RetrieveMetrics()
     app.state.cache_metrics = CacheMetrics()
     app.state.model_metrics = ModelMetrics()
+    app.state.policy_metrics = retrieval_app.PolicyMetrics()
     transport = httpx.ASGITransport(app=app)
     yield httpx.AsyncClient(transport=transport, base_url="http://test")
 
@@ -662,7 +716,10 @@ async def test_cgroup_keys_stay_flat_in_the_extraction_section(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("model", [*_SECTION_MODELS.values(), MetricsResponse])
+@pytest.mark.parametrize(
+    "model",
+    [*_SECTION_MODELS.values(), PolicyIgnoredMetricsResponse, MetricsResponse],
+)
 def test_every_metrics_model_forbids_extras(model: type[BaseModel]) -> None:
     """Forbidding extras is what makes these models a leash rather than a filter."""
     assert model.model_config.get("extra") == "forbid"
@@ -732,6 +789,17 @@ def test_metrics_schema_is_fully_rendered() -> None:
         assert set(component["required"]) == set(model.model_fields)
         for name in model.model_fields:
             assert component["properties"][name]["description"]
+    # The one nested object: `policy.ignored`, fully rendered the same way.
+    assert components["PolicyMetricsResponse"]["properties"]["ignored"]["$ref"] == (
+        "#/components/schemas/PolicyIgnoredMetricsResponse"
+    )
+    ignored: dict[str, Any] = components["PolicyIgnoredMetricsResponse"]
+    assert ignored["additionalProperties"] is False
+    assert ignored["required"] == list(IGNORED_TOKENS)
+    assert list(ignored["properties"]) == list(IGNORED_TOKENS)
+    for name in IGNORED_TOKENS:
+        assert ignored["properties"][name]["type"] == "integer"
+        assert ignored["properties"][name]["description"]
 
 
 # ---------------------------------------------------------------------------

@@ -25,7 +25,7 @@ from models import (
 from pipeline import orchestrator
 from pipeline.extraction_limits import extraction_settings_from_config
 from pipeline.orchestrator import PipelineError
-from pipeline.policy_core import EffectivePolicy, OperatorPolicy
+from pipeline.policy_core import IGNORED_TOKENS, EffectivePolicy, OperatorPolicy
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import ProviderSearchResult
 from pipeline.stage3_promptguard import PromptGuardSettings
@@ -33,6 +33,7 @@ from pipeline.stage5_url_audit import FetchResult
 from retrieval_app import (
     ExtractionAdmissionController,
     ExtractionMetrics,
+    PolicyMetrics,
     RetrieveMetrics,
     SearchMetrics,
     app,
@@ -71,6 +72,7 @@ async def client(
         "retrieve_metrics": metrics,
         "extraction_metrics": extraction_metrics,
         "search_metrics": SearchMetrics(),
+        "policy_metrics": PolicyMetrics(),
         "cache": None,
         "classifier": None,
         "sanitizer_revision": "policy-test-revision",
@@ -839,3 +841,136 @@ async def test_an_invalid_configured_threshold_still_refuses_extract_per_request
     assert response.status_code != 200
     assert response.json()["error"] == "unsupported_format"
     classifier.classify_windows.assert_not_called()
+
+
+# -- US-006: /metrics counts each ignored widening attempt -------------------
+
+_EVERY_WIDENING_VALUE: dict[str, Any] = {
+    "promptguard_fail_closed": False,
+    "promptguard_threshold": 1.0,
+    "trusted_domains": ["example.com"],
+    "verified_domains": ["example.com"],
+}
+
+
+def _ignored_counts() -> dict[str, int]:
+    policy_metrics: PolicyMetrics = app.state.policy_metrics
+    return dict(policy_metrics.ignored)
+
+
+def _counts(**moved: int) -> dict[str, int]:
+    return dict.fromkeys(IGNORED_TOKENS, 0) | moved
+
+
+async def test_fresh_retrieve_counts_each_ignored_token_once_per_request(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5)
+    app.state.classifier = _classifier(0.0)
+    assert _ignored_counts() == _counts()
+
+    response = await client.post(
+        "/retrieve", json={"url": _URL, **_EVERY_WIDENING_VALUE}
+    )
+    assert response.status_code == 200
+    assert response.json()["cache_hit"] is False
+    assert response.json()["ignored_policy_inputs"] == list(IGNORED_TOKENS)
+    assert _ignored_counts() == dict.fromkeys(IGNORED_TOKENS, 1)
+
+    # Several entries in one list are still one request, one increment.
+    response = await client.post(
+        "/retrieve",
+        json={"url": _URL, "trusted_domains": ["example.com", "other.example"]},
+    )
+    assert response.status_code == 200
+    assert _ignored_counts() == _counts(
+        fail_closed_floor=1,
+        threshold_ceiling=1,
+        trusted_not_granted=2,
+        verified_not_granted=1,
+    )
+
+    # A request that loosens nothing moves nothing.
+    assert (await client.post("/retrieve", json={"url": _URL})).status_code == 200
+    assert _ignored_counts()["trusted_not_granted"] == 2
+
+
+async def test_retrieve_cache_hits_count_their_own_ignored_tokens(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5)
+    app.state.cache = ContentCache(storage=FakeStorage())
+    app.state.classifier = _classifier(0.0)
+    warm = await client.post("/retrieve", json={"url": _URL})
+    assert warm.json()["cache_hit"] is False
+    assert _ignored_counts() == _counts()
+
+    hit = await client.post("/retrieve", json={"url": _URL, **_EVERY_WIDENING_VALUE})
+    assert hit.json()["cache_hit"] is True
+    assert hit.json()["ignored_policy_inputs"] == list(IGNORED_TOKENS)
+    assert _ignored_counts() == dict.fromkeys(IGNORED_TOKENS, 1)
+
+    hit = await client.post(
+        "/retrieve", json={"url": _URL, "verified_domains": ["example.com"]}
+    )
+    assert hit.json()["cache_hit"] is True
+    assert _ignored_counts()["verified_not_granted"] == 2
+    assert _ignored_counts()["trusted_not_granted"] == 1
+
+
+async def test_a_refused_retrieve_counts_nothing(client: httpx.AsyncClient) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5)
+    with (
+        patch("pipeline.orchestrator.validate_url", new=url_validator.validate_url),
+        patch("url_validator.socket.getaddrinfo"),
+    ):
+        response = await client.post(
+            "/retrieve",
+            json={
+                "url": _URL,
+                "blocked_domains": ["example.com"],
+                **_EVERY_WIDENING_VALUE,
+            },
+        )
+    assert response.status_code == 422
+    assert _ignored_counts() == _counts()
+
+
+async def test_search_counts_only_the_floor_and_ceiling_tokens(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5)
+    response = await client.post(
+        "/search",
+        json={
+            "query": "gardening",
+            "promptguard_fail_closed": False,
+            "promptguard_threshold": 1.0,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["ignored_policy_inputs"] == [
+        "fail_closed_floor",
+        "threshold_ceiling",
+    ]
+    assert _ignored_counts() == _counts(fail_closed_floor=1, threshold_ceiling=1)
+
+    response = await client.post(
+        "/search", json={"query": "gardening", "promptguard_fail_closed": False}
+    )
+    assert response.status_code == 200
+    assert _ignored_counts() == _counts(fail_closed_floor=2, threshold_ceiling=1)
+
+
+async def test_extract_never_moves_the_ignored_counters(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5)
+    app.state.classifier = _classifier(0.0)
+    response = await client.post(
+        "/extract",
+        files={"file": ("article.txt", b"A calm article.", "text/plain")},
+        data={"filename": "article.txt"},
+    )
+    assert response.status_code == 200
+    assert _ignored_counts() == _counts()

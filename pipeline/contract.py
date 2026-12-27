@@ -273,6 +273,14 @@ MINOR when fields are only added.
   and counted out of the box; an image without model weights quarantines every
   ``/retrieve`` and omits every ``/search`` result. No field or token is added
   by this line; the opt-out is an operator overlay.
+  Continuation: ``GET /metrics`` gains a ``policy`` section whose ``ignored``
+  object carries ``policy.ignored.fail_closed_floor``,
+  ``policy.ignored.threshold_ceiling``, ``policy.ignored.trusted_not_granted``
+  and ``policy.ignored.verified_not_granted``, each starting at 0 and moved
+  once per served 200 whose ``ignored_policy_inputs`` carries its token, on
+  ``/retrieve`` (fresh and cache hit) and ``/search``; ``/extract`` never moves
+  them. ``retrieve.policy_suffix_trusted_skip`` keeps its meaning and now
+  counts only operator-granted suffix matches. Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

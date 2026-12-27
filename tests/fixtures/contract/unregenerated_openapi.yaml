@@ -618,6 +618,8 @@ components:
           $ref: '#/components/schemas/ExtractionMetricsResponse'
         model:
           $ref: '#/components/schemas/ModelMetricsResponse'
+        policy:
+          $ref: '#/components/schemas/PolicyMetricsResponse'
         retrieve:
           $ref: '#/components/schemas/RetrieveMetricsResponse'
         search:
@@ -629,6 +631,7 @@ components:
       - retrieve
       - cache
       - model
+      - policy
       title: MetricsResponse
       type: object
     ModelMetricsResponse:
@@ -746,6 +749,52 @@ components:
       - request_id
       title: Pipeline422ErrorResponse
       type: object
+    PolicyIgnoredMetricsResponse:
+      additionalProperties: false
+      description: '``policy.ignored``: one counter per ``ignored_policy_inputs`` token.'
+      properties:
+        fail_closed_floor:
+          description: 'Requests (`/retrieve` fresh and cache hit, `/search`) whose `promptguard_fail_closed:
+            false` was ignored because the operator floor is on. One increment per request.'
+          title: Fail Closed Floor
+          type: integer
+        threshold_ceiling:
+          description: Requests (`/retrieve` fresh and cache hit, `/search`) whose `promptguard_threshold`
+            was clamped to the operator ceiling. One increment per request.
+          title: Threshold Ceiling
+          type: integer
+        trusted_not_granted:
+          description: '`/retrieve` requests (fresh and cache hit) whose `trusted_domains`
+            matched no operator grant. One increment per request, not per entry. `/search`
+            and `/extract` never move it.'
+          title: Trusted Not Granted
+          type: integer
+        verified_not_granted:
+          description: '`/retrieve` requests (fresh and cache hit) whose `verified_domains`
+            matched no operator grant. One increment per request, not per entry. `/search`
+            and `/extract` never move it.'
+          title: Verified Not Granted
+          type: integer
+      required:
+      - fail_closed_floor
+      - threshold_ceiling
+      - trusted_not_granted
+      - verified_not_granted
+      title: PolicyIgnoredMetricsResponse
+      type: object
+    PolicyMetricsResponse:
+      additionalProperties: false
+      description: 'The ``policy`` section: widening attempts the resolver ignored.'
+      properties:
+        ignored:
+          $ref: '#/components/schemas/PolicyIgnoredMetricsResponse'
+          description: Per-token counts of request values the resolved policy ignored; the
+            tokens are those of `ignored_policy_inputs`. Counted on served 200s only, beside
+            the stamped field.
+      required:
+      - ignored
+      title: PolicyMetricsResponse
+      type: object
     RateLimit429Response:
       additionalProperties: false
       description: '``POST /extract`` admission refusal — the 429 shape.
@@ -848,7 +897,9 @@ components:
           type: integer
         policy_suffix_trusted_skip:
           description: Uncached retrievals resolving to trusted or verified through a leading-dot
-            entry. Covers both the trusted classifier skip and the verified exemption when
+            entry of the operator's own `policy` lists; a request's entries are never granted
+            and are counted on `policy.ignored.trusted_not_granted` / `verified_not_granted`
+            instead. Covers both the trusted classifier skip and the verified exemption when
             classification is unavailable, even if classification is available on this request.
             Exact matches through bare entries do not increment it.
           title: Policy Suffix Trusted Skip
@@ -1877,7 +1928,8 @@ paths:
       summary: Health
   /metrics:
     get:
-      description: 'Expose internal extraction, search, retrieve, cache, and model counters.
+      description: 'Expose internal extraction, search, retrieve, cache, model and policy
+        counters.
 
 
         The handler still builds the body as a dict and lets

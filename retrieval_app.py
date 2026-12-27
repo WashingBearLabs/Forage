@@ -13,7 +13,7 @@ import re
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -91,7 +91,12 @@ from pipeline.orchestrator import (
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
 from pipeline.policy_config import operator_policy_from_config
-from pipeline.policy_core import OperatorPolicy, RequestPolicyInputs, resolve
+from pipeline.policy_core import (
+    IGNORED_TOKENS,
+    OperatorPolicy,
+    RequestPolicyInputs,
+    resolve,
+)
 from pipeline.retrieve_limits import (
     FetchTransportState,
     RetrieveConfigurationError,
@@ -949,9 +954,12 @@ class RetrieveMetricsResponse(BaseModel):
     policy_suffix_trusted_skip: int = Field(
         description=(
             "Uncached retrievals resolving to trusted or verified through a "
-            "leading-dot entry. Covers both the trusted classifier skip and "
-            "the verified exemption when classification is unavailable, even "
-            "if classification is available on this request. Exact matches "
+            "leading-dot entry of the operator's own `policy` lists; a "
+            "request's entries are never granted and are counted on "
+            "`policy.ignored.trusted_not_granted` / `verified_not_granted` "
+            "instead. Covers both the trusted classifier skip and the "
+            "verified exemption when classification is unavailable, even if "
+            "classification is available on this request. Exact matches "
             "through bare entries do not increment it."
         )
     )
@@ -1124,7 +1132,56 @@ class ModelMetricsResponse(BaseModel):
     )
 
 
-# ``extra="forbid"`` on all six metrics models is a choice about failure mode,
+class PolicyIgnoredMetricsResponse(BaseModel):
+    """``policy.ignored``: one counter per ``ignored_policy_inputs`` token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fail_closed_floor: int = Field(
+        description=(
+            "Requests (`/retrieve` fresh and cache hit, `/search`) whose "
+            "`promptguard_fail_closed: false` was ignored because the operator "
+            "floor is on. One increment per request."
+        )
+    )
+    threshold_ceiling: int = Field(
+        description=(
+            "Requests (`/retrieve` fresh and cache hit, `/search`) whose "
+            "`promptguard_threshold` was clamped to the operator ceiling. One "
+            "increment per request."
+        )
+    )
+    trusted_not_granted: int = Field(
+        description=(
+            "`/retrieve` requests (fresh and cache hit) whose `trusted_domains` "
+            "matched no operator grant. One increment per request, not per "
+            "entry. `/search` and `/extract` never move it."
+        )
+    )
+    verified_not_granted: int = Field(
+        description=(
+            "`/retrieve` requests (fresh and cache hit) whose `verified_domains` "
+            "matched no operator grant. One increment per request, not per "
+            "entry. `/search` and `/extract` never move it."
+        )
+    )
+
+
+class PolicyMetricsResponse(BaseModel):
+    """The ``policy`` section: widening attempts the resolver ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ignored: PolicyIgnoredMetricsResponse = Field(
+        description=(
+            "Per-token counts of request values the resolved policy ignored; "
+            "the tokens are those of `ignored_policy_inputs`. Counted on served "
+            "200s only, beside the stamped field."
+        )
+    )
+
+
+# ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
 # FastAPI validates a handler's return against its response model, and a
@@ -1159,6 +1216,7 @@ class MetricsResponse(BaseModel):
     retrieve: RetrieveMetricsResponse
     cache: CacheMetricsResponse
     model: ModelMetricsResponse
+    policy: PolicyMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -1513,6 +1571,23 @@ class RetrieveMetrics:
             state if state in _PROMPTGUARD_STATES else contract.METRICS_OTHER_BUCKET
         )
         self.promptguard_state[state_key] = self.promptguard_state.get(state_key, 0) + 1
+
+
+class PolicyMetrics:
+    """``policy.ignored`` counters, one per :data:`IGNORED_TOKENS` entry.
+
+    Moved by :meth:`record_ignored` at the point a route stamps
+    ``ignored_policy_inputs`` on a 200, so the counts and the field agree.
+    """
+
+    def __init__(self) -> None:
+        self.ignored: dict[str, int] = dict.fromkeys(IGNORED_TOKENS, 0)
+
+    def record_ignored(self, tokens: Sequence[str]) -> None:
+        """Count one request: each distinct token once, unknown tokens never."""
+        for token in set(tokens):
+            if token in self.ignored:
+                self.ignored[token] += 1
 
 
 class ExtractionAdmissionController:
@@ -2038,6 +2113,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     app.state.search_metrics = SearchMetrics()
     app.state.retrieve_metrics = RetrieveMetrics()
+    app.state.policy_metrics = PolicyMetrics()
     app.state.retrieve_admission = ExtractionAdmissionController.from_retrieve_settings(
         retrieve_settings,
         app.state.retrieve_metrics,
@@ -2262,6 +2338,7 @@ app.state.extraction_admission = ExtractionAdmissionController(
 )
 app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
+app.state.policy_metrics = PolicyMetrics()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.
@@ -2472,7 +2549,7 @@ async def health(request: Request) -> HealthResponse:
 
 @app.get("/metrics", response_model=MetricsResponse)
 async def metrics(request: Request) -> dict[str, Any]:
-    """Expose internal extraction, search, retrieve, cache, and model counters.
+    """Expose internal extraction, search, retrieve, cache, model and policy counters.
 
     The handler still builds the body as a dict and lets
     :class:`MetricsResponse` validate it on the way out — that ordering is the
@@ -2485,6 +2562,7 @@ async def metrics(request: Request) -> dict[str, Any]:
     retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
     cache_metrics: CacheMetrics = request.app.state.cache_metrics
     model_metrics: ModelMetrics = request.app.state.model_metrics
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
     device = _device_snapshot(getattr(request.app.state, "classifier", None))
     return {
         "contract_version": CONTRACT_VERSION,
@@ -2586,6 +2664,11 @@ async def metrics(request: Request) -> dict[str, Any]:
                 if device and device.device != "cpu"
                 else None
             ),
+        },
+        # Widening attempts the resolver ignored, one counter per
+        # `ignored_policy_inputs` token (contract 1.9.0).
+        "policy": {
+            "ignored": dict(policy_metrics.ignored),
         },
     }
 
@@ -2707,6 +2790,8 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
             retrieve_metrics.promptguard_budget_refusals += 1
         raise
     retrieve_metrics.record_content(content)
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
     return content.model_copy(
         update={
             "effective_promptguard_fail_closed": policy.fail_closed,
@@ -2965,6 +3050,8 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
         search_metrics.record_error(exc.error)
         raise
     search_metrics.record_response(response)
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
     return response.model_copy(
         update={
             "effective_promptguard_fail_closed": policy.fail_closed,
