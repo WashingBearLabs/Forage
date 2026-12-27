@@ -67,17 +67,17 @@ serving change yet.
   feature-policy-core US-003).
 
 **Acceptance Criteria:**
-- [ ] `policy.routes.<route>.enforcement` is read at boot, defaults to `enforce`, and an unknown value
+- [x] `policy.routes.<route>.enforcement` is read at boot, defaults to `enforce`, and an unknown value
       refuses boot with a closed token
-- [ ] `resolve(..., route=...)` returns `signals_only` only when the operator set it for that route and the
+- [x] `resolve(..., route=...)` returns `signals_only` only when the operator set it for that route and the
       request did not set `require_enforcement: true`
-- [ ] No request value produces `signals_only` on a route the operator left at `enforce` (test)
-- [ ] `RetrievedContent`, `SearchResponse` and `ExtractedContent` carry the effective `enforcement`, on
+- [x] No request value produces `signals_only` on a route the operator left at `enforce` (test)
+- [x] `RetrievedContent`, `SearchResponse` and `ExtractedContent` carry the effective `enforcement`, on
       fresh responses and `/retrieve` cache hits
-- [ ] Export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Serve flagged content on `/retrieve` and `/extract` in signals-only
 
