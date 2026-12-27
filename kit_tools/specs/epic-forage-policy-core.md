@@ -7,10 +7,10 @@
 -->
 ---
 epic: forage-policy-core
-status: active
+status: completed
 vision_ref: "T4.1 — Enforcing posture & policy core (PRODUCT_VISION.md, revised 2026-12-23; Phase 7)"
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Epic: Policy Core — One Enforcing Policy Model, an Optional Token, and an Honest Posture
@@ -50,24 +50,30 @@ Spec 5 rewrites the posture once everything it describes exists.
 
 ## Completion Criteria
 
-- [ ] All five feature specs completed and archived
-- [ ] No request field can widen operator policy: a test per former widening path (fail-closed off,
+- [x] All five feature specs completed and archived
+- [x] No request field can widen operator policy: a test per former widening path (fail-closed off,
       threshold above the operator value, caller `trusted_domains`, caller `verified_domains`) shows the
       effective policy equals the operator's
-- [ ] With an unmodified `config.yaml`, a classifier-unavailable `/retrieve` and `/search` request is
+- [x] With an unmodified `config.yaml`, a classifier-unavailable `/retrieve` and `/search` request is
       quarantined or omitted whatever the request asks for
-- [ ] The contract impact is classified in `contract/GOVERNANCE.md` before the first code story merges,
+- [x] The contract impact is classified in `contract/GOVERNANCE.md` before the first code story merges,
       and the bump is the one the classification names (expected MINOR)
-- [ ] With `FORAGE_API_TOKEN` unset every route behaves exactly as before the epic; with it set, every
+- [x] With `FORAGE_API_TOKEN` unset every route behaves exactly as before the epic; with it set, every
       route except `/health` answers 401 without the token
-- [ ] No log line, `/health` or `/metrics` field, error body or exception text contains the token
-- [ ] The read/act origin-set schema and the per-session snapshot exist in code with round-trip tests
-- [ ] README, root `SECURITY.md` and `kit_tools/arch/SECURITY.md` state the guarantee/detection split;
+- [x] No log line, `/health` or `/metrics` field, error body or exception text contains the token
+- [x] The read/act origin-set schema and the per-session snapshot exist in code with round-trip tests
+- [x] README, root `SECURITY.md` and `kit_tools/arch/SECURITY.md` state the guarantee/detection split;
       no doc still says "not a trust boundary" or "no authentication" as current fact
-- [ ] The Poppy handoff (trusted/verified lists move to operator config) is recorded in
+- [x] The Poppy handoff (trusted/verified lists move to operator config) is recorded in
       `docs/bootstrap-notes.md`
 
 ## Notes
+
+- **Completed 2026-12-27:** guarded run, 18/18 stories in 23 attempts and 48 sessions; merged as PR #64
+  (`213a530`), contract 1.9.0 unreleased. signals-only US-001 timed out three times at size M and passed
+  once the remaining specs were raised to L. Epic validation: one critical (stale allowlist path, fixed in
+  the run), two warnings (one closed as documented behaviour; the duplicated signals-only branches in the
+  hashed `orchestrator.py` stay open as AUDIT 2026-12-27-010).
 
 - **Owner rulings (2026-12-25), recorded in each spec's Clarifications:**
   - Operator owns trust: new operator-side trusted/verified lists; caller lists may only downgrade.

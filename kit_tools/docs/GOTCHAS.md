@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-26
+> Last updated: 2026-12-27
 > Updated by: Claude (close-session 2026-12-26: worktree AUDIT_FINDINGS, curl_cffi stream timeout)
 
 ## Overview
@@ -156,6 +156,24 @@ The reverse also bites (TLS epic, 2026-12-25): a validation pass in a worktree *
 suite, and merge its blocks into the main copy by hand (renumber: runs reuse IDs). Run agents have
 also force-added the gitignored `kit_tools/SESSION_SCRATCH.md` on an epic branch; check the PR diff
 for it before merging.
+
+Each spec validation in a multi-spec run (policy-core, 2026-12-27) recreates that worktree copy, so a
+supervisor has to move it aside after every spec, not once.
+
+### Size Forage feature specs L, not M, for autonomous runs
+
+The full suite takes about eight minutes in an execution worktree. Size M's 900 s implementation
+limit leaves too little time for the work itself: `signals-only` US-001 (eight narrow criteria)
+timed out three times at M and paused the guarded run. Raising the remaining specs to L (1500 s, with
+Opus on the retry) on the epic branch during the pause recovered it. The orchestrator re-reads `size:`
+before each attempt, so the fix needs no relaunch. Plan new Forage specs at L.
+
+### The posture-wording guard's allowlist must name tracked paths
+
+`tests/test_posture_wording.py` fails if any `ALLOWLIST` entry names a file git does not track.
+Archiving a spec moves it to `kit_tools/specs/archive/`, so an entry naming its live path goes red
+on the assembled branch even though every story passed (the policy-core epic's one critical). Name
+specs by their `archive/` path, and `git add` a new guarded file before running the test.
 
 ### The Prompt Guard tokenizers pack ~5 characters per token — author `windows_min` with margin
 

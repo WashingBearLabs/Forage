@@ -2,7 +2,7 @@
 # SESSION_LOG.md
 
 > Running history of development sessions. Enables continuity across sessions.
-> Last updated: 2026-12-25
+> Last updated: 2026-12-27
 
 ---
 
@@ -934,3 +934,56 @@ the implementing agent's own calls to the owner. Corrected in this PR:
   trusted lists via `FORAGE_CONFIG_OVERLAY`).
 - `tests/test_inline_scan_form.py` has a wall-clock assert that flaked on CI; convert it to a structural one.
 - Owner (optional): add a dependency audit step to CI (AUDIT 2026-12-25-051).
+
+## 2026-12-26 → 2026-12-27 — Policy-core epic executed and merged (contract 1.9.0)
+
+**Focus:** `epic-forage-policy-core` (T4.1), all five specs: `feature-policy-core.md` 6/6,
+`feature-signals-only.md` 4/4, `feature-api-token.md` 3/3, `feature-session-policy-schema.md` 2/2,
+`feature-posture-rewrite.md` 3/3.
+
+### Accomplished
+
+- **PRs #62 and #63 merged** (dependency security bump; TLS close-session docs).
+- **Policy-core executed** as a guarded worktree run under a supervisor cron: 18/18 stories in 23 attempts and
+  48 sessions, about five hours. Two supervisor interventions:
+  - `signals-only` US-001 timed out three times at size M (900 s). I raised the four remaining specs to L on
+    the epic branch (`1dbb1af`) during the guarded pause; it passed on attempt 4, and nothing failed twice after.
+  - Each spec validation recreated the worktree's `AUDIT_FINDINGS.md`; it was moved aside after every spec.
+- **Epic validation:** one critical (a posture-wording allowlist entry named a spec's pre-archive path), fixed
+  by the run (`19c0ee7`); two warnings.
+- **Findings pass on PR #64** (`9180954`, docs only). The two-parse `promptguard_threshold` warning was closed
+  without a code change: the bool behaviour is the documented 1.9.0 rule. `ENV_REFERENCE.md` and
+  `TESTING_GUIDE.md` still described `/extract` reading the raw threshold and were corrected. Full suite
+  7852 passed; the one failure was the Brotli flake.
+- **PR #64 merged** (`213a530`): contract 1.9.0, unreleased; revision rotations through 83 (`27be3c53…`).
+- **PR #65 merged** (`dd1617c`): `test_brotli_garbage_is_malformed` uses fixed bytes (AUDIT 2026-12-25-005).
+  Its first CI run failed on a uv-installer 503; the rerun passed.
+
+### Documentation Updated
+
+- [x] `kit_tools/specs/epic-forage-policy-core.md`: completed, criteria ticked, completion note
+- [x] `kit_tools/roadmap/MILESTONES.md`, `BACKLOG.md`, `PRODUCT_VISION.md` (T4.1 status): policy-core merged
+- [x] `kit_tools/SYNOPSIS.md`: tests row; planned-next row (contract 1.9.0, Poppy handoff, next Tier 4 area)
+- [x] Test count 7324 → 7859 in `CLAUDE.md`, `AGENT_README.md`, `TESTING_GUIDE.md`, `SYNOPSIS.md`
+- [x] `kit_tools/docs/GOTCHAS.md`: size Forage specs L; the posture-wording allowlist must name tracked
+      paths; validation recreates the worktree findings file after every spec
+- [x] Local `AUDIT_FINDINGS.md`: the run's four findings files merged, renumbered 2026-12-27-001…055;
+      001/040 dismissed, 2026-12-25-005 resolved
+- [x] Local `.execution-learnings.jsonl`: 10 new entries compacted to 2, both promoted to GOTCHAS
+
+### Decisions
+
+- AUDIT 2026-12-27-039 (two identical signals-only branches in `run_search_pipeline`) stays open: tidying a
+  hashed file costs a revision rotation for no behaviour change, so it rides with the next change that
+  rotates anyway (like 2026-12-25-016).
+- New Forage specs are planned at size L.
+
+### Open / Next
+
+- Owner: v1.5.0 release decision (contracts 1.6.0–1.9.0 unreleased).
+- Owner: Poppy handoff. Trusted/verified lists and the threshold move to `FORAGE_CONFIG_OVERLAY`; send
+  `require_enforcement: true` until Poppy reads `quarantine_waived` (`docs/bootstrap-notes.md`).
+- Before the next release: one real-weights cold download under huggingface-hub v2 on thelab, and re-record
+  the cassettes to clear `cassette_versions_differ`.
+- Plan the next Tier 4 area: T4.2 (MCP surface) or T4.3 (egress proxy and registration channel).
+- `tests/test_inline_scan_form.py` wall-clock assert (CI flake); optional pip-audit in CI (AUDIT 2026-12-25-051).
