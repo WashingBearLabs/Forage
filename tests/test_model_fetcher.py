@@ -953,6 +953,28 @@ class TestSymlinkResolution:
         assert REASON_SYMLINK_ESCAPE in result.reasons
         assert REASON_FILE_MISSING in result.reasons
 
+    def test_the_hub_v2_shared_blob_layout_is_refused(self, tmp_path: Path) -> None:
+        """Why the download turns the shared store off, pinned from the other side.
+
+        huggingface_hub 2.x chains ``snapshots/<rev>/f`` → ``blobs/<etag>`` →
+        ``hub/blobs/<xx>/<xet hash>``, outside the model directory. Containment
+        is the rule the quarantine depends on, so the verifier keeps refusing it.
+        """
+        cache_root, manifest = _cache_with_snapshot(tmp_path)
+        snapshot = snapshot_path(cache_root, _MODEL_ID, _REVISION)
+        link = snapshot / "config.json"
+        repo_blob = link.resolve()
+        store_blob = cache_root / "hub" / "blobs" / "ab" / ("ab" + "0" * 62)
+        store_blob.parent.mkdir(parents=True)
+        store_blob.write_bytes(repo_blob.read_bytes())
+        repo_blob.unlink()
+        repo_blob.symlink_to(os.path.relpath(store_blob, repo_blob.parent))
+
+        result = verify_weights(cache_root, model_id=_MODEL_ID, manifest_path=manifest)
+
+        assert result.ok is False
+        assert REASON_SYMLINK_ESCAPE in result.reasons
+
     def test_a_broken_symlink_is_a_missing_file(self, tmp_path: Path) -> None:
         cache_root, manifest = _cache_with_snapshot(tmp_path)
         snapshot = snapshot_path(cache_root, _MODEL_ID, _REVISION)
@@ -1868,6 +1890,36 @@ class TestHuggingFaceFetch:
         assert kwargs["revision"] == DEFAULT_MODEL_REVISION
         assert Path(kwargs["cache_dir"]) == hub_cache_dir(cache_root)
         assert set(kwargs["allow_patterns"]) == set(ALLOW_PATTERNS)
+
+    def test_the_download_runs_with_the_shared_blob_store_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """huggingface_hub 2.x's cache-wide store puts blobs outside the model dir.
+
+        Its layout reads as ``symlink_escape`` and every cold start quarantines
+        (the v1.5.0 candidate, measured). The constant is sampled at import, so
+        the download has to see it set *at call time*, whatever the
+        environment said, an explicit ``0`` included.
+        """
+        from huggingface_hub import constants
+
+        cache_root, manifest = _fetchable_cache(tmp_path)
+        monkeypatch.setenv(HF_TOKEN_ENV_VAR, "hf_" + "x" * 34)
+        monkeypatch.setattr(constants, "HF_HUB_DISABLE_SHARED_BLOBS", False)
+        seen: list[bool] = []
+
+        with patch("huggingface_hub.snapshot_download") as download:
+            download.side_effect = _hub_download(
+                on_call=lambda: seen.append(constants.HF_HUB_DISABLE_SHARED_BLOBS)
+            )
+            acquire_and_load(
+                _FakeClassifier(),
+                cache_root=cache_root,
+                revision=DEFAULT_MODEL_REVISION,
+                manifest_path=manifest,
+            )
+
+        assert seen == [True]
 
     def test_the_download_never_flattens_the_cache_with_local_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -1182,7 +1182,21 @@ def _download_from_hub(
     # Imported here rather than at module scope: verification is stdlib-only
     # and is exercised in contexts (US-003's generator, the fixture tests) that
     # have no business paying for the hub client.
-    from huggingface_hub import snapshot_download
+    from huggingface_hub import constants, snapshot_download
+
+    # huggingface_hub 2.x moves Xet-backed files (the safetensors and the
+    # tokenizer) into a cache-wide store, `hub/blobs/<xx>/<xet hash>`, and
+    # chains the model's own `blobs/<etag>` to it. The verifier requires every
+    # snapshot link to land inside the model's directory, so that layout reads
+    # as `symlink_escape` and every cold start quarantines and retries forever
+    # (measured on the v1.5.0 candidate). The containment rule is the right
+    # one: the quarantine moves the model directory to stop corrupt bytes being
+    # re-linked, and a store outside it would defeat that. One model per cache
+    # gains nothing from cross-repo dedup, so the store is off. The variable is
+    # read at import, so the constant is set, as in `_offline_hub`, and set
+    # unconditionally: an operator's `HF_HUB_DISABLE_SHARED_BLOBS=0` would only
+    # restore the failure.
+    constants.HF_HUB_DISABLE_SHARED_BLOBS = True
 
     metrics.fetch_in_progress = True
     started_at = time.monotonic()
