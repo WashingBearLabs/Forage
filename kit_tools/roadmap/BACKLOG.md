@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # BACKLOG.md
 
-> Last updated: 2026-12-26
-> Updated by: Claude (plan-epic: forage-policy-core)
+> Last updated: 2026-12-27
+> Updated by: Claude (close-session: forage-policy-core merged)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
 live in `MILESTONES.md` instead.
@@ -20,7 +20,7 @@ live in `MILESTONES.md` instead.
 
 ---
 
-## Forage Policy Core — T4.1 (Planned 2026-12-25)
+## Forage Policy Core — T4.1 (Completed 2026-12-27, PR #64; contract 1.9.0)
 - [Epic Overview](../specs/epic-forage-policy-core.md) — operator-owned policy with narrow-only caller overrides, enforcing defaults, per-route signals-only, optional bearer token, read/act session schema, posture rewrite; foundation for T4.2/T4.3
   - [feature-policy-core.md](../specs/feature-policy-core.md) — 6 stories (5 × P1, 1 × P2)
   - [feature-signals-only.md](../specs/feature-signals-only.md) — 4 stories (3 × P1, 1 × P2; depends on: policy-core)

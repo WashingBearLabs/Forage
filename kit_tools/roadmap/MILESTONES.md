@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # Milestones
 
-> Last updated: 2026-12-26
-> Updated by: Claude (plan-epic: forage-policy-core)
+> Last updated: 2026-12-27
+> Updated by: Claude (close-session: forage-policy-core merged)
 
 **Previous release:** Forage `v1.2.1` — the hardened image (`epic-forage-hardening`, T2.2):
 `/retrieve` parity, search-text and URL audit in attacker-controlled forms, signed cache
@@ -123,7 +123,7 @@ Poppy.
       decoded by Forage's bounded decoder; `/health.fetch_transport` + `fetch_impersonation_version`; two challenge
       markers; real-curl CI smoke; update runbook; `[HUMAN]` thelab A/B (recorded only). Prototype A/B: content 16 → 25
       of 48; shipped-build A/B 18 → 30 of 48, no URL worse. Wrapper `../specs/epic-forage-tls-impersonation.md`.
-- [ ] **Policy core / T4.1** (`epic-forage-policy-core`, planned 2026-12-25, five specs / eighteen stories; P1, Phase 7,
+- [x] **Policy core / T4.1 / contract 1.9.0**: merged 2026-12-27, PR #64, unreleased (`epic-forage-policy-core`, planned 2026-12-25, five specs / eighteen stories; P1, Phase 7,
       after the TLS epic — whichever merges second takes the next contract MINOR): one operator `policy:` block and a
       narrow-only resolver for all content routes (caller trusted/verified lists, fail-closed-off and threshold
       raises ignored and counted), enforcing defaults, operator per-route signals-only, the optional
