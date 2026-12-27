@@ -585,8 +585,12 @@ class SearchResult(BaseModel):
     suspicious: bool = Field(
         default=False,
         description=(
-            "Whether Stage 2 or Stage 3 flagged this result as suspicious — "
-            "and also set for every result PromptGuard did not scan at all, "
+            "Whether Stage 2 or Stage 3 flagged this result as suspicious "
+            "(Stage 2 SUSPICIOUS, or a Stage 3 score above 0.5 but below the "
+            "threshold) — set for every result kept under signals-only "
+            "(`blocked_reason` names why; a Stage 2 block was never scanned "
+            "and counts in `unscanned_results`) — and also set for every "
+            "result PromptGuard did not scan at all, "
             "either because the classifier was absent or because the "
             "request's classification wait expired while it was busy. "
             "`promptguard_unavailable` says whether any result in this "
@@ -596,6 +600,19 @@ class SearchResult(BaseModel):
             "scanned-and-flagged. Since contract 1.3.0 a single response may "
             "mix the two — the wait budget is per request, so earlier results "
             "can be scanned and later ones not."
+        ),
+    )
+
+    blocked_reason: str | None = Field(
+        default=None,
+        description=(
+            "Set only on a signals-only `/search`: the contract.OMIT_* token "
+            "this result would have been omitted under in enforce mode "
+            "('structural_blocked', 'injection_detected' or "
+            "'promptguard_unavailable'), kept and served instead. Null on "
+            "every result in enforce mode and on every unflagged result. "
+            "A result with this set always has `suspicious: true`. Added in "
+            "contract 1.9.0."
         ),
     )
 
@@ -701,6 +718,17 @@ class SearchResponse(BaseModel):
             "it does not know (as /metrics does, under 'other'), so a future "
             "omission reason is an additive-safe MINOR change instead of a "
             "validation failure on an old client."
+        ),
+    )
+    flagged_results: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Results kept and marked with `blocked_reason` under a "
+            "signals-only `/search` — the ones enforce mode would have "
+            "omitted for a content reason. Always 0 in enforce mode. These "
+            "are not counted in `omitted_results` or `omitted_by_reason`, "
+            "which count only real omissions. Added in contract 1.9.0."
         ),
     )
     unscanned_results: int = Field(

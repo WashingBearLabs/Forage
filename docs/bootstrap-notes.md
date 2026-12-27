@@ -3156,3 +3156,20 @@ and the `stage3_verdict` / `promptguard_state` descriptions say SAFE with
 `tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `fa1030ef…` →
 `93c2a861…` (`93c2a8613583293b7795944ba1c7231e8141ed6c458aebb3f886c9aa0eb7bce9`) across the
 four quoted copies. Not replayed to Poppy.
+
+### The seventy-ninth rotation: signals-only keeps flagged `/search` results (`signals-only` US-003)
+
+`d895b537…` → `75ea9d68…` (`75ea9d68d2b259ec2632b8c86d1faf2d5b8e2222d7db0d31f28953745df5ff66`).
+One hashed source moves: `pipeline/orchestrator.py` (the `/search` loop keeps a result that
+enforce mode would omit for a content reason — `structural_blocked`, `injection_detected`,
+`promptguard_unavailable` — marked with `blocked_reason` and `suspicious`, counted in
+`flagged_results` and, when unscanned, `unscanned_results`). A read-only whole-file reversal of
+`orchestrator.py` against `HEAD`, run on a copy of the tree and agreeing under default,
+`config.yaml` and `bench/config.yaml`, is also the all-reverted control and reproduces
+`d895b537…`; `models.py` is not hashed. **A sanitization-behaviour change only where the operator
+sets `signals_only` for `search`**: every route ships `enforce`, where output is unchanged apart
+from `flagged_results: 0` and `blocked_reason: null`. `blocked_url` and `invalid_url` stay
+omissions in every mode. `SearchResult` gains `blocked_reason`, `SearchResponse` gains
+`flagged_results` and the `suspicious` description changes, so `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `93c2a861…` →
+`233c296d…` (`233c296d2edf3a33ba726c185b4eeb87b9216158b70dfacc452079e82b59c26a`) across the four quoted copies. Not replayed to Poppy.

@@ -5,6 +5,7 @@
   "provider_used": "searxng",
   "results": [
     {
+      "blocked_reason": null,
       "content_kind": "snippet",
       "date": null,
       "domain": "a.example",
@@ -15,6 +16,7 @@
       "url": "https://a.example/article"
     },
     {
+      "blocked_reason": null,
       "content_kind": "snippet",
       "date": null,
       "domain": "www.blocked.example",
@@ -25,6 +27,7 @@
       "url": "https://www.blocked.example/article"
     },
     {
+      "blocked_reason": null,
       "content_kind": "snippet",
       "date": null,
       "domain": "blocked.example",

@@ -11,6 +11,7 @@
     "effective_promptguard_threshold": 0.85,
     "enforcement": "enforce",
     "fallback_fired": false,
+    "flagged_results": 0,
     "ignored_policy_inputs": [],
     "omitted_by_reason": {},
     "omitted_results": 0,
@@ -20,6 +21,7 @@
     "query": "synthetic search",
     "results": [
       {
+        "blocked_reason": null,
         "content_kind": "snippet",
         "date": "2026-01-01",
         "domain": "example.com",
@@ -30,6 +32,7 @@
         "url": "https://example.com/article"
       },
       {
+        "blocked_reason": null,
         "content_kind": "snippet",
         "date": null,
         "domain": "example.org",

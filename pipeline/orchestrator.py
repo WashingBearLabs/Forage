@@ -1983,6 +1983,35 @@ async def run_search_pipeline(
         else None
     )
     wait_expired = False
+    signals_only = policy.enforcement == "signals_only"
+    flagged_results = 0
+
+    def keep_flagged(
+        reason: str,
+        *,
+        title: str,
+        url: str,
+        domain: str,
+        snippet: str,
+        engine: str,
+        result_date: Any,
+    ) -> None:
+        """Keep a content-omitted result, marked, under signals-only."""
+        nonlocal flagged_results
+        flagged_results += 1
+        sanitized_results.append(
+            SearchResult(
+                title=title,
+                url=url,
+                domain=domain,
+                snippet=snippet,
+                engine=engine or None,
+                content_kind=served.content_kind,
+                date=result_date,
+                suspicious=True,
+                blocked_reason=reason,
+            )
+        )
 
     def wait_timed_out() -> PromptGuardResult:
         """Take the classifier-unavailable outcome, counted once per request."""
@@ -2079,6 +2108,19 @@ async def run_search_pipeline(
                 domain,
                 refused_field,
             )
+            if signals_only:
+                # Kept, marked, and never scanned: stage 3 stays skipped.
+                unscanned_results += 1
+                keep_flagged(
+                    contract.OMIT_STRUCTURAL_BLOCKED,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+                continue
             omitted_by_reason[contract.OMIT_STRUCTURAL_BLOCKED] += 1
             continue
 
@@ -2129,6 +2171,18 @@ async def run_search_pipeline(
             if scan.verdict == Stage2Verdict.SUSPICIOUS:
                 suspicious = True
         if blocked:
+            if signals_only:
+                unscanned_results += 1
+                keep_flagged(
+                    contract.OMIT_STRUCTURAL_BLOCKED,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+                continue
             omitted_by_reason[contract.OMIT_STRUCTURAL_BLOCKED] += 1
             continue
 
@@ -2182,14 +2236,15 @@ async def run_search_pipeline(
         if pg_result.rule in ("contiguity", "both"):
             metrics.promptguard_contiguity_detections += 1
         if pg_result.verdict == Stage3Verdict.INJECTION_DETECTED:
+            flagged_reason: str
             if pg_result.skip_reason == "model_unavailable":
                 logger.info(
                     "search_result_omitted reason=%s domain=%s",
                     contract.OMIT_PROMPTGUARD_UNAVAILABLE,
                     domain,
                 )
-                omitted_by_reason[contract.OMIT_PROMPTGUARD_UNAVAILABLE] += 1
                 promptguard_unavailable = True
+                flagged_reason = contract.OMIT_PROMPTGUARD_UNAVAILABLE
             else:
                 logger.info(
                     "search_result_omitted reason=%s domain=%s score=%.2f rule=%s",
@@ -2198,7 +2253,23 @@ async def run_search_pipeline(
                     pg_result.score,
                     pg_result.rule,
                 )
-                omitted_by_reason[contract.OMIT_INJECTION_DETECTED] += 1
+                flagged_reason = contract.OMIT_INJECTION_DETECTED
+            if signals_only:
+                if flagged_reason == contract.OMIT_PROMPTGUARD_UNAVAILABLE:
+                    unscanned_results += 1
+                else:
+                    promptguard_scanned += 1
+                keep_flagged(
+                    flagged_reason,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+            else:
+                omitted_by_reason[flagged_reason] += 1
             continue
 
         if pg_result.skipped and pg_result.skip_reason == "model_unavailable":
@@ -2239,6 +2310,7 @@ async def run_search_pipeline(
             "max_scanned_results": _MAX_SEARCH_RESULTS_SCANNED,
             "omitted_results": omitted_results,
             "omitted_by_reason": dict(omitted_by_reason),
+            "flagged_results": flagged_results,
             "unscanned_results": unscanned_results,
             "duration_ms": promptguard_duration_ms,
             "local_target_ms": promptguard_latency_target_ms,
@@ -2266,6 +2338,7 @@ async def run_search_pipeline(
         unresponsive_engines=unresponsive_engines,
         omitted_results=omitted_results,
         omitted_by_reason=dict(omitted_by_reason),
+        flagged_results=flagged_results,
         unscanned_results=unscanned_results,
         promptguard_unavailable=promptguard_unavailable,
     )
