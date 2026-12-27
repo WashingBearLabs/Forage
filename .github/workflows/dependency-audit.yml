@@ -1,0 +1,84 @@
+# Dependency audit: checks every locked package against the PyPA advisory
+# database (pip-audit, via OSV), for both torch profiles the lock resolves.
+#
+# Deliberately NOT a `publish` gate and NOT in ci.yml. Advisories are published
+# on their own schedule, so a gate on them would turn unrelated PRs red the day
+# a CVE lands, and the release gates must stay a pure function of the commit
+# (`needs:` cannot span files, which is why every gate lives in ci.yml).
+# This workflow instead runs daily, on demand, and on any PR or main push that
+# changes the lock, so a CVE in the shipped native stack (curl_cffi, brotli,
+# zstandard, torch, transformers) surfaces without a manual check
+# (AUDIT 2026-12-25-051). A red run here is a prompt to bump, not a block.
+#
+# Posture matches ci.yml: read-only token, no secrets, pinned actions,
+# credentials not persisted, a pinned uv and a pinned pip-audit. Running from
+# `uv export --frozen` with --require-hashes means pip-audit audits exactly the
+# hashed pins in uv.lock and installs nothing.
+
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - .github/workflows/dependency-audit.yml
+  push:
+    branches: [main]
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - .github/workflows/dependency-audit.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.9.28"
+  PIP_AUDIT_VERSION: "2.10.1"
+
+jobs:
+  pip-audit:
+    name: pip-audit (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two torch extras conflict, so the lock resolves two profiles;
+        # cuda pulls the nvidia-* wheels the cpu profile never sees.
+        profile: [cpu, cuda]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+
+      - name: Export the locked requirements
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          uv export --frozen --extra dev --extra "$PROFILE" --all-groups \
+            --no-emit-project --format requirements-txt \
+            -o "${RUNNER_TEMP}/requirements.txt"
+
+      - name: Audit
+        run: |
+          set -euo pipefail
+          uvx --from "pip-audit==${PIP_AUDIT_VERSION}" pip-audit \
+            -r "${RUNNER_TEMP}/requirements.txt" \
+            --disable-pip --require-hashes --progress-spinner off

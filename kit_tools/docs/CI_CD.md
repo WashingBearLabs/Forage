@@ -9,7 +9,7 @@
 
 > **TEMPLATE_INTENT:** Document build pipelines, deployment triggers, and automation. How code gets to production.
 
-> Last updated: 2026-12-25
+> Last updated: 2026-12-27
 > Updated by: Claude (transport-rollout US-006: transport smoke, two contract-smoke runs)
 
 ---
@@ -446,6 +446,27 @@ a relaxation reaching a published image live in the suite.
 `docs/searxng.md` is the canonical reference for this lane, including the pin-bump procedure.
 
 ---
+
+## Dependency Audit (`dependency-audit.yml`)
+
+A second workflow, separate from `ci.yml` on purpose: it runs `pip-audit` (pinned, `2.10.1`) against
+`uv export --frozen` output with `--require-hashes`, once for each torch profile (`cpu`, `cuda`), so it
+audits exactly the hashed pins in `uv.lock` and installs nothing. It runs daily at 06:17 UTC, on
+`workflow_dispatch`, and on any PR or `main` push that changes `uv.lock`, `pyproject.toml` or the
+workflow itself.
+
+It is **not** a `publish` gate and not a required check. Advisories land on their own schedule, so a
+gate on them would turn unrelated PRs red the day a CVE is published, and the release gates must stay
+a function of the commit alone. A red run is a prompt to bump the affected package (the 2026-12-26
+security bump, PR #62, is the precedent). Local equivalent:
+
+```bash
+uv export --frozen --extra dev --extra cpu --all-groups --no-emit-project \
+  --format requirements-txt -o /tmp/req.txt
+uvx --from pip-audit==2.10.1 pip-audit -r /tmp/req.txt --disable-pip --require-hashes
+```
+
+Added for AUDIT 2026-12-25-051; both profiles were clean when it landed (2026-12-27).
 
 ## Required Checks and Branch Protection
 
