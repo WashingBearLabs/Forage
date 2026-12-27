@@ -119,6 +119,15 @@ retrieve:
 policy:
   trusted_domains: []
   verified_domains: []
+  # Per-route enforcement mode: enforce | signals_only (operator-only; a
+  # request's require_enforcement narrows signals_only back to enforce).
+  routes:
+    retrieve:
+      enforcement: enforce
+    search:
+      enforcement: enforce
+    extract:
+      enforcement: enforce
 # Operator bounds on the per-request PromptGuard policy for the fetch routes.
 # A request may not relax below `promptguard_fail_closed_floor` (shipped true:
 # a classifier outage quarantines /retrieve and omits /search results) nor

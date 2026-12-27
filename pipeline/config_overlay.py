@@ -207,7 +207,10 @@ def merge_config_overlay(
             if dotted not in leaves:
                 raise _refuse("overlay_unknown_key", _echo(dotted)) from None
             leaf_value = leaf_map[leaf]
-            _check_value(dotted, leaf_value, block.get(leaf), is_block=False)
+            # A leaf that is itself a block (``policy.routes``) is replaced
+            # whole; its own reader validates what is inside it.
+            nested = any(k.startswith(f"{dotted}.") for k in leaves)
+            _check_value(dotted, leaf_value, block.get(leaf), is_block=nested)
             block[leaf] = leaf_value
             set_keys.append(dotted)
         if leaf_map:

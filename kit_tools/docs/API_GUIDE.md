@@ -253,7 +253,7 @@ through the full pipeline, cached by `sanitizer_revision`. Only `/search` honour
 `allow_paid_fallback`, `num_results` and `providers` and scans every result at trust tier
 `standard`; only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
 and `verified_domains`. Shared by both routes: `blocked_domains`,
-`promptguard_threshold` and `promptguard_fail_closed`. On both routes, null or omitted
+`promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. On both routes, null or omitted
 threshold means the validated `config.yaml` default (shipped as `0.85`), then
 `promptguard_threshold_ceiling` bounds the requested or default value.
 
@@ -545,7 +545,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`050ed420f9b6b06eff64e0ad5fd040e6f7f6136ca2a6d18d70e0c267fe2f52d6`).
+`fa1030ef778ad9de70cd85ee95520a3a5884945c2d669bad655d5630c74626c1`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

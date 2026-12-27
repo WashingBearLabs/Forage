@@ -155,6 +155,17 @@ class RetrievedContent(BaseModel):
             "every 200, including cache hits. Added in contract 1.9.0."
         ),
     )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Stamped on every 200, including cache hits. "
+            "Added in contract 1.9.0."
+        ),
+    )
 
     # -- Provenance --
     domain: str = Field(..., min_length=1, description="Domain of final_url")
@@ -265,6 +276,16 @@ class ExtractedContent(BaseModel):
     sanitizer_revision: str = Field(
         ..., min_length=1, description="Derived sanitization pipeline revision"
     )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Added in contract 1.9.0."
+        ),
+    )
 
     @field_validator("content_type")
     @classmethod
@@ -293,9 +314,10 @@ class RetrieveRequest(BaseModel):
     `verified_domains` only to compare them with operator policy (they never
     grant trust); only `/search` honours `allow_paid_fallback`, `num_results`
     and `providers` and scans every result at trust tier `standard`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
 
@@ -367,6 +389,14 @@ class RetrieveRequest(BaseModel):
             "unavailable regardless of this flag."
         ),
     )
+    require_enforcement: bool = Field(
+        default=False,
+        description=(
+            "When True, this request runs in enforce mode even on a route the "
+            "operator set to signals_only. Can only tighten: False leaves the "
+            "operator's mode unchanged. Added in contract 1.9.0."
+        ),
+    )
 
 
 class SearchRequest(BaseModel):
@@ -381,9 +411,10 @@ class SearchRequest(BaseModel):
     at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and
     `extract_mode`, and accepts `trusted_domains` and `verified_domains` only
     to compare them with operator policy (they never grant trust).
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
 
@@ -408,6 +439,14 @@ class SearchRequest(BaseModel):
             "When True, drop search results if PromptGuard is unavailable "
             "(fail-closed). When False, allow with a suspicion marker (fail-open). "
             "Bounded by the operator's floor."
+        ),
+    )
+    require_enforcement: bool = Field(
+        default=False,
+        description=(
+            "When True, this request runs in enforce mode even on a route the "
+            "operator set to signals_only. Can only tighten: False leaves the "
+            "operator's mode unchanged. Added in contract 1.9.0."
         ),
     )
     providers: list[str] = Field(
@@ -668,5 +707,15 @@ class SearchResponse(BaseModel):
             "fail_closed_floor, threshold_ceiling (this route has no trust "
             "lists, so the two not_granted tokens never appear here). Empty "
             "when nothing was ignored. Added in contract 1.9.0."
+        ),
+    )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Added in contract 1.9.0."
         ),
     )

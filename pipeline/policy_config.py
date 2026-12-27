@@ -15,9 +15,15 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, cast
 
-from pipeline.policy_core import OperatorPolicy
+from pipeline.policy_core import (
+    ROUTES,
+    Enforcement,
+    OperatorPolicy,
+    Route,
+)
 from url_validator import (
     domain_list_bytes,
     hostname_matches,
@@ -26,7 +32,8 @@ from url_validator import (
 
 logger = logging.getLogger(__name__)
 
-POLICY_LEAVES: tuple[str, ...] = ("trusted_domains", "verified_domains")
+POLICY_LEAVES: tuple[str, ...] = ("trusted_domains", "verified_domains", "routes")
+ROUTE_LEAVES: tuple[str, ...] = ("enforcement",)
 
 _SAFE_LEAF = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _UNPRINTABLE = "<unprintable key>"
@@ -37,6 +44,7 @@ REASON_NOT_LIST = "not_list"
 REASON_INVALID_ENTRY = "invalid_entry"
 REASON_TOO_LARGE = "too_large"
 REASON_BELOW_THRESHOLD = "below_threshold"
+REASON_UNKNOWN_VALUE = "unknown_value"
 
 TRUSTED_ALSO_BLOCKED = "policy_trusted_also_blocked"
 
@@ -71,6 +79,34 @@ def _operator_list(raw: object, key: str, budget_bytes: int) -> tuple[str, ...]:
     if dropped:
         raise _refuse(key, REASON_INVALID_ENTRY)
     return tuple(dict.fromkeys(normalized))
+
+
+def _route_enforcement(raw: object) -> dict[Route, Enforcement]:
+    """Read ``policy.routes``; every route defaults to ``enforce``."""
+    if not isinstance(raw, dict):
+        raise _refuse("policy.routes", REASON_NOT_MAPPING)
+    routes = cast(dict[object, object], raw)
+    for route in routes:
+        if route not in ROUTES:
+            raise _refuse(f"policy.routes.{_echo_leaf(route)}", REASON_UNKNOWN_KEY)
+    resolved: dict[Route, Enforcement] = {}
+    for route in ROUTES:
+        raw_route: object = routes.get(route, {})
+        key = f"policy.routes.{route}"
+        if not isinstance(raw_route, dict):
+            raise _refuse(key, REASON_NOT_MAPPING)
+        leaves = cast(dict[object, object], raw_route)
+        for leaf in leaves:
+            if leaf not in ROUTE_LEAVES:
+                raise _refuse(f"{key}.{_echo_leaf(leaf)}", REASON_UNKNOWN_KEY)
+        mode: object = leaves.get("enforcement", "enforce")
+        if mode == "enforce":
+            resolved[route] = "enforce"
+        elif mode == "signals_only":
+            resolved[route] = "signals_only"
+        else:
+            raise _refuse(f"{key}.enforcement", REASON_UNKNOWN_VALUE)
+    return resolved
 
 
 def _blocked_by(entry: str, seed_blocklist: Sequence[str]) -> bool:
@@ -116,6 +152,8 @@ def operator_policy_from_config(
         ),
     }
 
+    route_enforcement = _route_enforcement(block.get("routes", {}))
+
     if explicit_ceiling is None:
         effective_ceiling = threshold
     elif explicit_ceiling < threshold:
@@ -123,7 +161,7 @@ def operator_policy_from_config(
     else:
         effective_ceiling = explicit_ceiling
 
-    for leaf in POLICY_LEAVES:
+    for leaf in ("trusted_domains", "verified_domains"):
         for entry in lists[leaf]:
             if _blocked_by(entry, seed_blocklist):
                 logger.warning(
@@ -137,11 +175,13 @@ def operator_policy_from_config(
         threshold=threshold,
         threshold_ceiling=effective_ceiling,
         seed_blocklist=tuple(seed_blocklist),
+        route_enforcement=MappingProxyType(route_enforcement),
     )
 
 
 __all__ = [
     "POLICY_LEAVES",
+    "ROUTE_LEAVES",
     "TRUSTED_ALSO_BLOCKED",
     "PolicyConfigurationError",
     "operator_policy_from_config",

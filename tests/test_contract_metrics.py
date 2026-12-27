@@ -999,6 +999,9 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "retrieve.fetch_transport",
         "policy.trusted_domains",
         "policy.verified_domains",
+        "policy.routes.retrieve.enforcement",
+        "policy.routes.search.enforcement",
+        "policy.routes.extract.enforcement",
     }
 )
 _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
@@ -1021,6 +1024,10 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "extraction.max_queued_upload_bytes",
         "retrieve",
         "policy",
+        "policy.routes",
+        "policy.routes.retrieve",
+        "policy.routes.search",
+        "policy.routes.extract",
         "retrieve.fetch_concurrency",
         "retrieve.admission_queue_depth",
         "retrieve.max_queued_fetch_bytes",
@@ -1076,6 +1083,10 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
             **{f"search_{key}": value for key, value in targets.items()},
             "policy.trusted_domains": list(state.operator_policy.trusted_domains),
             "policy.verified_domains": list(state.operator_policy.verified_domains),
+            **{
+                f"policy.routes.{route}.enforcement": mode
+                for route, mode in state.operator_policy.route_enforcement.items()
+            },
         }
         batch_size = state.classifier.device_state().effective_batch_size
     # Throughput only, so outside the security loop, but still pinned shipped.
@@ -1091,13 +1102,12 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
     assert "promptguard_threshold_ceiling" not in shipped
     shipped["promptguard_threshold_ceiling"] = shipped["promptguard_threshold"]
     for key in sorted(SECURITY_RELEVANT_CONFIG_KEYS):
-        block, separator, leaf = key.partition(".")
-        assert block in shipped, f"Missing shipped key: {key}"
-        if separator:
-            assert leaf in shipped[block], f"Missing shipped key: {key}"
-            actual = shipped[block][leaf]
-        else:
-            actual = shipped[key]
+        actual: Any = shipped
+        for part in key.split("."):
+            assert isinstance(actual, dict) and part in actual, (
+                f"Missing shipped key: {key}"
+            )
+            actual = cast(dict[str, Any], actual)[part]
         assert actual == defaults[key], (
             f"{key}: shipped {actual!r} != code default {defaults[key]!r}"
         )

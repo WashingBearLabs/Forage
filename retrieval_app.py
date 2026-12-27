@@ -522,6 +522,13 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "policy",
         "policy.trusted_domains",
         "policy.verified_domains",
+        "policy.routes",
+        "policy.routes.retrieve",
+        "policy.routes.retrieve.enforcement",
+        "policy.routes.search",
+        "policy.routes.search.enforcement",
+        "policy.routes.extract",
+        "policy.routes.extract.enforcement",
     }
 )
 
@@ -1435,7 +1442,15 @@ _ROUTE_LOC_ALLOWLIST: dict[str, frozenset[str]] = {
     "/search": frozenset(SearchRequest.model_fields),
     "/retrieve": frozenset(RetrieveRequest.model_fields),
     "/extract": frozenset(
-        {"file", "filename", "mime_hint", "extract_mode", "request_id", "timeout_s"}
+        {
+            "file",
+            "filename",
+            "mime_hint",
+            "extract_mode",
+            "request_id",
+            "timeout_s",
+            "require_enforcement",
+        }
     ),
 }
 _FRAMEWORK_LOC_SEGMENTS = frozenset({"body", "query", "path", "header"})
@@ -2731,9 +2746,10 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     `trusted_domains` and `verified_domains` only to compare them with operator
     policy (they never grant trust); only `/search` honours `allow_paid_fallback`,
     `num_results` and `providers` and scans every result at trust tier `standard`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
     retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
@@ -2768,7 +2784,9 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
                 trusted_domains=requested_trusted,
                 verified_domains=requested_verified,
                 blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
             ),
+            route="retrieve",
         )
         content = await run_retrieve_pipeline(
             body,
@@ -2797,6 +2815,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
             "effective_promptguard_fail_closed": policy.fail_closed,
             "effective_promptguard_threshold": policy.threshold,
             "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
         }
     )
 
@@ -2867,6 +2886,7 @@ async def extract(
     extract_mode: Annotated[Literal["summary", "full"], Form()] = "full",
     request_id: Annotated[str | None, Form()] = None,
     timeout_s: Annotated[float | None, Form(gt=0)] = None,
+    require_enforcement: Annotated[bool, Form()] = False,
 ) -> ExtractedContent | JSONResponse:
     """Extract an internal-network upload with fixed untrusted fail-closed policy.
 
@@ -2906,9 +2926,12 @@ async def extract(
             )
         # An upload sends no policy inputs, so this is the operator's own
         # threshold. UNTRUSTED and fail-closed are fixed in the pipeline.
-        threshold = resolve(
-            request.app.state.operator_policy, RequestPolicyInputs()
-        ).threshold
+        extract_policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(require_enforcement=require_enforcement),
+            route="extract",
+        )
+        threshold = extract_policy.threshold
         spool = await _spool_upload(file, max_bytes=settings.max_input_bytes)
         size = spool.size
         result = await run_extract_pipeline_from_file(
@@ -2943,7 +2966,7 @@ async def extract(
                 "duration": round(time.monotonic() - started_at, 3),
             },
         )
-        return result
+        return result.model_copy(update={"enforcement": extract_policy.enforcement})
     except PipelineError as exc:
         request.app.state.extraction_metrics.record_verdict(exc.error)
         logger.info(
@@ -2987,9 +3010,10 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
     `verified_domains` only to compare them with operator policy (they never
     grant trust).
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
     search_metrics: SearchMetrics = request.app.state.search_metrics
@@ -3017,7 +3041,9 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
                 fail_closed=body.promptguard_fail_closed,
                 threshold=body.promptguard_threshold,
                 blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
             ),
+            route="search",
         )
         # The policy 422 is raised inside the same `try` as the pipeline's
         # own, so one `except` records every `search_unavailable` from the
@@ -3057,5 +3083,6 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             "effective_promptguard_fail_closed": policy.fail_closed,
             "effective_promptguard_threshold": policy.threshold,
             "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
         }
     )

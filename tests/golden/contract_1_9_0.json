@@ -80,6 +80,16 @@
         "title": "Content Type",
         "type": "string"
       },
+      "enforcement": {
+        "default": "enforce",
+        "description": "Effective enforcement mode for this request: the operator's policy.routes.<route>.enforcement, narrowed to enforce when the request set require_enforcement. A request can never produce signals_only on a route the operator left at enforce. Added in contract 1.9.0.",
+        "enum": [
+          "enforce",
+          "signals_only"
+        ],
+        "title": "Enforcement",
+        "type": "string"
+      },
       "injection_detected": {
         "default": false,
         "description": "Whether prompt injection was detected",
@@ -477,6 +487,16 @@
         "title": "Effective Promptguard Threshold",
         "type": "number"
       },
+      "enforcement": {
+        "default": "enforce",
+        "description": "Effective enforcement mode for this request: the operator's policy.routes.<route>.enforcement, narrowed to enforce when the request set require_enforcement. A request can never produce signals_only on a route the operator left at enforce. Stamped on every 200, including cache hits. Added in contract 1.9.0.",
+        "enum": [
+          "enforce",
+          "signals_only"
+        ],
+        "title": "Enforcement",
+        "type": "string"
+      },
       "final_url": {
         "description": "URL after redirects resolved",
         "minLength": 1,
@@ -634,7 +654,7 @@
     "type": "object"
   },
   "SearchRequest": {
-    "description": "Inbound request to run a web search.\n\n`/search` finds and returns provider-extracted content for a query\nacross sources \u2014 snippets or chunks, per result `content_kind` \u2014 from\nthe configured provider chain, every result sanitized, never cached;\n`/retrieve` fetches and sanitizes one caller-named URL through the full\npipeline, cached by `sanitizer_revision`. Only `/search` honours\n`allow_paid_fallback`, `num_results` and `providers` and scans every result\nat trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and\n`extract_mode`, and accepts `trusted_domains` and `verified_domains` only\nto compare them with operator policy (they never grant trust).\nShared by both routes: `blocked_domains`, `promptguard_threshold` and\n`promptguard_fail_closed`. On both routes, an omitted or null threshold\nuses the validated `config.yaml` default (shipped as 0.85), then\n`promptguard_threshold_ceiling` bounds the requested or default value.",
+    "description": "Inbound request to run a web search.\n\n`/search` finds and returns provider-extracted content for a query\nacross sources \u2014 snippets or chunks, per result `content_kind` \u2014 from\nthe configured provider chain, every result sanitized, never cached;\n`/retrieve` fetches and sanitizes one caller-named URL through the full\npipeline, cached by `sanitizer_revision`. Only `/search` honours\n`allow_paid_fallback`, `num_results` and `providers` and scans every result\nat trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and\n`extract_mode`, and accepts `trusted_domains` and `verified_domains` only\nto compare them with operator policy (they never grant trust).\nShared by both routes: `blocked_domains`, `promptguard_threshold`,\n`promptguard_fail_closed` and `require_enforcement`. On both routes, an\nomitted or null threshold uses the validated `config.yaml` default\n(shipped as 0.85), then\n`promptguard_threshold_ceiling` bounds the requested or default value.",
     "properties": {
       "allow_paid_fallback": {
         "default": true,
@@ -692,6 +712,12 @@
         "minLength": 1,
         "title": "Query",
         "type": "string"
+      },
+      "require_enforcement": {
+        "default": false,
+        "description": "When True, this request runs in enforce mode even on a route the operator set to signals_only. Can only tighten: False leaves the operator's mode unchanged. Added in contract 1.9.0.",
+        "title": "Require Enforcement",
+        "type": "boolean"
       }
     },
     "required": [
@@ -795,6 +821,16 @@
         "minimum": 0.0,
         "title": "Effective Promptguard Threshold",
         "type": "number"
+      },
+      "enforcement": {
+        "default": "enforce",
+        "description": "Effective enforcement mode for this request: the operator's policy.routes.<route>.enforcement, narrowed to enforce when the request set require_enforcement. A request can never produce signals_only on a route the operator left at enforce. Added in contract 1.9.0.",
+        "enum": [
+          "enforce",
+          "signals_only"
+        ],
+        "title": "Enforcement",
+        "type": "string"
       },
       "fallback_fired": {
         "default": false,

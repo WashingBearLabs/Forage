@@ -55,6 +55,10 @@ components:
           - type: string
           - type: 'null'
           title: Request Id
+        require_enforcement:
+          default: false
+          title: Require Enforcement
+          type: boolean
         timeout_s:
           anyOf:
           - exclusiveMinimum: 0.0
@@ -232,6 +236,17 @@ components:
         content_type:
           description: 'Source format: ''pdf'' or ''text'''
           title: Content Type
+          type: string
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Added in contract
+            1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
           type: string
         injection_detected:
           default: false
@@ -981,11 +996,13 @@ components:
 
         and `providers` and scans every result at trust tier `standard`.
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       properties:
@@ -1035,6 +1052,13 @@ components:
             block independently. Null or omitted uses the server's validated config.yaml default
             (shipped as 0.85). The requested or default value is bounded by promptguard_threshold_ceiling.
           title: Promptguard Threshold
+        require_enforcement:
+          default: false
+          description: 'When True, this request runs in enforce mode even on a route the operator
+            set to signals_only. Can only tighten: False leaves the operator''s mode unchanged.
+            Added in contract 1.9.0.'
+          title: Require Enforcement
+          type: boolean
         trusted_domains:
           description: 'Domains the caller asks to treat as trusted. Compared against the
             operator''s policy.trusted_domains and never grants trust: an entry the operator
@@ -1136,6 +1160,17 @@ components:
           minimum: 0.0
           title: Effective Promptguard Threshold
           type: number
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Stamped on every
+            200, including cache hits. Added in contract 1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
+          type: string
         final_url:
           description: URL after redirects resolved
           minLength: 1
@@ -1429,11 +1464,13 @@ components:
 
         to compare them with operator policy (they never grant trust).
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       properties:
@@ -1506,6 +1543,13 @@ components:
           minLength: 1
           title: Query
           type: string
+        require_enforcement:
+          default: false
+          description: 'When True, this request runs in enforce mode even on a route the operator
+            set to signals_only. Can only tighten: False leaves the operator''s mode unchanged.
+            Added in contract 1.9.0.'
+          title: Require Enforcement
+          type: boolean
       required:
       - query
       title: SearchRequest
@@ -1535,6 +1579,17 @@ components:
           minimum: 0.0
           title: Effective Promptguard Threshold
           type: number
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Added in contract
+            1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
+          type: string
         fallback_fired:
           default: false
           description: 'True iff the provider chain advanced past the first provider before
@@ -1973,11 +2028,13 @@ paths:
 
         `num_results` and `providers` and scans every result at trust tier `standard`.
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       operationId: retrieve_retrieve_post
@@ -2031,11 +2088,13 @@ paths:
 
         grant trust).
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       operationId: search_search_post

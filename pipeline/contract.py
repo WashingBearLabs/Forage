@@ -281,6 +281,14 @@ MINOR when fields are only added.
   ``/retrieve`` (fresh and cache hit) and ``/search``; ``/extract`` never moves
   them. ``retrieve.policy_suffix_trusted_skip`` keeps its meaning and now
   counts only operator-granted suffix matches. Additive.
+  Continuation: ``RetrievedContent``, ``SearchResponse`` and
+  ``ExtractedContent`` gain ``enforcement`` (``enforce`` | ``signals_only``,
+  default ``enforce``), the effective mode from the operator-only
+  ``policy.routes.<route>.enforcement``, stamped on every 200 (``/retrieve``
+  cache hits included); ``RetrieveRequest`` and ``SearchRequest`` gain
+  ``require_enforcement`` (bool, default false) and ``/extract`` an optional
+  ``require_enforcement`` form field, which can only narrow ``signals_only`` to
+  ``enforce``. Not a cache-key input. Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

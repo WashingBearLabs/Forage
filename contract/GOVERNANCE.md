@@ -764,7 +764,7 @@ Hints* (owner pre-resolution, 2026-10-06); `pipeline/stage4_structuring.py`
 
 ### (n) Removing caller widening and enforcing defaults is an expedited MINOR, window waived
 
-**Source:** `kit_tools/specs/feature-policy-core.md`, US-001 and Clarifications (session
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001 and Clarifications (session
 2026-12-25); precedents (g), (h), (i) and (l).
 
 **Ruling:** `forage-policy-core` makes the operator the only author of policy; a caller
@@ -800,7 +800,7 @@ caller trust must set the operator lists before upgrading.
 
 ### (o) Operator signals-only mode is MINOR: new optional fields, default enforce, never caller-selectable
 
-**Source:** `kit_tools/specs/feature-policy-core.md`, US-001; precedents (b) and (i).
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001; precedents (b) and (i).
 
 **Ruling:** an operator may configure a route as **signals-only**: PromptGuard still runs
 and its verdict is reported, but a block does not withhold the body. This adds optional
@@ -827,7 +827,7 @@ reading rule above.
 
 ### (p) The opt-in bearer token adds `/health.auth_required` and a 401: MINOR
 
-**Source:** `kit_tools/specs/feature-policy-core.md`, US-001;
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001;
 `tests/test_contract_errors.py`; precedent (b).
 
 **Ruling:** `FORAGE_API_TOKEN` enables an optional runtime bearer token. The contract

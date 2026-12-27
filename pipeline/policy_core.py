@@ -20,9 +20,10 @@ fixed order of :data:`IGNORED_TOKENS`.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Final
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Final, Literal
 
 from url_validator import hostname_matches
 
@@ -30,6 +31,17 @@ IGNORED_FAIL_CLOSED_FLOOR: Final = "fail_closed_floor"
 IGNORED_THRESHOLD_CEILING: Final = "threshold_ceiling"
 IGNORED_TRUSTED_NOT_GRANTED: Final = "trusted_not_granted"
 IGNORED_VERIFIED_NOT_GRANTED: Final = "verified_not_granted"
+
+Route = Literal["retrieve", "search", "extract"]
+Enforcement = Literal["enforce", "signals_only"]
+
+ROUTES: Final[tuple[Route, ...]] = ("retrieve", "search", "extract")
+ENFORCEMENT_MODES: Final[tuple[Enforcement, ...]] = ("enforce", "signals_only")
+
+
+def _all_enforce() -> Mapping[Route, Enforcement]:
+    return MappingProxyType(dict.fromkeys(ROUTES, "enforce"))
+
 
 # The documented, fixed emission order of ``EffectivePolicy.ignored``.
 IGNORED_TOKENS: Final[tuple[str, ...]] = (
@@ -54,6 +66,8 @@ class OperatorPolicy:
     threshold: float = 0.85
     threshold_ceiling: float = 1.0
     seed_blocklist: tuple[str, ...] = ()
+    # Operator-only: a route absent from the mapping is ``enforce``.
+    route_enforcement: Mapping[Route, Enforcement] = field(default_factory=_all_enforce)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +82,8 @@ class RequestPolicyInputs:
     trusted_domains: Sequence[str] = ()
     verified_domains: Sequence[str] = ()
     blocked_domains: Sequence[str] = ()
+    # Can only tighten: ``True`` forces ``enforce``; ``False`` changes nothing.
+    require_enforcement: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +96,7 @@ class EffectivePolicy:
     verified_domains: tuple[str, ...]
     blocked_domains: tuple[str, ...]
     ignored: tuple[str, ...] = ()
+    enforcement: Enforcement = "enforce"
 
 
 def _granted(entry: str, operator_entries: Sequence[str]) -> bool:
@@ -100,8 +117,17 @@ def _granted(entry: str, operator_entries: Sequence[str]) -> bool:
     return False
 
 
-def resolve(operator: OperatorPolicy, inputs: RequestPolicyInputs) -> EffectivePolicy:
-    """Resolve one request against the operator's policy; never loosen it."""
+def resolve(
+    operator: OperatorPolicy,
+    inputs: RequestPolicyInputs,
+    *,
+    route: Route,
+) -> EffectivePolicy:
+    """Resolve one request against the operator's policy; never loosen it.
+
+    ``enforcement`` is ``signals_only`` only when the operator set it for
+    ``route`` and the request did not set ``require_enforcement``.
+    """
     ignored: set[str] = set()
 
     requested_fail_closed = True if inputs.fail_closed is None else inputs.fail_closed
@@ -121,6 +147,13 @@ def resolve(operator: OperatorPolicy, inputs: RequestPolicyInputs) -> EffectiveP
     if any(not _granted(e, operator.verified_domains) for e in inputs.verified_domains):
         ignored.add(IGNORED_VERIFIED_NOT_GRANTED)
 
+    enforcement: Enforcement = (
+        "signals_only"
+        if operator.route_enforcement.get(route, "enforce") == "signals_only"
+        and not inputs.require_enforcement
+        else "enforce"
+    )
+
     return EffectivePolicy(
         fail_closed=fail_closed,
         threshold=threshold,
@@ -130,4 +163,5 @@ def resolve(operator: OperatorPolicy, inputs: RequestPolicyInputs) -> EffectiveP
             dict.fromkeys([*operator.seed_blocklist, *inputs.blocked_domains])
         ),
         ignored=tuple(token for token in IGNORED_TOKENS if token in ignored),
+        enforcement=enforcement,
     )

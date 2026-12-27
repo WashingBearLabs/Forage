@@ -35,8 +35,8 @@ through the full pipeline, cached by `sanitizer_revision`. Only `/retrieve` hono
 `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`; only
 `/search` honours `allow_paid_fallback`, `num_results` and `providers` and scans every
 result at trust tier `standard`. Shared by both routes: `blocked_domains`,
-`promptguard_threshold` and `promptguard_fail_closed`. On both routes an omitted or
-null threshold uses the validated `config.yaml` default (shipped as 0.85), then
+`promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. On both routes
+an omitted or null threshold uses the validated `config.yaml` default (shipped as 0.85), then
 `promptguard_threshold_ceiling` bounds the requested or default value.
 
 <!-- boundary-text:end -->
@@ -1437,7 +1437,7 @@ per user. A single-user deployment's user is its operator and writes them into i
 
 Entries are hostnames, normalised like a request's (`.example.com` covers subdomains). Boot is
 refused, naming the key and never the value, for a `policy` that is not a mapping, an unknown
-`policy.*` leaf, a leaf that is not a list, an entry that is not a valid hostname, or a list over
+`policy.*` leaf, an unknown `policy.routes.<route>.enforcement` value, a leaf that is not a list, an entry that is not a valid hostname, or a list over
 `policy_domain_entries_max_bytes`. An entry the `seed_blocklist` also matches boots with a
 `policy_trusted_also_blocked` WARNING: blocked wins at runtime. The block merges leaf by leaf
 under `FORAGE_CONFIG_OVERLAY`.
@@ -1446,6 +1446,13 @@ under `FORAGE_CONFIG_OVERLAY`.
 |-----|---------|---------------|---------|
 | `trusted_domains` | `[]` | list of hostnames | Hosts whose content skips PromptGuard (trust tier `trusted`). Security-relevant: only the operator can grant it. |
 | `verified_domains` | `[]` | list of hostnames | Hosts that fail open when the classifier is unavailable (trust tier `verified`). Security-relevant: only the operator can grant it. |
+| `routes` | `{}` | mapping of `retrieve` / `search` / `extract` | Per-route settings. An unknown route or leaf refuses boot. Replaced whole under `FORAGE_CONFIG_OVERLAY`. |
+| `routes.retrieve` | `{}` | mapping | `/retrieve`'s route settings. |
+| `routes.retrieve.enforcement` | `enforce` | `enforce` \| `signals_only` | `/retrieve`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
+| `routes.search` | `{}` | mapping | `/search`'s route settings. |
+| `routes.search.enforcement` | `enforce` | `enforce` \| `signals_only` | `/search`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
+| `routes.extract` | `{}` | mapping | `/extract`'s route settings. |
+| `routes.extract.enforcement` | `enforce` | `enforce` \| `signals_only` | `/extract`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
 
 ### Top-level PromptGuard policy keys
 

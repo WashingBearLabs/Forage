@@ -636,6 +636,7 @@ _REQUEST_FIELD_CASES = {
         "providers",
         "blocked_domains",
         "allow_paid_fallback",
+        "require_enforcement",
     },
     "/retrieve": {
         "url",
@@ -646,6 +647,7 @@ _REQUEST_FIELD_CASES = {
         "blocked_domains",
         "promptguard_threshold",
         "promptguard_fail_closed",
+        "require_enforcement",
     },
 }
 _EXTRACT_FIELDS = frozenset(inspect.signature(retrieval_app.extract).parameters) - {
@@ -710,7 +712,7 @@ async def _post_marker_case(
             if field == "file":
                 files = {"unused": ("document.txt", b"safe", "text/plain")}
                 data["file"] = _VALIDATION_MARKER
-            elif field in {"extract_mode", "timeout_s"}:
+            elif field in {"extract_mode", "timeout_s", "require_enforcement"}:
                 data[field] = _VALIDATION_MARKER
             else:
                 data.pop(field, None)

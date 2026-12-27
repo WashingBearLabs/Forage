@@ -106,7 +106,14 @@ def test_both_shipped_files_enforce_and_carry_no_ceiling() -> None:
         shipped = _shipped(name)
         assert shipped["promptguard_fail_closed_floor"] is True
         assert "promptguard_threshold_ceiling" not in shipped
-        assert shipped["policy"] == {"trusted_domains": [], "verified_domains": []}
+        assert shipped["policy"] == {
+            "trusted_domains": [],
+            "verified_domains": [],
+            "routes": {
+                route: {"enforcement": "enforce"}
+                for route in ("retrieve", "search", "extract")
+            },
+        }
     assert PROMPTGUARD_FAIL_CLOSED_FLOOR is True
     assert (
         _shipped("config.yaml")["promptguard_threshold"]

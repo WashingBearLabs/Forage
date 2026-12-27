@@ -25,7 +25,14 @@ from models import (
 from pipeline import orchestrator
 from pipeline.extraction_limits import extraction_settings_from_config
 from pipeline.orchestrator import PipelineError
-from pipeline.policy_core import IGNORED_TOKENS, EffectivePolicy, OperatorPolicy
+from pipeline.policy_core import (
+    IGNORED_TOKENS,
+    ROUTES,
+    EffectivePolicy,
+    Enforcement,
+    OperatorPolicy,
+    Route,
+)
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import ProviderSearchResult
 from pipeline.stage3_promptguard import PromptGuardSettings
@@ -974,3 +981,97 @@ async def test_extract_never_moves_the_ignored_counters(
     )
     assert response.status_code == 200
     assert _ignored_counts() == _counts()
+
+
+# -- per-route enforcement mode (signals-only US-001) --------------------------
+
+_EXTRACT_UPLOAD = {"file": ("article.txt", b"A calm article.", "text/plain")}
+
+
+def _operate_mode(route: Route, mode: Enforcement) -> None:
+    """Set one route's operator enforcement; the others stay ``enforce``."""
+    modes: dict[Route, Enforcement] = dict.fromkeys(ROUTES, "enforce")
+    modes[route] = mode
+    app.state.operator_policy = OperatorPolicy(route_enforcement=modes)
+
+
+async def _post(
+    client: httpx.AsyncClient, route: Route, *, require: bool | None = None
+) -> httpx.Response:
+    if route == "extract":
+        data: dict[str, str] = {"filename": "article.txt"}
+        if require is not None:
+            data["require_enforcement"] = "true" if require else "false"
+        return await client.post("/extract", files=_EXTRACT_UPLOAD, data=data)
+    body: dict[str, object] = (
+        {"url": _URL} if route == "retrieve" else {"query": "gardening"}
+    )
+    if require is not None:
+        body["require_enforcement"] = require
+    return await client.post(f"/{route}", json=body)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("require", [None, False, True])
+async def test_every_route_stamps_enforce_when_the_operator_left_it_enforcing(
+    client: httpx.AsyncClient, route: Route, require: bool | None
+) -> None:
+    _operate_mode(route, "enforce")
+    app.state.classifier = _classifier(0.0)
+    response = await _post(client, route, require=require)
+    assert response.status_code == 200
+    assert response.json()["enforcement"] == "enforce"
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    ("require", "expected"),
+    [(None, "signals_only"), (False, "signals_only"), (True, "enforce")],
+)
+async def test_signals_only_is_served_only_when_the_request_did_not_require_enforcement(
+    client: httpx.AsyncClient, route: Route, require: bool | None, expected: str
+) -> None:
+    _operate_mode(route, "signals_only")
+    app.state.classifier = _classifier(0.0)
+    response = await _post(client, route, require=require)
+    assert response.status_code == 200
+    assert response.json()["enforcement"] == expected
+
+
+@pytest.mark.parametrize("other", ["search", "extract"])
+async def test_one_routes_signals_only_does_not_reach_another_route(
+    client: httpx.AsyncClient, other: Route
+) -> None:
+    _operate_mode(other, "signals_only")
+    app.state.classifier = _classifier(0.0)
+    response = await _post(client, "retrieve")
+    assert response.json()["enforcement"] == "enforce"
+
+
+async def test_retrieve_cache_hits_are_stamped_with_this_requests_enforcement(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate_mode("retrieve", "signals_only")
+    app.state.cache = ContentCache(storage=FakeStorage())
+    app.state.classifier = _classifier(0.0)
+    warm = await _post(client, "retrieve")
+    assert warm.json()["cache_hit"] is False
+    assert warm.json()["enforcement"] == "signals_only"
+    hit = await _post(client, "retrieve", require=True)
+    assert hit.json()["cache_hit"] is True
+    assert hit.json()["enforcement"] == "enforce"
+    again = await _post(client, "retrieve")
+    assert again.json()["cache_hit"] is True
+    assert again.json()["enforcement"] == "signals_only"
+
+
+@pytest.mark.parametrize("route", ["retrieve", "search"])
+async def test_require_enforcement_rejects_a_non_boolean(
+    client: httpx.AsyncClient, route: Route
+) -> None:
+    body: dict[str, object] = (
+        {"url": _URL} if route == "retrieve" else {"query": "gardening"}
+    )
+    body["require_enforcement"] = "signals_only"
+    response = await client.post(f"/{route}", json=body)
+    assert response.status_code == 422

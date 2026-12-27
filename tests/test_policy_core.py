@@ -18,9 +18,12 @@ from pipeline.policy_config import (
 )
 from pipeline.policy_core import (
     IGNORED_TOKENS,
+    ROUTES,
     EffectivePolicy,
+    Enforcement,
     OperatorPolicy,
     RequestPolicyInputs,
+    Route,
     resolve,
 )
 
@@ -40,7 +43,7 @@ def _op(**overrides: Any) -> OperatorPolicy:
 
 
 def test_the_default_extract_inputs_take_the_operator_values() -> None:
-    effective = resolve(_op(), RequestPolicyInputs())
+    effective = resolve(_op(), RequestPolicyInputs(), route="retrieve")
     assert effective == EffectivePolicy(
         fail_closed=True,
         threshold=0.8,
@@ -66,7 +69,9 @@ def test_fail_closed_can_be_set_on_but_not_off_under_the_floor(
     floor: bool, requested: bool | None, expected: bool, ignored: tuple[str, ...]
 ) -> None:
     effective = resolve(
-        _op(fail_closed_floor=floor), RequestPolicyInputs(fail_closed=requested)
+        _op(fail_closed_floor=floor),
+        RequestPolicyInputs(fail_closed=requested),
+        route="retrieve",
     )
     assert effective.fail_closed is expected
     assert effective.ignored == ignored
@@ -85,7 +90,9 @@ def test_fail_closed_can_be_set_on_but_not_off_under_the_floor(
 def test_threshold_can_be_lowered_but_never_raised_above_the_ceiling(
     requested: float | None, expected: float, ignored: tuple[str, ...]
 ) -> None:
-    effective = resolve(_op(), RequestPolicyInputs(threshold=requested))
+    effective = resolve(
+        _op(), RequestPolicyInputs(threshold=requested), route="retrieve"
+    )
     assert effective.threshold == expected
     assert effective.ignored == ignored
 
@@ -106,7 +113,9 @@ def test_threshold_can_be_lowered_but_never_raised_above_the_ceiling(
 def test_a_caller_never_adds_a_trusted_host(
     caller: tuple[str, ...], token: tuple[str, ...]
 ) -> None:
-    effective = resolve(_op(), RequestPolicyInputs(trusted_domains=caller))
+    effective = resolve(
+        _op(), RequestPolicyInputs(trusted_domains=caller), route="retrieve"
+    )
     assert effective.trusted_domains == (".trusted.example",)
     assert effective.ignored == token
 
@@ -123,27 +132,35 @@ def test_a_caller_never_adds_a_trusted_host(
 def test_a_caller_never_adds_a_verified_host(
     caller: tuple[str, ...], token: tuple[str, ...]
 ) -> None:
-    effective = resolve(_op(), RequestPolicyInputs(verified_domains=caller))
+    effective = resolve(
+        _op(), RequestPolicyInputs(verified_domains=caller), route="retrieve"
+    )
     assert effective.verified_domains == ("verified.example",)
     assert effective.ignored == token
 
 
 def test_an_operator_list_is_kept_when_the_caller_sends_none() -> None:
-    effective = resolve(_op(), RequestPolicyInputs(trusted_domains=("x.example",)))
+    effective = resolve(
+        _op(), RequestPolicyInputs(trusted_domains=("x.example",)), route="retrieve"
+    )
     assert effective.trusted_domains == (".trusted.example",)
     assert effective.verified_domains == ("verified.example",)
 
 
 def test_a_caller_adds_blocked_hosts_but_never_removes_operator_ones() -> None:
     effective = resolve(
-        _op(), RequestPolicyInputs(blocked_domains=("evil.example", "seed.example"))
+        _op(),
+        RequestPolicyInputs(blocked_domains=("evil.example", "seed.example")),
+        route="retrieve",
     )
     assert effective.blocked_domains == ("seed.example", "evil.example")
 
 
 def test_a_caller_blocked_operator_trusted_host_is_blocked() -> None:
     effective = resolve(
-        _op(), RequestPolicyInputs(blocked_domains=("a.trusted.example",))
+        _op(),
+        RequestPolicyInputs(blocked_domains=("a.trusted.example",)),
+        route="retrieve",
     )
     assert "a.trusted.example" in effective.blocked_domains
     assert effective.trusted_domains == (".trusted.example",)
@@ -158,9 +175,75 @@ def test_ignored_is_deduplicated_and_in_the_documented_order() -> None:
             trusted_domains=("a.example", "b.example"),
             verified_domains=("c.example", "d.example"),
         ),
+        route="retrieve",
     )
     assert effective.ignored == IGNORED_TOKENS
     assert len(set(effective.ignored)) == len(effective.ignored)
+
+
+# -- per-route enforcement -----------------------------------------------------
+
+
+def _modes(*signals_only: Route) -> dict[Route, Enforcement]:
+    return {
+        route: "signals_only" if route in signals_only else "enforce"
+        for route in ROUTES
+    }
+
+
+def test_every_route_enforces_by_default() -> None:
+    assert dict(OperatorPolicy().route_enforcement) == _modes()
+    for route in ROUTES:
+        assert resolve(_op(), RequestPolicyInputs(), route=route).enforcement == (
+            "enforce"
+        )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    ("require", "expected"), [(False, "signals_only"), (True, "enforce")]
+)
+def test_signals_only_needs_the_operator_and_no_required_enforcement(
+    route: Route, require: bool, expected: Enforcement
+) -> None:
+    operator = _op(route_enforcement=_modes(route))
+    inputs = RequestPolicyInputs(require_enforcement=require)
+    assert resolve(operator, inputs, route=route).enforcement == expected
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_another_routes_signals_only_leaves_this_route_enforcing(route: Route) -> None:
+    others: list[Route] = [r for r in ROUTES if r != route]
+    operator = _op(route_enforcement=_modes(*others))
+    assert resolve(operator, RequestPolicyInputs(), route=route).enforcement == (
+        "enforce"
+    )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("require", [False, True])
+@pytest.mark.parametrize("fail_closed", [None, False, True])
+@pytest.mark.parametrize("threshold", [None, 0.0, 1.0])
+def test_no_request_value_produces_signals_only_on_an_enforcing_route(
+    route: Route, require: bool, fail_closed: bool | None, threshold: float | None
+) -> None:
+    others: list[Route] = [r for r in ROUTES if r != route]
+    operator = _op(route_enforcement=_modes(*others))
+    inputs = RequestPolicyInputs(
+        fail_closed=fail_closed,
+        threshold=threshold,
+        trusted_domains=("a.example",),
+        verified_domains=("b.example",),
+        blocked_domains=("c.example",),
+        require_enforcement=require,
+    )
+    assert resolve(operator, inputs, route=route).enforcement == "enforce"
+
+
+def test_a_missing_route_in_the_operator_mapping_enforces() -> None:
+    operator = _op(route_enforcement={"search": "signals_only"})
+    effective = resolve(operator, RequestPolicyInputs(), route="retrieve")
+    assert effective.enforcement == "enforce"
 
 
 # -- boot reader ---------------------------------------------------------------
@@ -311,6 +394,64 @@ def test_the_overlay_merges_the_policy_block_leaf_by_leaf() -> None:
     }
     assert keys == ("policy.verified_domains",)
     assert base == {"policy": {"trusted_domains": ["a.example"]}}
+
+
+def test_route_enforcement_defaults_to_enforce_at_boot() -> None:
+    assert dict(_build({}).route_enforcement) == _modes()
+    assert dict(_build({"policy": {"routes": {}}}).route_enforcement) == _modes()
+
+
+def test_route_enforcement_is_read_per_route_at_boot() -> None:
+    config = {"policy": {"routes": {"search": {"enforcement": "signals_only"}}}}
+    assert dict(_build(config).route_enforcement) == _modes("search")
+
+
+@pytest.mark.parametrize(
+    ("routes", "key", "reason"),
+    [
+        (
+            {"retrieve": {"enforcement": _SENTINEL}},
+            "policy.routes.retrieve.enforcement",
+            "unknown_value",
+        ),
+        (
+            {"extract": {"enforcement": True}},
+            "policy.routes.extract.enforcement",
+            "unknown_value",
+        ),
+        ({"bogus": {}}, "policy.routes.bogus", "unknown_key"),
+        ({"search": {"mode": "enforce"}}, "policy.routes.search.mode", "unknown_key"),
+        ({"search": "signals_only"}, "policy.routes.search", "not_mapping"),
+        ([_SENTINEL], "policy.routes", "not_mapping"),
+    ],
+)
+def test_a_bad_route_enforcement_refuses_boot_with_a_closed_token(
+    caplog: pytest.LogCaptureFixture, routes: object, key: str, reason: str
+) -> None:
+    with caplog.at_level(logging.DEBUG), pytest.raises(PolicyConfigurationError) as e:
+        _build({"policy": {"routes": routes}})
+    assert str(e.value) == f"{key}: {reason}"
+    assert _SENTINEL not in caplog.text
+    assert _SENTINEL not in str(e.value)
+
+
+def test_the_route_keys_are_known_and_the_overlay_replaces_routes_whole() -> None:
+    known = retrieval_app.KNOWN_CONFIG_KEYS
+    for route in ROUTES:
+        assert {
+            "policy.routes",
+            f"policy.routes.{route}",
+            f"policy.routes.{route}.enforcement",
+        } <= known
+    assert retrieval_app._warn_unknown_config_keys({"policy": {"routes": {}}}) == []
+    routes = {"search": {"enforcement": "signals_only"}}
+    merged, keys = merge_config_overlay(
+        {"policy": {"trusted_domains": []}},
+        {"policy": {"routes": routes}},
+        known,
+    )
+    assert merged["policy"] == {"trusted_domains": [], "routes": routes}
+    assert keys == ("policy.routes",)
 
 
 # -- lifespan -------------------------------------------------------------------

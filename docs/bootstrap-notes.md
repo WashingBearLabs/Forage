@@ -3120,3 +3120,19 @@ sanitization-behaviour change.** `GET /metrics` gains the additive `policy` sect
 `050ed420…` (`050ed420f9b6b06eff64e0ad5fd040e6f7f6136ca2a6d18d70e0c267fe2f52d6`) across the four
 quoted copies. `retrieve.policy_suffix_trusted_skip`'s description now says it counts only
 operator-granted suffix matches. Not replayed to Poppy.
+
+### The seventy-seventh rotation: per-route enforcement mode (`signals-only` US-001)
+
+`88983ce9…` → `92f86925…` (`92f86925dbed89c4ee957e52eb1fab2986836e993492c81fe32f5327715703d6`).
+Only `pipeline/contract.py` moves (a continuation line on the held 1.9.0 entry naming
+`enforcement` and `require_enforcement`; `CONTRACT_VERSION` stays `1.9.0`). A read-only
+whole-file reversal of `contract.py` against `HEAD` — also the all-reverted control, since
+`retrieval_app.py`, `models.py` and `pipeline/policy_*.py` are not hashed and the new
+`policy.routes` block in `config.yaml` / `bench/config.yaml` is not a hashed input — reproduces
+`88983ce9…` under default, `config.yaml` and `bench/config.yaml`. **Not a
+sanitization-behaviour change**: every route ships at `enforce` and nothing reads the mode yet
+beyond stamping it. `RetrievedContent`, `SearchResponse` and `ExtractedContent` gain the
+additive `enforcement` field and the request models `require_enforcement`, so
+`contract/openapi.yaml` is regenerated and the anchor moves `050ed420…` → `fa1030ef…`
+(`fa1030ef778ad9de70cd85ee95520a3a5884945c2d669bad655d5630c74626c1`) across the four quoted
+copies. Not replayed to Poppy.
