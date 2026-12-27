@@ -170,13 +170,13 @@ smoke with and without a token.
   own line), so it rotates no revision.
 
 **Acceptance Criteria:**
-- [ ] Both compose fragments carry the bare pass-through entry with no value
-- [ ] `contract_smoke.py` passes with no token, and with a token from the environment under `--expect-auth`
-- [ ] CI runs the token-on smoke with a generated token that never appears on argv or in logs
-- [ ] `docs/configuration.md` documents the variable as described
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Both compose fragments carry the bare pass-through entry with no value
+- [x] `contract_smoke.py` passes with no token, and with a token from the environment under `--expect-auth`
+- [x] CI runs the token-on smoke with a generated token that never appears on argv or in logs
+- [x] `docs/configuration.md` documents the variable as described
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
