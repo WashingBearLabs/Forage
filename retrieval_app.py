@@ -90,6 +90,7 @@ from pipeline.orchestrator import (
     run_search_pipeline,
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
+from pipeline.policy_config import operator_policy_from_config
 from pipeline.retrieve_limits import (
     FetchTransportState,
     RetrieveConfigurationError,
@@ -512,6 +513,9 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "retrieve.max_queued_fetch_bytes",
         "retrieve.html_worker_threshold_bytes",
         "retrieve.fetch_transport",
+        "policy",
+        "policy.trusted_domains",
+        "policy.verified_domains",
     }
 )
 
@@ -1992,6 +1996,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             len(cast(list[object], user_agents)),
         )
     app.state.retrieve_settings = retrieve_settings
+    # The operator's policy is worked out once, here. Nothing reads it yet: the
+    # routes are wired to `resolve` by later stories. Refuses boot on a bad
+    # `policy:` block or a ceiling below the threshold.
+    app.state.operator_policy = operator_policy_from_config(
+        config,
+        threshold=app.state.promptguard_threshold_default,
+        fail_closed_floor=retrieve_settings.promptguard_fail_closed_floor,
+        explicit_ceiling=(
+            retrieve_settings.promptguard_threshold_ceiling
+            if "promptguard_threshold_ceiling" in config
+            else None
+        ),
+        seed_blocklist=published_config["seed_blocklist"],
+        max_bytes=policy_domain_entries_max_bytes,
+    )
     app.state.search_targets = search_targets_from_config(config)
     # The spool directory is checked once here so a planted symlink, a foreign
     # owner or a group/other bit refuses the boot, under the same closed

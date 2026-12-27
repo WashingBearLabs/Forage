@@ -1016,8 +1016,9 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `cache` | mapping | `{}` (all defaults) | all three keys at their defaults | Bounds for individual values on both backends and total in-memory content-cache storage — see below. |
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
+| `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
 | `promptguard_fail_closed_floor` | boolean | `false` | `false` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
-| `promptguard_threshold_ceiling` | float | `1.0` | `1.0` | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. |
+| `promptguard_threshold_ceiling` | float | `1.0` | `1.0` | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. If the key is **absent** the operator policy's ceiling equals `promptguard_threshold`; an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
 | `promptguard_wait_seconds` | float | `90.0` | `90.0` | Classification-permit wait budget on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 
 Domain matching is directional: denylist `evil.com` blocks `evil.com` and
@@ -1393,6 +1394,29 @@ a PEM bundle that contains the CA. Under `httpx`, nothing changes.
 **Cache.** The transport is not a cache-key or `cache_policy_fingerprint` input. Web fidelity
 caches only 2xx responses without challenge signals, so entries cached under `httpx` stay valid
 and serve until their TTL after a switch.
+
+### The `policy:` block
+
+The operator's trust lists, read once at boot by `pipeline/policy_config.py` into the
+`OperatorPolicy` that `pipeline/policy_core.resolve` narrows each request against. The
+fail-closed floor, threshold and ceiling stay the top-level keys below; this block holds only
+what is new. **A caller can never add to these lists**: a request's own `trusted_domains` /
+`verified_domains` are compared against them and an entry the operator does not grant is
+ignored (the closed token `trusted_not_granted` / `verified_not_granted`; an entry the operator
+grants produces nothing). Nothing reads the resolved policy yet: routes are wired to it in
+later stories, so this block changes no route behaviour today.
+
+Entries are hostnames, normalised like a request's (`.example.com` covers subdomains). Boot is
+refused, naming the key and never the value, for a `policy` that is not a mapping, an unknown
+`policy.*` leaf, a leaf that is not a list, an entry that is not a valid hostname, or a list over
+`policy_domain_entries_max_bytes`. An entry the `seed_blocklist` also matches boots with a
+`policy_trusted_also_blocked` WARNING: blocked wins at runtime. The block merges leaf by leaf
+under `FORAGE_CONFIG_OVERLAY`.
+
+| Key | Default | Allowed range | Purpose |
+|-----|---------|---------------|---------|
+| `trusted_domains` | `[]` | list of hostnames | Hosts whose content skips PromptGuard (trust tier `trusted`). Security-relevant: only the operator can grant it. |
+| `verified_domains` | `[]` | list of hostnames | Hosts that fail open when the classifier is unavailable (trust tier `verified`). Security-relevant: only the operator can grant it. |
 
 ### Top-level PromptGuard policy keys
 

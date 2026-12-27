@@ -4,8 +4,8 @@
 module is the whole contract for that file and imports nothing from
 ``retrieval_app``: the caller passes the known-key set at call time.
 
-Merge rules: the ``cache``, ``extraction`` and ``retrieve`` blocks merge leaf by
-leaf; every other value, lists included, replaces the base value outright.
+Merge rules: the ``cache``, ``extraction``, ``retrieve`` and ``policy`` blocks
+merge leaf by leaf; every other value, lists included, replaces the base value outright.
 
 Every defect raises :class:`ConfigOverlayError` carrying one of six closed
 tokens. The message is built only from the token, a fixed phrase and at most one

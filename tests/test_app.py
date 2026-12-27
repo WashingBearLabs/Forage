@@ -3751,6 +3751,8 @@ async def test_lifespan_publishes_nondefault_policy_bounds(
         "_load_config",
         lambda: {
             "promptguard_fail_closed_floor": True,
+            # An explicit ceiling below the threshold refuses boot (US-002).
+            "promptguard_threshold": 0.0,
             "promptguard_threshold_ceiling": ceiling,
         },
     )

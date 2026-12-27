@@ -92,6 +92,7 @@ _CONFIG_READER_MODULES = (
     "pipeline/orchestrator.py",
     "pipeline/sanitizer_revision.py",
     "pipeline/retrieve_limits.py",
+    "pipeline/policy_config.py",
     "pipeline/search_targets.py",
     "pipeline/stage3_promptguard.py",
     "pipeline/config_bounds.py",
@@ -928,6 +929,8 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "retrieve.max_promptguard_chunks",
         "retrieve.html_worker_threshold_bytes",
         "retrieve.fetch_transport",
+        "policy.trusted_domains",
+        "policy.verified_domains",
     }
 )
 _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
@@ -949,6 +952,7 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "extraction.admission_queue_depth",
         "extraction.max_queued_upload_bytes",
         "retrieve",
+        "policy",
         "retrieve.fetch_concurrency",
         "retrieve.admission_queue_depth",
         "retrieve.max_queued_fetch_bytes",
@@ -1002,6 +1006,8 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
                 for key, value in retrieve.items()
             },
             **{f"search_{key}": value for key, value in targets.items()},
+            "policy.trusted_domains": list(state.operator_policy.trusted_domains),
+            "policy.verified_domains": list(state.operator_policy.verified_domains),
         }
         batch_size = state.classifier.device_state().effective_batch_size
     # Throughput only, so outside the security loop, but still pinned shipped.
