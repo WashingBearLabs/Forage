@@ -87,12 +87,12 @@ inventory table in this spec's Implementation Notes.
   editing headings.
 
 **Acceptance Criteria:**
-- [ ] `contract/GOVERNANCE.md` gains rulings (n), (o) and (p) as described, each naming its bump class,
+- [x] `contract/GOVERNANCE.md` gains rulings (n), (o) and (p) as described, each naming its bump class,
       window (or the owner waiver with its date) and the Release-body announcement it requires
-- [ ] This spec's Implementation Notes carry an inventory table: each former widening path, its code
+- [x] This spec's Implementation Notes carry an inventory table: each former widening path, its code
       location (by function name), and its behaviour after the epic
-- [ ] If any change classifies MAJOR, the story records it and marks the dependent specs not ready
-- [ ] `uv run pytest tests/test_governance_docs.py` passes
+- [x] If any change classifies MAJOR, the story records it and marks the dependent specs not ready
+- [x] `uv run pytest tests/test_governance_docs.py` passes
 
 ### US-002: The operator `policy:` block and a pure narrow-only resolver
 
