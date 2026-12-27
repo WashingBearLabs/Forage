@@ -390,6 +390,22 @@ widening request.
 
 ## Implementation Notes
 
+### US-001: classification and widening-path inventory (2026-12-26)
+
+**Classification: no MAJOR.** Rulings (n), (o), (p) in `contract/GOVERNANCE.md` classify the epic
+MINOR (security tightening, window waived by the owner 2026-12-25; optional fields; opt-in 401). No
+dependent spec is marked `session_ready: false`; the Tier 4 gate is not triggered.
+
+| Widening path | Code location (function) | Behaviour after the epic |
+|---|---|---|
+| `promptguard_fail_closed=false` | `_promptguard_policy_updates` (`retrieval_app.py`): `body.promptguard_fail_closed or settings.promptguard_fail_closed_floor`; consumed by `sanitize_and_structure` (`pipeline/orchestrator.py`) | Caller value can only raise to fail-closed; the operator's resolved value is the floor and shipped default is enforcing. Ignored attempt counted in `/metrics`. |
+| `promptguard_threshold` raised to ceiling (ceiling ships at 1.0) | `_promptguard_policy_updates`: `min(threshold, settings.promptguard_threshold_ceiling)` | Caller may only lower the operator threshold; shipped ceiling is no longer 1.0. Ignored attempt counted. |
+| `trusted_domains` (PromptGuard skipped) | `normalize_domain_entries` in the `/retrieve` handler, then `_resolve_request_trust_tier` and `matched_entry` in `run_retrieve_pipeline` (`pipeline/orchestrator.py`) | Caller list never grants trust; trust comes from the operator list. Caller list is compared and recorded only. Ignored attempt counted. |
+| `verified_domains` (fail open when classifier unavailable) | same path; the VERIFIED tier reaches `unavailable_result` / `run_promptguard` via `trust_tier` | Caller list never grants VERIFIED; unavailable classifier quarantines `/retrieve` and omits on `/search` for every request. Ignored attempt counted. |
+
+`/extract` reads only the sidecar `promptguard_threshold` config (no request widening path).
+
+
 ## Refinement Notes
 
 ### Research Findings
