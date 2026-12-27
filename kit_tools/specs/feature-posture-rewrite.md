@@ -181,17 +181,17 @@ guard test.
 - Add the allowlist entries the guard needs for any historical file found here.
 
 **Acceptance Criteria:**
-- [ ] Every listed internal doc describes the current posture; `kit_tools/arch/SECURITY.md` states all five
+- [x] Every listed internal doc describes the current posture; `kit_tools/arch/SECURITY.md` states all five
       points; `ENV_REFERENCE.md` documents `FORAGE_API_TOKEN`
-- [ ] `arch/DECISIONS.md` has the new entry and forward pointers on 2026-09-07 and 2026-12-23
-- [ ] `CODE_ARCH.md` lists the three new modules
-- [ ] `CLAUDE.md`'s `docker run` comment is accurate
-- [ ] `PRODUCT_VISION.md` T4.1 status is updated
-- [ ] `tests/test_posture_wording.py` exists, scans tracked files only, and passes with the final allowlist
-- [ ] Inserting a listed stale sentence into a non-allowlisted tracked file, wrapped across two comment
+- [x] `arch/DECISIONS.md` has the new entry and forward pointers on 2026-09-07 and 2026-12-23
+- [x] `CODE_ARCH.md` lists the three new modules
+- [x] `CLAUDE.md`'s `docker run` comment is accurate
+- [x] `PRODUCT_VISION.md` T4.1 status is updated
+- [x] `tests/test_posture_wording.py` exists, scans tracked files only, and passes with the final allowlist
+- [x] Inserting a listed stale sentence into a non-allowlisted tracked file, wrapped across two comment
       lines, makes the guard fail (test)
-- [ ] With `FORAGE_API_TOKEN` unset, every doc that mentions the token says it is off by default
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] With `FORAGE_API_TOKEN` unset, every doc that mentions the token says it is off by default
+- [x] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
