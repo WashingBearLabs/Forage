@@ -1454,6 +1454,30 @@ under `FORAGE_CONFIG_OVERLAY`.
 | `routes.extract` | `{}` | mapping | `/extract`'s route settings. |
 | `routes.extract.enforcement` | `enforce` | `enforce` \| `signals_only` | `/extract`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
 
+#### Signals-only mode
+
+`policy.routes.<route>.enforcement: signals_only` is an **operator-only, per-route** choice. The
+default is `enforce` on every route, and an unknown value refuses boot. Under `signals_only` Forage
+serves what `enforce` would have withheld, and says so:
+
+- `/retrieve` and `/extract` serve a quarantined body in full with `quarantine_waived: true`,
+  `injection_detected: true` and the label quarantine would have used in `injection_spans`. A waived
+  body is never cached.
+- `/search` keeps a result enforce would omit for a content reason (`structural_blocked`,
+  `injection_detected`, `promptguard_unavailable`), marked `suspicious: true` with a `blocked_reason`,
+  and counts them in `flagged_results` (never in `omitted_results`).
+
+**Consumer warning.** `injection_detected: true` no longer means the body was withheld on a
+signals-only route. A consumer that treats it as "content-free, safe to pass on" must read
+`quarantine_waived` and `blocked_reason` first, or send `require_enforcement: true`, which narrows
+a signals-only route back to `enforce` for that request and can never widen one.
+
+**Unaffected.** Network controls (`blocked_url`, `invalid_url`, SSRF and private-address refusals,
+the blocklist) and every other refusal (size, budget, content-type, fetch errors) behave as under
+`enforce`. Operators can see the mode in `/health` `signals_only_routes` (empty by default; an
+operator choice, not a `degraded_reasons` entry) and the served volume in `/metrics`
+`policy.served_flagged.{retrieve,search,extract}`.
+
 ### Top-level PromptGuard policy keys
 
 Read at boot by `retrieve_settings_from_config`, which owns the fetch-route policy.

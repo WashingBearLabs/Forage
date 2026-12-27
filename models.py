@@ -98,7 +98,13 @@ class RetrievedContent(BaseModel):
     )
     trust_tier: TrustTier = Field(..., description="Resolved trust tier")
     injection_detected: bool = Field(
-        default=False, description="Whether prompt-injection was detected"
+        default=False,
+        description=(
+            "Whether prompt injection was detected. On a route in signals-only "
+            "enforcement this no longer implies a withheld body: read "
+            "quarantine_waived, which is true when the flagged body was served "
+            "in full."
+        ),
     )
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"
@@ -262,7 +268,13 @@ class ExtractedContent(BaseModel):
     )
     trust_tier: TrustTier = Field(..., description="Resolved trust tier")
     injection_detected: bool = Field(
-        default=False, description="Whether prompt injection was detected"
+        default=False,
+        description=(
+            "Whether prompt injection was detected. On a route in signals-only "
+            "enforcement this no longer implies a withheld body: read "
+            "quarantine_waived, which is true when the flagged body was served "
+            "in full."
+        ),
     )
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"

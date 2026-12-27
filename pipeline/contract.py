@@ -289,6 +289,19 @@ MINOR when fields are only added.
   ``require_enforcement`` (bool, default false) and ``/extract`` an optional
   ``require_enforcement`` form field, which can only narrow ``signals_only`` to
   ``enforce``. Not a cache-key input. Additive.
+  Continuation: under a signals-only route the flagged content is served, not
+  withheld. ``RetrievedContent`` and ``ExtractedContent`` gain
+  ``quarantine_waived`` (bool, default false; true when the body would have been
+  quarantined and was served in full, never cached), so ``injection_detected``
+  no longer implies a withheld body on a signals-only route — read
+  ``quarantine_waived``. ``SearchResult`` gains ``blocked_reason`` (the content
+  reason the result was kept and marked ``suspicious``) and ``SearchResponse``
+  gains ``flagged_results`` (the count of such kept results, never counted in
+  ``omitted_results``). ``GET /health`` gains ``signals_only_routes`` (the
+  operator's signals-only routes; empty by default; an operator choice, not a
+  ``degraded_reasons`` entry), and ``GET /metrics``'s ``policy`` section gains
+  ``policy.served_flagged.retrieve``, ``policy.served_flagged.search`` and
+  ``policy.served_flagged.extract``, each starting at 0. Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

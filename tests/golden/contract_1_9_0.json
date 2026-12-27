@@ -92,7 +92,7 @@
       },
       "injection_detected": {
         "default": false,
-        "description": "Whether prompt injection was detected",
+        "description": "Whether prompt injection was detected. On a route in signals-only enforcement this no longer implies a withheld body: read quarantine_waived, which is true when the flagged body was served in full.",
         "title": "Injection Detected",
         "type": "boolean"
       },
@@ -321,6 +321,20 @@
         "title": "Search Providers",
         "type": "array"
       },
+      "signals_only_routes": {
+        "default": [],
+        "description": "Routes the operator has set to `signals_only` enforcement, in `retrieve`, `search`, `extract` order; empty by default. An operator choice made visible, not a fault: it is never a `degraded_reasons` entry and does not move `status`. A request's `require_enforcement: true` narrows a listed route back to `enforce`. Added in contract 1.9.0.",
+        "items": {
+          "enum": [
+            "retrieve",
+            "search",
+            "extract"
+          ],
+          "type": "string"
+        },
+        "title": "Signals Only Routes",
+        "type": "array"
+      },
       "status": {
         "enum": [
           "healthy",
@@ -519,7 +533,7 @@
       },
       "injection_detected": {
         "default": false,
-        "description": "Whether prompt-injection was detected",
+        "description": "Whether prompt injection was detected. On a route in signals-only enforcement this no longer implies a withheld body: read quarantine_waived, which is true when the flagged body was served in full.",
         "title": "Injection Detected",
         "type": "boolean"
       },

@@ -1038,6 +1038,43 @@ async def test_signals_only_is_served_only_when_the_request_did_not_require_enfo
     assert response.json()["enforcement"] == expected
 
 
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("mode", ["enforce", "signals_only"])
+async def test_served_flagged_counts_only_flagged_results_served_signals_only(
+    client: httpx.AsyncClient, route: Route, mode: Enforcement
+) -> None:
+    _operate_mode(route, mode)
+    app.state.classifier = _classifier(0.99)
+    policy_metrics: PolicyMetrics = app.state.policy_metrics
+    assert policy_metrics.served_flagged == dict.fromkeys(ROUTES, 0)
+
+    response = await _post(client, route)
+    assert response.status_code == 200
+    expected = dict.fromkeys(ROUTES, 0)
+    if mode == "signals_only":
+        expected[route] = 1
+    assert policy_metrics.served_flagged == expected
+
+    # `require_enforcement` narrows the route back: nothing is served flagged.
+    again = await _post(client, route, require=True)
+    assert again.status_code == 200
+    assert policy_metrics.served_flagged == expected
+
+    wire = (await client.get("/metrics")).json()
+    assert wire["policy"]["served_flagged"] == expected
+
+
+async def test_a_clean_signals_only_response_counts_nothing(
+    client: httpx.AsyncClient,
+) -> None:
+    for route in ROUTES:
+        _operate_mode(route, "signals_only")
+        app.state.classifier = _classifier(0.0)
+        assert (await _post(client, route)).status_code == 200
+    policy_metrics: PolicyMetrics = app.state.policy_metrics
+    assert policy_metrics.served_flagged == dict.fromkeys(ROUTES, 0)
+
+
 @pytest.mark.parametrize("other", ["search", "extract"])
 async def test_one_routes_signals_only_does_not_reach_another_route(
     client: httpx.AsyncClient, other: Route

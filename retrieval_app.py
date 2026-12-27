@@ -93,6 +93,7 @@ from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
 from pipeline.policy_config import operator_policy_from_config
 from pipeline.policy_core import (
     IGNORED_TOKENS,
+    ROUTES,
     OperatorPolicy,
     RequestPolicyInputs,
     resolve,
@@ -735,6 +736,17 @@ class HealthResponse(BaseModel):
             "validation loudly instead of reaching a consumer unannounced."
         ),
     )
+    signals_only_routes: list[Literal["retrieve", "search", "extract"]] = Field(
+        default=[],
+        description=(
+            "Routes the operator has set to `signals_only` enforcement, in "
+            "`retrieve`, `search`, `extract` order; empty by default. An "
+            "operator choice made visible, not a fault: it is never a "
+            "`degraded_reasons` entry and does not move `status`. A request's "
+            "`require_enforcement: true` narrows a listed route back to "
+            "`enforce`. Added in contract 1.9.0."
+        ),
+    )
 
 
 class ExtractionMetricsResponse(BaseModel):
@@ -1174,8 +1186,30 @@ class PolicyIgnoredMetricsResponse(BaseModel):
     )
 
 
+class PolicyServedFlaggedMetricsResponse(BaseModel):
+    """``policy.served_flagged``: flagged results served under signals-only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    retrieve: int = Field(
+        description=(
+            "`/retrieve` responses served with `quarantine_waived: true` — one "
+            "per request. Cache hits never move it: a waived body is never cached."
+        )
+    )
+    search: int = Field(
+        description=(
+            "`/search` results kept and marked with `blocked_reason` — the sum "
+            "of each served response's `flagged_results`."
+        )
+    )
+    extract: int = Field(
+        description="`/extract` responses served with `quarantine_waived: true`."
+    )
+
+
 class PolicyMetricsResponse(BaseModel):
-    """The ``policy`` section: widening attempts the resolver ignored."""
+    """The ``policy`` section: ignored widening attempts, served-flagged counts."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1184,6 +1218,13 @@ class PolicyMetricsResponse(BaseModel):
             "Per-token counts of request values the resolved policy ignored; "
             "the tokens are those of `ignored_policy_inputs`. Counted on served "
             "200s only, beside the stamped field."
+        )
+    )
+    served_flagged: PolicyServedFlaggedMetricsResponse = Field(
+        description=(
+            "Flagged results served instead of withheld under a signals-only "
+            "route, one counter per route. Always 0 while every route enforces. "
+            "Added in contract 1.9.0."
         )
     )
 
@@ -1589,14 +1630,23 @@ class RetrieveMetrics:
 
 
 class PolicyMetrics:
-    """``policy.ignored`` counters, one per :data:`IGNORED_TOKENS` entry.
+    """``policy.ignored`` counters, one per :data:`IGNORED_TOKENS` entry, and
+    ``policy.served_flagged``, one per route.
 
-    Moved by :meth:`record_ignored` at the point a route stamps
-    ``ignored_policy_inputs`` on a 200, so the counts and the field agree.
+    :meth:`record_ignored` moves at the point a route stamps
+    ``ignored_policy_inputs`` on a 200, so the counts and the field agree;
+    :meth:`record_served_flagged` moves where a waived response or kept result
+    is served.
     """
 
     def __init__(self) -> None:
         self.ignored: dict[str, int] = dict.fromkeys(IGNORED_TOKENS, 0)
+        self.served_flagged: dict[str, int] = dict.fromkeys(ROUTES, 0)
+
+    def record_served_flagged(self, route: str, count: int = 1) -> None:
+        """Count flagged results a signals-only ``route`` served, never below 0."""
+        if route in self.served_flagged and count > 0:
+            self.served_flagged[route] += count
 
     def record_ignored(self, tokens: Sequence[str]) -> None:
         """Count one request: each distinct token once, unknown tokens never."""
@@ -2542,6 +2592,7 @@ async def health(request: Request) -> HealthResponse:
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state
     )
+    operator_policy: OperatorPolicy = request.app.state.operator_policy
     return HealthResponse(
         status="degraded" if degraded_reasons else "healthy",
         promptguard_loaded=classifier_loaded,
@@ -2559,6 +2610,11 @@ async def health(request: Request) -> HealthResponse:
             provider.name for provider in _resolved_search_providers(request.app.state)
         ],
         degraded_reasons=degraded_reasons,
+        signals_only_routes=[
+            route
+            for route in ROUTES
+            if operator_policy.route_enforcement.get(route) == "signals_only"
+        ],
     )
 
 
@@ -2684,6 +2740,7 @@ async def metrics(request: Request) -> dict[str, Any]:
         # `ignored_policy_inputs` token (contract 1.9.0).
         "policy": {
             "ignored": dict(policy_metrics.ignored),
+            "served_flagged": dict(policy_metrics.served_flagged),
         },
     }
 
@@ -2810,6 +2867,8 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     retrieve_metrics.record_content(content)
     policy_metrics: PolicyMetrics = request.app.state.policy_metrics
     policy_metrics.record_ignored(policy.ignored)
+    if content.quarantine_waived:
+        policy_metrics.record_served_flagged("retrieve")
     return content.model_copy(
         update={
             "effective_promptguard_fail_closed": policy.fail_closed,
@@ -2967,6 +3026,8 @@ async def extract(
                 "duration": round(time.monotonic() - started_at, 3),
             },
         )
+        if result.quarantine_waived:
+            request.app.state.policy_metrics.record_served_flagged("extract")
         return result.model_copy(update={"enforcement": extract_policy.enforcement})
     except PipelineError as exc:
         request.app.state.extraction_metrics.record_verdict(exc.error)
@@ -3079,6 +3140,7 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     search_metrics.record_response(response)
     policy_metrics: PolicyMetrics = request.app.state.policy_metrics
     policy_metrics.record_ignored(policy.ignored)
+    policy_metrics.record_served_flagged("search", response.flagged_results)
     return response.model_copy(
         update={
             "effective_promptguard_fail_closed": policy.fail_closed,

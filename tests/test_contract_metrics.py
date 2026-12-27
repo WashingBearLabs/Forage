@@ -47,7 +47,7 @@ from starlette.routing import Route
 import retrieval_app
 from cache import CacheMetrics
 from model_fetcher import ModelMetrics, WeightAcquisition
-from models import SearchRequest
+from models import ExtractedContent, RetrievedContent, SearchRequest
 from pipeline.contract import CONTRACT_VERSION
 from pipeline.extraction_limits import extraction_settings_from_config
 from pipeline.policy_core import IGNORED_TOKENS
@@ -67,6 +67,7 @@ from retrieval_app import (
     ModelMetricsResponse,
     PolicyIgnoredMetricsResponse,
     PolicyMetricsResponse,
+    PolicyServedFlaggedMetricsResponse,
     RetrieveMetricsResponse,
     SearchMetricsResponse,
     app,
@@ -304,9 +305,82 @@ def test_policy_ignored_model_carries_exactly_the_tokens() -> None:
         assert field.annotation is int, name
         assert field.description, name
     assert PolicyIgnoredMetricsResponse.model_config.get("extra") == "forbid"
-    assert list(PolicyMetricsResponse.model_fields) == ["ignored"]
-    assert PolicyMetricsResponse.model_fields["ignored"].is_required()
-    assert PolicyMetricsResponse.model_fields["ignored"].description
+    assert list(PolicyMetricsResponse.model_fields) == ["ignored", "served_flagged"]
+    for name in ("ignored", "served_flagged"):
+        assert PolicyMetricsResponse.model_fields[name].is_required()
+        assert PolicyMetricsResponse.model_fields[name].description
+
+
+def test_policy_served_flagged_model_carries_one_counter_per_route() -> None:
+    fields = PolicyServedFlaggedMetricsResponse.model_fields
+    assert list(fields) == ["retrieve", "search", "extract"]
+    for name, field in fields.items():
+        assert field.is_required(), name
+        assert field.annotation is int, name
+        assert field.description, name
+    assert PolicyServedFlaggedMetricsResponse.model_config.get("extra") == "forbid"
+
+
+def test_every_served_flagged_counter_is_named_in_the_1_9_0_entry() -> None:
+    entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.9.0")
+    for route in ("retrieve", "search", "extract"):
+        assert f"``policy.served_flagged.{route}``" in entry, route
+    for name in (
+        "enforcement",
+        "require_enforcement",
+        "quarantine_waived",
+        "blocked_reason",
+        "flagged_results",
+        "signals_only_routes",
+    ):
+        assert f"``{name}``" in entry, name
+    assert "no longer implies a withheld body" in entry
+
+
+def test_injection_detected_descriptions_carry_the_signals_only_caveat() -> None:
+    for model in (RetrievedContent, ExtractedContent):
+        description = model.model_fields["injection_detected"].description or ""
+        assert "quarantine_waived" in description, model.__name__
+
+
+async def test_health_lists_no_signals_only_routes_by_default(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state, "classifier", MagicMock(loaded=True), raising=False)
+    body = (await client.get("/health")).json()
+    assert body["signals_only_routes"] == []
+
+
+async def test_health_lists_signals_only_routes_without_degrading(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state, "classifier", MagicMock(loaded=True), raising=False)
+    baseline = (await client.get("/health")).json()
+    original = app.state.operator_policy
+    app.state.operator_policy = dataclasses.replace(
+        original,
+        route_enforcement={
+            "retrieve": "enforce",
+            "search": "signals_only",
+            "extract": "signals_only",
+        },
+    )
+    try:
+        body = (await client.get("/health")).json()
+    finally:
+        app.state.operator_policy = original
+    assert body["signals_only_routes"] == ["search", "extract"]
+    assert body["status"] == baseline["status"]
+    assert body["degraded_reasons"] == baseline["degraded_reasons"]
+
+
+def test_served_flagged_counters_move_per_route_and_ignore_junk() -> None:
+    metrics = retrieval_app.PolicyMetrics()
+    metrics.record_served_flagged("retrieve")
+    metrics.record_served_flagged("search", 3)
+    metrics.record_served_flagged("search", 0)
+    metrics.record_served_flagged("nonsense")
+    assert metrics.served_flagged == {"retrieve": 1, "search": 3, "extract": 0}
 
 
 def test_every_policy_ignored_counter_is_named_in_the_1_9_0_entry() -> None:
@@ -320,7 +394,10 @@ async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
 ) -> None:
     payload = (await client.get("/metrics")).json()
     assert list(payload)[-1] == "policy"
-    assert payload["policy"] == {"ignored": dict.fromkeys(IGNORED_TOKENS, 0)}
+    assert payload["policy"] == {
+        "ignored": dict.fromkeys(IGNORED_TOKENS, 0),
+        "served_flagged": {"retrieve": 0, "search": 0, "extract": 0},
+    }
 
     policy_metrics: retrieval_app.PolicyMetrics = app.state.policy_metrics
     policy_metrics.record_ignored(["fail_closed_floor", "trusted_not_granted"])

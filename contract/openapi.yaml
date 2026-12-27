@@ -250,7 +250,9 @@ components:
           type: string
         injection_detected:
           default: false
-          description: Whether prompt injection was detected
+          description: 'Whether prompt injection was detected. On a route in signals-only
+            enforcement this no longer implies a withheld body: read quarantine_waived, which
+            is true when the flagged body was served in full.'
           title: Injection Detected
           type: boolean
         injection_spans:
@@ -595,6 +597,21 @@ components:
             type: string
           title: Search Providers
           type: array
+        signals_only_routes:
+          default: []
+          description: 'Routes the operator has set to `signals_only` enforcement, in `retrieve`,
+            `search`, `extract` order; empty by default. An operator choice made visible,
+            not a fault: it is never a `degraded_reasons` entry and does not move `status`.
+            A request''s `require_enforcement: true` narrows a listed route back to `enforce`.
+            Added in contract 1.9.0.'
+          items:
+            enum:
+            - retrieve
+            - search
+            - extract
+            type: string
+          title: Signals Only Routes
+          type: array
         status:
           enum:
           - healthy
@@ -809,16 +826,46 @@ components:
       type: object
     PolicyMetricsResponse:
       additionalProperties: false
-      description: 'The ``policy`` section: widening attempts the resolver ignored.'
+      description: 'The ``policy`` section: ignored widening attempts, served-flagged counts.'
       properties:
         ignored:
           $ref: '#/components/schemas/PolicyIgnoredMetricsResponse'
           description: Per-token counts of request values the resolved policy ignored; the
             tokens are those of `ignored_policy_inputs`. Counted on served 200s only, beside
             the stamped field.
+        served_flagged:
+          $ref: '#/components/schemas/PolicyServedFlaggedMetricsResponse'
+          description: Flagged results served instead of withheld under a signals-only route,
+            one counter per route. Always 0 while every route enforces. Added in contract
+            1.9.0.
       required:
       - ignored
+      - served_flagged
       title: PolicyMetricsResponse
+      type: object
+    PolicyServedFlaggedMetricsResponse:
+      additionalProperties: false
+      description: '``policy.served_flagged``: flagged results served under signals-only.'
+      properties:
+        extract:
+          description: '`/extract` responses served with `quarantine_waived: true`.'
+          title: Extract
+          type: integer
+        retrieve:
+          description: '`/retrieve` responses served with `quarantine_waived: true` — one
+            per request. Cache hits never move it: a waived body is never cached.'
+          title: Retrieve
+          type: integer
+        search:
+          description: '`/search` results kept and marked with `blocked_reason` — the sum
+            of each served response''s `flagged_results`.'
+          title: Search
+          type: integer
+      required:
+      - retrieve
+      - search
+      - extract
+      title: PolicyServedFlaggedMetricsResponse
       type: object
     RateLimit429Response:
       additionalProperties: false
@@ -1196,7 +1243,9 @@ components:
           type: array
         injection_detected:
           default: false
-          description: Whether prompt-injection was detected
+          description: 'Whether prompt injection was detected. On a route in signals-only
+            enforcement this no longer implies a withheld body: read quarantine_waived, which
+            is true when the flagged body was served in full.'
           title: Injection Detected
           type: boolean
         injection_spans:

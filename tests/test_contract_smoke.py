@@ -89,6 +89,7 @@ def _health_body(**overrides: object) -> str:
             DEGRADED_PROMPTGUARD_UNAVAILABLE,
             DEGRADED_CACHE_UNAVAILABLE,
         ],
+        "signals_only_routes": [],
     }
     payload.update(overrides)
     return json.dumps(payload)

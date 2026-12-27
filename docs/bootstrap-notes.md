@@ -3173,3 +3173,24 @@ omissions in every mode. `SearchResult` gains `blocked_reason`, `SearchResponse`
 `flagged_results` and the `suspicious` description changes, so `contract/openapi.yaml` and
 `tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `93c2a861…` →
 `233c296d…` (`233c296d2edf3a33ba726c185b4eeb87b9216158b70dfacc452079e82b59c26a`) across the four quoted copies. Not replayed to Poppy.
+
+### The eightieth rotation: signals-only contract continuation (`signals-only` US-004)
+
+`75ea9d68…` → `1136c9da…` (`1136c9dad8769ce95f36d01830fe9d22693fe34a1273761a0341d92e5d337471`).
+One hashed source moves: `pipeline/contract.py` (the 1.9.0 held-entry continuation naming
+`quarantine_waived`, `blocked_reason`, `flagged_results`, `signals_only_routes` and
+`policy.served_flagged.*`). A read-only whole-file reversal of `contract.py` against `HEAD`, run on
+a copy of the tree and agreeing under default, `config.yaml` and `bench/config.yaml`, is also the
+all-reverted control and reproduces `75ea9d68…`. **No sanitization-behaviour change**: the story
+adds a `/health` field, a `/metrics` group and descriptions only. `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `233c296d…` → `53cf77c3…`
+(`53cf77c36036bf7adea0a9e05143ffba8be14ab396f965b1baa094ba0d9567a7`) across the four quoted copies. Not replayed to Poppy.
+
+#### Poppy handoff: `signals-only`
+
+Until Poppy handles `quarantine_waived`, Poppy should send `require_enforcement: true` on every
+`/retrieve`, `/search` and `/extract` request. That narrows any operator `signals_only` route back to
+`enforce`, so Poppy never receives a flagged body it would treat as safe. Poppy must also read
+`quarantine_waived` (not only `injection_detected`) and, on `/search`, `blocked_reason` /
+`flagged_results`, before it stops sending the flag. This property is Poppy-side: the assertion
+belongs there, not here.
