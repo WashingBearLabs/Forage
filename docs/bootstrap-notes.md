@@ -3194,3 +3194,15 @@ Until Poppy handles `quarantine_waived`, Poppy should send `require_enforcement:
 `quarantine_waived` (not only `injection_detected`) and, on `/search`, `blocked_reason` /
 `flagged_results`, before it stops sending the flag. This property is Poppy-side: the assertion
 belongs there, not here.
+
+### The eighty-first rotation: `/health` `auth_required` (`api-token` US-001)
+
+`1136c9da…` → `bee95f6e…` (`bee95f6ec61909e032111df6aab9ada77752a23dbdec7f98c828f5d48d3043ad`).
+One hashed source moves: `pipeline/contract.py` (a 1.9.0 held-entry continuation naming
+`GET /health`'s `auth_required`). A read-only whole-file reversal of `contract.py` against `HEAD`,
+run on a copy of the tree and agreeing under default, `config.yaml` and `bench/config.yaml`, is also
+the all-reverted control and reproduces `1136c9da…`. **No sanitization-behaviour change**: the story
+resolves `FORAGE_API_TOKEN` once at boot (`retrieval_app.py`, not hashed) and adds one `/health` field.
+`contract/openapi.yaml` and `tests/golden/contract_1_9_0.json` are regenerated and the anchor moves
+`53cf77c3…` → `a97f515b…` (`a97f515be241e99853b338be7d1a848ef135d20ed2d0c62ffb2dcc5d3f606ccb`) across
+the four quoted copies. Not replayed to Poppy.

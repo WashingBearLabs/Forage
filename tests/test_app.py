@@ -117,7 +117,9 @@ from promptguard.classifier import (
 from promptguard.device import DeviceSettings
 from retrieval_app import (
     _MAX_DOCUMENT_BYTES,
+    API_TOKEN_ENV_VAR,
     CACHE_HMAC_KEY_ENV_VAR,
+    ApiTokenConfigurationError,
     DocumentSizeLimitMiddleware,
     ExtractionAdmissionController,
     ExtractionMetrics,
@@ -6804,3 +6806,124 @@ async def test_the_route_env_variable_beats_an_overlay_value(
         f"extract_route_resolved — enabled={int(enabled)} source={source} "
         "env_var=FORAGE_EXTRACT_ROUTE_ENABLED"
     ]
+
+
+# -- FORAGE_API_TOKEN: resolved once at boot, advertised on /health --
+
+_API_TOKEN_SENTINEL = "tok-" + "A1b2C3d4" * 4
+
+
+@pytest.fixture
+def auth_state_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lifespan writes the shared app's state; hand it back afterwards."""
+    monkeypatch.setattr(app.state, "auth_required", False)
+    monkeypatch.setattr(app.state, "api_token_digest", None)
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+@pytest.mark.parametrize("value", [None, "", "   ", "\t\n ", " \n"])
+async def test_an_unset_or_blank_api_token_boots_with_auth_off(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is not None:
+        monkeypatch.setenv(API_TOKEN_ENV_VAR, value)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        body = (await client.get("/health")).json()
+        assert body["auth_required"] is False
+        assert app.state.auth_required is False
+        assert app.state.api_token_digest is None
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_valid_api_token_boots_with_auth_on_and_keeps_only_its_digest(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, f" \t\n{_API_TOKEN_SENTINEL}\n ")
+    with caplog.at_level(logging.DEBUG):
+        async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+            body = (await client.get("/health")).json()
+            assert body["auth_required"] is True
+            assert app.state.auth_required is True
+            assert (
+                app.state.api_token_digest
+                == hashlib.sha256(_API_TOKEN_SENTINEL.encode()).digest()
+            )
+            # The raw token is not kept anywhere on the state, and /health
+            # never carries it or its digest.
+            assert _API_TOKEN_SENTINEL not in repr(app.state._state)
+            assert _API_TOKEN_SENTINEL not in json.dumps(body)
+            assert hashlib.sha256(_API_TOKEN_SENTINEL.encode()).hexdigest() not in (
+                json.dumps(body)
+            )
+    assert _API_TOKEN_SENTINEL not in caplog.text
+    assert all(_API_TOKEN_SENTINEL not in repr(vars(r)) for r in caplog.records)
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_32_byte_api_token_is_the_accepted_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, "x" * 32)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        assert (await client.get("/health")).json()["auth_required"] is True
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+@pytest.mark.parametrize(
+    ("token", "marker"),
+    [
+        ("short-token", "api_token_too_short"),
+        ("x" * 31, "api_token_too_short"),
+        ("x" * 16 + " " + "x" * 16, "api_token_invalid"),
+        ("x" * 16 + "\t" + "x" * 16, "api_token_invalid"),
+        ("x" * 16 + "\n" + "x" * 16, "api_token_invalid"),
+        ("x" * 32 + "\r", "api_token_invalid"),
+        ("x" * 32 + "\x1f", "api_token_invalid"),
+        ("x" * 32 + "\x7f", "api_token_invalid"),
+        ("x" * 32 + "\u00e9", "api_token_invalid"),
+        ("x" * 32 + "\udcff", "api_token_invalid"),
+    ],
+)
+async def test_an_unusable_api_token_refuses_boot_naming_the_variable_never_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    token: str,
+    marker: str,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, token)
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(ApiTokenConfigurationError) as caught,
+    ):
+        async with _started_with_valkey_url(monkeypatch, valkey_url=None):
+            pytest.fail("an unusable token must refuse startup")
+    assert API_TOKEN_ENV_VAR in str(caught.value)
+    assert token not in str(caught.value)
+    records = [r for r in caplog.records if "api_token_" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].getMessage().startswith(marker)
+    assert API_TOKEN_ENV_VAR in records[0].getMessage()
+    assert token not in caplog.text
+    assert all(token not in repr(vars(r)) for r in caplog.records)
+    assert app.state.auth_required is False
+
+
+def test_an_api_token_error_is_a_value_error_of_its_own() -> None:
+    assert issubclass(ApiTokenConfigurationError, ValueError)
+    assert not issubclass(ApiTokenConfigurationError, CacheConfigurationError)
+
+
+def test_the_api_token_environment_has_one_read_site_and_one_boot_resolution() -> None:
+    assert API_TOKEN_ENV_VAR == "FORAGE_API_TOKEN"
+    source = inspect.getsource(retrieval_app)
+    read = "os.environ.get(API_TOKEN_ENV_VAR)"
+    assert source.count(read) == 1
+    assert read in inspect.getsource(retrieval_app._resolve_api_token_digest)
+    assert source.count("_resolve_api_token_digest()") == 2
+    assert inspect.getsource(lifespan).count("_resolve_api_token_digest()") == 1
+
+
+def test_a_lifespan_free_app_defaults_to_auth_off() -> None:
+    state = retrieval_app.State()
+    assert retrieval_app._resolved_auth_required(state) is False

@@ -7,6 +7,7 @@ No direct database access. Communicates with core via internal API only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -160,6 +161,8 @@ SEARXNG_URL = os.environ.get("SEARXNG_URL", DEFAULT_SEARXNG_URL)
 # name cannot appear in one place and not the others.
 CacheBackend = Literal["valkey", "memory"]
 CACHE_HMAC_KEY_ENV_VAR = "FORAGE_CACHE_HMAC_KEY"
+API_TOKEN_ENV_VAR = "FORAGE_API_TOKEN"
+_API_TOKEN_MIN_BYTES = 32
 
 # Break-glass capability override. ``FORAGE_BREAK_GLASS_ADVERTISE_SANITIZATION``
 # is the current name — deliberately self-describing, so nobody arms it thinking
@@ -320,6 +323,52 @@ def _resolve_cache_hmac_key() -> bytes | None:
         )
         raise CacheConfigurationError(f"{CACHE_HMAC_KEY_ENV_VAR} is too short")
     return encoded
+
+
+class ApiTokenConfigurationError(ValueError):
+    """Raised when ``FORAGE_API_TOKEN`` is set to a value that cannot be a token."""
+
+
+def _resolve_api_token_digest() -> bytes | None:
+    """Resolve the optional runtime bearer token once at boot.
+
+    Returns the SHA-256 digest of the token, or ``None`` when auth is off. The
+    raw token is never returned and never kept: the lifespan stores only the
+    digest. Same shape rules as :func:`_resolve_cache_hmac_key` — strip only
+    space, tab and newline; a blank value is absent; printable ASCII without
+    interior whitespace or control characters; at least 32 UTF-8 bytes (a
+    length floor, not an entropy check). A refusal logs a closed token naming
+    the variable and raises; neither the log line nor the exception carries
+    the value.
+    """
+    raw = os.environ.get(API_TOKEN_ENV_VAR)
+    if raw is None:
+        return None
+    token = raw.strip(" \t\n")
+    if not token:
+        return None
+    if any(not "!" <= char <= "~" for char in token):
+        logger.warning(
+            "api_token_invalid — %s must be printable ASCII without "
+            "interior whitespace or control characters",
+            API_TOKEN_ENV_VAR,
+        )
+        raise ApiTokenConfigurationError(f"{API_TOKEN_ENV_VAR} is malformed")
+    encoded = token.encode("ascii")
+    if len(encoded) < _API_TOKEN_MIN_BYTES:
+        logger.warning(
+            "api_token_too_short — %s must contain at least %d bytes",
+            API_TOKEN_ENV_VAR,
+            _API_TOKEN_MIN_BYTES,
+        )
+        raise ApiTokenConfigurationError(f"{API_TOKEN_ENV_VAR} is too short")
+    return hashlib.sha256(encoded).digest()
+
+
+def _resolved_auth_required(state: State) -> bool:
+    """Read the boot verdict, defaulting to auth off without a lifespan."""
+    required: bool = getattr(state, "auth_required", False)
+    return required
 
 
 def _configured_cache_backend() -> CacheBackend:
@@ -745,6 +794,16 @@ class HealthResponse(BaseModel):
             "`degraded_reasons` entry and does not move `status`. A request's "
             "`require_enforcement: true` narrows a listed route back to "
             "`enforce`. Added in contract 1.9.0."
+        ),
+    )
+    auth_required: bool = Field(
+        default=False,
+        description=(
+            "Whether this start resolved a runtime bearer token from "
+            "FORAGE_API_TOKEN, so that every route except /health requires "
+            "it. False when the variable was unset or blank. Decided once at "
+            "boot; the token itself is never published. Added in contract "
+            "1.9.0."
         ),
     )
 
@@ -2195,6 +2254,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     _warn_if_break_glass_advertisement_enabled()
 
+    # The runtime bearer token is read here, once. Only its SHA-256 digest is
+    # kept; the middleware and `/health` both read these two attributes, so
+    # they cannot disagree about whether auth is on.
+    api_token_digest = _resolve_api_token_digest()
+    app.state.api_token_digest = api_token_digest
+    app.state.auth_required = api_token_digest is not None
+
     # Resolved unconditionally, on the same posture as
     # `cache_settings_from_config` below: whether or not "brave" is in the
     # resolved chain, a wrong-typed or out-of-range value refuses boot
@@ -2428,6 +2494,9 @@ app.state.classification_semaphore = asyncio.Semaphore(
 )
 app.state.cache_metrics = CacheMetrics()
 app.state.cache_signing_active = False
+# Lifespan-free fallbacks: auth off, no digest.
+app.state.api_token_digest = None
+app.state.auth_required = False
 app.add_middleware(DocumentSizeLimitMiddleware)
 app.add_middleware(ExtractionAdmissionMiddleware)
 
@@ -2610,6 +2679,7 @@ async def health(request: Request) -> HealthResponse:
             provider.name for provider in _resolved_search_providers(request.app.state)
         ],
         degraded_reasons=degraded_reasons,
+        auth_required=_resolved_auth_required(request.app.state),
         signals_only_routes=[
             route
             for route in ROUTES

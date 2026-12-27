@@ -90,6 +90,7 @@ def _health_body(**overrides: object) -> str:
             DEGRADED_CACHE_UNAVAILABLE,
         ],
         "signals_only_routes": [],
+        "auth_required": False,
     }
     payload.update(overrides)
     return json.dumps(payload)

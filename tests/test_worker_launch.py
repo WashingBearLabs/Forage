@@ -90,6 +90,16 @@ class TestWorkerEnvironment:
 
         assert worker_launch.worker_environment(parent) == {"PATH": "/bin", "LANG": "C"}
 
+    def test_the_api_token_is_never_copied_to_a_worker(self) -> None:
+        token = "tok-" + "A1b2C3d4" * 4
+        parent = {"PATH": "/bin", "FORAGE_API_TOKEN": token}
+
+        child = worker_launch.worker_environment(parent)
+
+        assert "FORAGE_API_TOKEN" not in child
+        assert token not in child.values()
+        assert "FORAGE_API_TOKEN" not in worker_launch.WORKER_ENV_ALLOWLIST
+
     def test_the_allowlist_holds_no_excluded_name(self) -> None:
         assert not [n for n in worker_launch.WORKER_ENV_ALLOWLIST if _is_excluded(n)]
 

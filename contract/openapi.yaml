@@ -474,6 +474,14 @@ components:
 
         container may still have its classifier unloaded.'
       properties:
+        auth_required:
+          default: false
+          description: Whether this start resolved a runtime bearer token from FORAGE_API_TOKEN,
+            so that every route except /health requires it. False when the variable was unset
+            or blank. Decided once at boot; the token itself is never published. Added in
+            contract 1.9.0.
+          title: Auth Required
+          type: boolean
         cache_backend:
           description: 'Which storage the content cache selected at start: ''valkey'' when
             VALKEY_URL was set, ''memory'' when it was fully unset. Added in contract 1.1.0.'

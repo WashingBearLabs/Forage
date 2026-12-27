@@ -302,6 +302,10 @@ MINOR when fields are only added.
   ``degraded_reasons`` entry), and ``GET /metrics``'s ``policy`` section gains
   ``policy.served_flagged.retrieve``, ``policy.served_flagged.search`` and
   ``policy.served_flagged.extract``, each starting at 0. Additive.
+  Continuation: ``GET /health`` gains ``auth_required`` (bool, always present;
+  false when ``FORAGE_API_TOKEN`` is unset or blank, true when the boot resolved
+  a runtime bearer token). Decided once at boot from the token's presence; the
+  token and its digest are never published. Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
