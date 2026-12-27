@@ -42,9 +42,9 @@
 # kit_tools/docs/GOTCHAS.md and docs/searxng.md carry the numbers and the
 # scoped opt-in for a deployment that must expose SearXNG directly.
 #
-# DEPLOYMENT POSTURE — Forage has no authentication unless you set
-# FORAGE_API_TOKEN in `compose/.env`, and the private network stays the primary
-# control either way. The one published port
+# DEPLOYMENT POSTURE — the bearer token is optional: set FORAGE_API_TOKEN in
+# `compose/.env` to require it on every route but /health, or leave it unset.
+# The private network stays the primary control either way. The one published port
 # is bound to `127.0.0.1` and SearXNG publishes nothing at all: it is reachable
 # only from the compose network, which is where its only client lives. Never
 # widen either to `0.0.0.0` on a segment you do not trust — with no token,
@@ -103,7 +103,7 @@ services:
       - FORAGE_API_TOKEN
       # The /extract release gate (docs/configuration.md). Bare name: unset
       # defers to config.yaml (closed). `1` opens an upload route
-      # (UNAUTHENTICATED without FORAGE_API_TOKEN) and needs a second worker's
+      # (open to anyone on the network unless FORAGE_API_TOKEN is set) and needs a second worker's
       # memory: raise FORAGE_MEM_LIMIT to at least 1792m with the default 86M
       # first. Any value but 1/0 refuses boot.
       - FORAGE_EXTRACT_ROUTE_ENABLED

@@ -947,6 +947,12 @@ async def test_served_description_states_the_deployment_posture(
     assert "no authentication" not in description.lower()
     assert "no bearer token" not in description.lower()
     assert "private network" in description.lower()
+    assert "not a trust boundary" not in description.lower()
+    assert "its consumer owns every trust decision" not in description.lower()
+    assert "operator sets policy and a caller may only narrow it" in (
+        description.lower()
+    )
+    assert "guarantees; content controls are detection" in description.lower()
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert path in description
 

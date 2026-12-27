@@ -231,6 +231,14 @@ guard test.
 - "Forage will not grow it" was not found anywhere in the repo; nothing to remove.
 - Three `test_corpus_docs.py` filing tests fail only because this worktree's gitignored `kit_tools/AUDIT_FINDINGS.md` lacks the 2026-10-04 entries; unrelated.
 
+### US-002 — removed stale sentences (for US-003's guard)
+- `retrieval_app.py` `_APP_DESCRIPTION`: "and its consumer owns every trust decision."; "Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it returned is safe." (replaced by the operator-sets-policy sentence and the guarantees/detection sentence).
+- `compose/minimal.yml`: "Forage has no authentication unless you set FORAGE_API_TOKEN in `compose/.env`, and the private network stays the primary control either way."; `compose/full.yml`: "Forage has no authentication unless you set FORAGE_API_TOKEN;"; both: "(UNAUTHENTICATED without FORAGE_API_TOKEN)".
+- `contract_smoke.py`: "an unauthenticated, SSRF-capable service that can spend the operator's Brave credit".
+- `pipeline/retrieve_limits.py`: "from an authenticated upload"; `pipeline/orchestrator.py`: "`/extract` is the authenticated route and keeps waiting", "on an unauthenticated, undeadlined route", "a 500 on an unauthenticated route", "cannot reach a 422 body on an unauthenticated route".
+- `tests/test_compose_fragments.py` now requires `FORAGE_API_TOKEN`, "optional" and "private network" in each fragment's comments and refuses "no authentication"; `test_served_description_states_the_deployment_posture` pins the new sentences and the absence of the old ones.
+- The held 1.9.0 entry has no literal marker; it is closed by a final continuation line ("This entry is closed"). Rotation recorded as the eighty-third (`27be3c53…`); the held golden regenerated with no diff.
+
 ## Refinement Notes
 
 ### Research Findings

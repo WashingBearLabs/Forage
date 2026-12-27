@@ -312,6 +312,15 @@ MINOR when fields are only added.
   (not the ``/extract`` vocabulary), and the 401 is declared on ``/retrieve``,
   ``/search``, ``/extract`` and ``/metrics``; it is unreachable while the token
   is unset (governance ruling (p)). Additive.
+  Final continuation (``posture-rewrite``): the served ``info.description`` and
+  the compose and smoke-script comments now state the enforcing-gateway posture
+  (the operator sets policy and a caller may only narrow it; network controls
+  are guarantees, content controls are detection; the bearer token is optional
+  and the private network is the primary control), replacing the "its consumer
+  owns every trust decision" and "not a trust boundary" sentences. A
+  documentation-only change to the served document, no shape moves, so it rides
+  this MINOR with no separate PATCH. This entry is closed: it is the epic's last
+  wire-affecting change.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

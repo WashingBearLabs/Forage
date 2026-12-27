@@ -1971,7 +1971,8 @@ components:
       type: object
 info:
   description: 'Forage fetches, sanitizes and caches web content for an AI agent: it reports
-    what it found and how confident it is, and its consumer owns every trust decision.
+    what it found and how confident it is. The operator sets policy and a caller may only
+    narrow it.
 
 
     **Authentication is an optional bearer token (off by default).** When `FORAGE_API_TOKEN`
@@ -1983,8 +1984,10 @@ info:
     and can read every counter `/metrics` exposes.
 
 
-    Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
-    returned is safe. See `docs/configuration.md`, "Deployment posture".'
+    Network controls (SSRF, DNS-rebinding and domain policy) are guarantees; content controls
+    are detection. Injection screening quarantines or omits what it flags by default, but
+    it is known to miss, and a `healthy` Forage is not a promise that the content it returned
+    is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
   version: 1.9.0
 openapi: 3.1.0

@@ -26,7 +26,8 @@
 # drift silently.
 #
 # DEPLOYMENT POSTURE — unchanged, and it now covers three containers. Forage
-# has no authentication unless you set FORAGE_API_TOKEN; its one published port
+# takes an optional bearer token (FORAGE_API_TOKEN) as defence in depth, and the
+# private network stays the primary control; its one published port
 # is bound to `127.0.0.1`, and neither SearXNG nor Valkey publishes anything. Valkey here is
 # passwordless *because* it is unreachable from outside the compose network. If
 # you move it anywhere else, give it a password and put it in `VALKEY_URL` —
@@ -73,7 +74,7 @@ services:
       - FORAGE_API_TOKEN
       # The /extract release gate (docs/configuration.md). Bare name: unset
       # defers to config.yaml (closed). `1` opens an upload route
-      # (UNAUTHENTICATED without FORAGE_API_TOKEN) and needs a second worker's
+      # (open to anyone on the network unless FORAGE_API_TOKEN is set) and needs a second worker's
       # memory: raise FORAGE_MEM_LIMIT to at least 1792m with the default 86M
       # first. Any value but 1/0 refuses boot.
       - FORAGE_EXTRACT_ROUTE_ENABLED

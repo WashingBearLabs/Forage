@@ -2480,12 +2480,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 # The served description. Whatever reads the contract — Swagger UI, a codegen
 # run, a consumer opening `contract/openapi.yaml` — meets the deployment
-# posture before it meets a route, because there is no authentication layer
-# further in to discover. `docs/configuration.md` is the long form.
+# posture before it meets a route, because the optional token is the only
+# authentication layer further in to discover. `docs/configuration.md` is the long form.
 _APP_DESCRIPTION = (
     "Forage fetches, sanitizes and caches web content for an AI agent: it "
-    "reports what it found and how confident it is, and its consumer owns "
-    "every trust decision.\n\n"
+    "reports what it found and how confident it is. The operator sets "
+    "policy and a caller may only narrow it.\n\n"
     "**Authentication is an optional bearer token (off by default).** When "
     "`FORAGE_API_TOKEN` is set, every endpoint below except `/health` — and "
     "`/docs`, `/redoc` and `/openapi.json` with them — answers 401 unless the "
@@ -2495,9 +2495,11 @@ _APP_DESCRIPTION = (
     "on a private network and never publish its port to an untrusted segment. "
     "Without a token, anyone who can reach it can make it fetch arbitrary URLs "
     "on your behalf and can read every counter `/metrics` exposes.\n\n"
-    "Forage is not a trust boundary. A `healthy` Forage is not a promise that "
-    "the content it returned is safe. See `docs/configuration.md`, "
-    '"Deployment posture".'
+    "Network controls (SSRF, DNS-rebinding and domain policy) are guarantees; "
+    "content controls are detection. Injection screening quarantines or omits "
+    "what it flags by default, but it is known to miss, and a `healthy` "
+    "Forage is not a promise that the content it returned is safe. See "
+    '`docs/configuration.md`, "Deployment posture".'
 )
 
 # `version` is the wire contract's version, not the package's: consumers

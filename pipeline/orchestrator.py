@@ -1012,7 +1012,7 @@ async def run_extract_pipeline_from_file(
         # Stage 3 only, and exactly once: the permit used to wrap stages 2, 3
         # and 4 out here, which would only lengthen as those stages move off
         # the event loop. Untimed and uncounted — `/extract` is the
-        # authenticated route and keeps waiting — and never both an outer and
+        # internal-network upload route and keeps waiting — and never both an outer and
         # an inner acquisition, which on a size-1 semaphore is a deadlock.
         sanitization = await sanitize_and_structure(
             extraction=extraction,
@@ -1074,7 +1074,7 @@ _MAX_SEARCH_ENGINE_LENGTH = 64
 # `snippet` are now truncated *after* extraction, so without this the parser
 # would be handed the provider's whole body (up to 1 MiB) per field per result.
 # The multiplier is measured, not picked: the parser's cost is superlinear on
-# unclosed-tag input, so 4x is a ~2 s lever on an unauthenticated, undeadlined
+# unclosed-tag input, so 4x is a ~2 s lever on an undeadlined
 # route where 8x is a ~6 s one. Any change re-derives from the three-shape
 # table in `kit_tools/specs/feature-hardening-search-sanitization.md`.
 _SEARCH_PARSER_INPUT_MULTIPLIER = 4
@@ -1370,7 +1370,7 @@ def _url_rule_parse(state: _UrlState) -> _UrlState | SearchUrlOutcome:
         # `hostname == "example.com"`; it is the port read that raises. Both
         # reads live in this rule, and `port` travels on in `_UrlState`, so the
         # canonicalisation tail never touches `parsed.port` itself -- an
-        # unhandled `ValueError` there would be a 500 on an unauthenticated
+        # unhandled `ValueError` there would be a 500 on a network-reachable
         # route from a provider-supplied URL.
         return _reject_search_url("invalid_port")
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
@@ -1552,7 +1552,7 @@ def _searxng_pipeline_error(
     exception text behind the seam — and the endpoint echo is
     ``provider.origin``, the userinfo-stripped scheme, host and port, so a
     credential in ``SEARXNG_URL`` cannot reach a 422 body on an
-    unauthenticated route. Host and port still appear, which is what makes a
+    network-reachable route. Host and port still appear, which is what makes a
     misconfigured deployment diagnosable from the response alone.
     """
     if failure.detail.startswith(HTTP_STATUS_DETAIL_PREFIX):

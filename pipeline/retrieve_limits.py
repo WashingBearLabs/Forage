@@ -2,7 +2,7 @@
 
 Modelled on ``pipeline/extraction_limits.py``, which does the same job for
 ``/extract``. The two blocks stay separate because the routes take untrusted
-input from different places — ``/extract`` from an authenticated upload,
+input from different places — ``/extract`` from an internal-network upload,
 ``/retrieve`` from whatever the fetched origin returns — and an operator
 raising one ceiling is not asking to raise the other.
 

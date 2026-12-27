@@ -102,8 +102,10 @@ Run it by hand against a container, or anything else serving the contract::
         --timeout-seconds 600
 
 The loopback bind is deliberate: a container smoked with an ``--env-file`` is
-an unauthenticated, SSRF-capable service that can spend the operator's Brave
-credit, so it is never published on every interface (``kit_tools/arch/SECURITY.md``).
+an SSRF-capable service that can spend the operator's Brave credit (the
+bearer token is optional and off by default; the private network is the
+primary control), so it is never published on every interface
+(``kit_tools/arch/SECURITY.md``).
 ``mktemp`` rather than a fixed ``/tmp`` name because on a shared host a
 pre-planted file at a predictable path is exactly the tampered anchor the
 paragraph above warns about.

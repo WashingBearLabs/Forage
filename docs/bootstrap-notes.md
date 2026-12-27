@@ -3220,3 +3220,18 @@ that answers 401 before a request is read, only when `FORAGE_API_TOKEN` is set.
 `contract/openapi.yaml` is regenerated (the held golden regenerates byte-identical) and the anchor
 moves `a97f515b…` → `eb43437f…` (`eb43437f8d4ec75e9574f6e8058ec9ade2001b13cc3742e121014ed36c96aeda`) across the four quoted
 copies. Not replayed to Poppy.
+
+### The eighty-third rotation: served posture wording and the stale "authenticated" comments (`posture-rewrite` US-002)
+
+`d8006a35…` → `27be3c53…` (`27be3c538f311335a5a423ae03124573a9484c3f71b40a433ff89e67f694182e`).
+Two hashed sources move: `pipeline/contract.py` (the closing continuation on the 1.9.0 entry, which
+is closed here) and `pipeline/orchestrator.py` (four comments/docstring lines that called `/extract`
+"authenticated" and the search routes "unauthenticated"; no code). Whole-file reversals against
+`HEAD`, each run on a copy of the tree, measure `contract.py` alone at `409e7fa7…` and
+`orchestrator.py` alone at `dd299cb3…`; reverting both is the all-reverted control and reproduces
+`d8006a35…` under default, `config.yaml` and `bench/config.yaml`. **No sanitization-behaviour
+change**: the story rewrites served descriptions (`retrieval_app.py`, not hashed), compose and
+`contract_smoke.py` comments, and pipeline comments. `contract/openapi.yaml` and the unregenerated
+fixture are regenerated (the held golden `tests/golden/contract_1_9_0.json` regenerates
+byte-identical) and the anchor moves `eb43437f…` → `9ed66f99…` (`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`) across the four quoted
+copies. Not replayed to Poppy.
