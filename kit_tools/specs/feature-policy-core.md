@@ -250,20 +250,20 @@ classifier.
 - Regenerate the export, anchor and held golden; add a continuation line to the held entry.
 
 **Acceptance Criteria:**
-- [ ] `/search` and `/extract` obtain fail-closed and threshold only from `resolve`; `/extract` no longer
+- [x] `/search` and `/extract` obtain fail-closed and threshold only from `resolve`; `/extract` no longer
       reads the configured threshold separately
-- [ ] A `/search` request with `promptguard_fail_closed: false` under the floor still omits results when
+- [x] A `/search` request with `promptguard_fail_closed: false` under the floor still omits results when
       the classifier is unavailable, and `ignored_policy_inputs` contains `fail_closed_floor`
-- [ ] A `/search` request with a threshold above the ceiling is classified at the ceiling and records
+- [x] A `/search` request with a threshold above the ceiling is classified at the ceiling and records
       `threshold_ceiling`
-- [ ] `/extract` uploads stay UNTRUSTED and fail-closed and use the operator threshold
-- [ ] An invalid configured threshold still refuses `/extract` per request as today (test)
-- [ ] `run_search_pipeline` receives the effective policy as a parameter (test), as `/retrieve` does
-- [ ] Export, anchor and held golden regenerated; held entry has the continuation line
-- [ ] Any hashed-source rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `/extract` uploads stay UNTRUSTED and fail-closed and use the operator threshold
+- [x] An invalid configured threshold still refuses `/extract` per request as today (test)
+- [x] `run_search_pipeline` receives the effective policy as a parameter (test), as `/retrieve` does
+- [x] Export, anchor and held golden regenerated; held entry has the continuation line
+- [x] Any hashed-source rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-005: Flip the shipped defaults to enforcing
 
