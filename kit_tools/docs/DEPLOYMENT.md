@@ -30,7 +30,7 @@ anchor. The arm64 leg is built under qemu but never executed by CI. `docs/releas
 the authoritative account of the tag scheme and what a green publish proves; how the image
 is built and gated lives in `kit_tools/docs/CI_CD.md`.
 
-What the operator owns: network placement (Forage has no authentication on any endpoint),
+What the operator owns: network placement (authentication is off unless `FORAGE_API_TOKEN` is set, and then guards every endpoint but `/health`),
 secrets injected at runtime, the `forage-model-cache` volume, and the companions (SearXNG
 for `/search`, optionally Valkey for the content cache). See `kit_tools/arch/INFRA_ARCH.md`
 for the shape of the deployment and `kit_tools/arch/SECURITY.md` for the posture.
@@ -115,7 +115,7 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
 
    `gh release download v$TAG --pattern 'openapi.yaml*'` is the alternative route to the
    same two files. The anchor at `HEAD` is
-   `2736d12ac3065838485cdd275786684d70b8902e03e7f23ed29740b8cccf1252`.
+   `9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`.
 4. **Check contract compatibility.** The image tag and `contract_version` are independent
    semvers — image `1.3.0` serves contract `1.4.0`. Compare the consumer's expected MAJOR
    against `info.version` in the `openapi.yaml` you just extracted; a MAJOR mismatch means

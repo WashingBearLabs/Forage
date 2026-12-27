@@ -98,10 +98,26 @@ class RetrievedContent(BaseModel):
     )
     trust_tier: TrustTier = Field(..., description="Resolved trust tier")
     injection_detected: bool = Field(
-        default=False, description="Whether prompt-injection was detected"
+        default=False,
+        description=(
+            "Whether prompt injection was detected. On a route in signals-only "
+            "enforcement this no longer implies a withheld body: read "
+            "quarantine_waived, which is true when the flagged body was served "
+            "in full."
+        ),
     )
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"
+    )
+    quarantine_waived: bool = Field(
+        default=False,
+        description=(
+            "True when this content would have been quarantined but the "
+            "operator's signals_only mode for this route served it in full "
+            "instead. injection_detected is also true and injection_spans "
+            "carries the label quarantine would have used. Never cached. "
+            "False under enforce. Added in contract 1.9.0."
+        ),
     )
     structural_flags: list[str] = Field(
         default_factory=list, description="Structural heuristic flags raised"
@@ -110,7 +126,12 @@ class RetrievedContent(BaseModel):
         ..., description="Stage-2 structural heuristic verdict"
     )
     stage3_verdict: Stage3Verdict = Field(
-        ..., description="Stage-3 PromptGuard ML verdict"
+        ...,
+        description=(
+            "Stage-3 PromptGuard ML verdict. SAFE together with "
+            "promptguard_state=structural_blocked means stage 3 did not run "
+            "(not scanned)."
+        ),
     )
     promptguard_state: PromptGuardState = Field(
         default="scanned",
@@ -126,9 +147,10 @@ class RetrievedContent(BaseModel):
             "bounded by the operator's floor. Decides behaviour only when the "
             "classifier is unavailable (absent or classification wait timed out), "
             "not whether content was scanned; read promptguard_state for that. "
-            "Neither effective policy field overrides caller-supplied trust tiers: "
-            "a trusted_domains match skips classification (trusted_tier), and a "
-            "verified_domains match (VERIFIED) degrades open when unavailable."
+            "Trust tiers come from the operator's policy.trusted_domains and "
+            "policy.verified_domains, never from the request: a trusted match "
+            "skips classification (trusted_tier), and a verified match "
+            "(VERIFIED) degrades open when unavailable."
         ),
     )
     effective_promptguard_threshold: float = Field(
@@ -138,10 +160,31 @@ class RetrievedContent(BaseModel):
         description=(
             "Block threshold applied to this request, bounded by the operator's "
             "ceiling. Reports policy, not whether content was scanned; read "
-            "promptguard_state for that. Neither effective policy field overrides "
-            "caller-supplied trust tiers: a trusted_domains match skips "
-            "classification (trusted_tier), and a verified_domains match "
+            "promptguard_state for that. Trust tiers come from the operator's "
+            "policy, never from the request: a trusted match skips "
+            "classification (trusted_tier), and a verified match "
             "(VERIFIED) degrades open when the classifier is unavailable."
+        ),
+    )
+    ignored_policy_inputs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Request values that tried to loosen operator policy and were "
+            "ignored, as a closed set of tokens in a fixed order: "
+            "fail_closed_floor, threshold_ceiling, trusted_not_granted, "
+            "verified_not_granted. Empty when nothing was ignored. Stamped on "
+            "every 200, including cache hits. Added in contract 1.9.0."
+        ),
+    )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Stamped on every 200, including cache hits. "
+            "Added in contract 1.9.0."
         ),
     )
 
@@ -225,10 +268,26 @@ class ExtractedContent(BaseModel):
     )
     trust_tier: TrustTier = Field(..., description="Resolved trust tier")
     injection_detected: bool = Field(
-        default=False, description="Whether prompt injection was detected"
+        default=False,
+        description=(
+            "Whether prompt injection was detected. On a route in signals-only "
+            "enforcement this no longer implies a withheld body: read "
+            "quarantine_waived, which is true when the flagged body was served "
+            "in full."
+        ),
     )
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"
+    )
+    quarantine_waived: bool = Field(
+        default=False,
+        description=(
+            "True when this content would have been quarantined but the "
+            "operator's signals_only mode for this route served it in full "
+            "instead. injection_detected is also true and injection_spans "
+            "carries the label quarantine would have used. Never cached. "
+            "False under enforce. Added in contract 1.9.0."
+        ),
     )
     structural_flags: list[str] = Field(
         default_factory=list, description="Structural heuristic flags raised"
@@ -237,7 +296,12 @@ class ExtractedContent(BaseModel):
         ..., description="Stage-2 structural heuristic verdict"
     )
     stage3_verdict: Stage3Verdict = Field(
-        ..., description="Stage-3 PromptGuard ML verdict"
+        ...,
+        description=(
+            "Stage-3 PromptGuard ML verdict. SAFE together with "
+            "promptguard_state=structural_blocked means stage 3 did not run "
+            "(not scanned)."
+        ),
     )
     promptguard_state: PromptGuardState = Field(
         default="scanned",
@@ -253,6 +317,16 @@ class ExtractedContent(BaseModel):
     )
     sanitizer_revision: str = Field(
         ..., min_length=1, description="Derived sanitization pipeline revision"
+    )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Added in contract 1.9.0."
+        ),
     )
 
     @field_validator("content_type")
@@ -278,12 +352,14 @@ class RetrieveRequest(BaseModel):
     provider-extracted content for a query across sources — snippets or
     chunks, per result `content_kind` — from the configured provider chain,
     every result sanitized, never cached. Only `/retrieve` honours
-    `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`;
-    only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
-    and scans every result at trust tier `standard`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
+    `verified_domains` only to compare them with operator policy (they never
+    grant trust); only `/search` honours `allow_paid_fallback`, `num_results`
+    and `providers` and scans every result at trust tier `standard`.
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
 
@@ -300,28 +376,25 @@ class RetrieveRequest(BaseModel):
     trusted_domains: list[str] = Field(
         default_factory=list,
         description=(
-            "Domains to treat as trusted: bare entries match exactly; a leading dot "
-            "covers the apex and every subdomain; an IP literal matches only itself. "
-            "A leading-dot trusted_domains entry skips injection classification for "
-            "every host under that suffix. Never name a multi-tenant or registry-level "
-            "apex (.co.uk, .github.io, .s3.amazonaws.com). "
-            "policy_suffix_trusted_skip counts wildcard-caused resolution to either "
-            "trusted or verified (counter added by US-007)."
+            "Domains the caller asks to treat as trusted. Compared against the "
+            "operator's policy.trusted_domains and never grants trust: an entry "
+            "the operator has not granted is ignored (reported as "
+            "trusted_not_granted in ignored_policy_inputs) and the host is "
+            "classified as usual. Entries use the operator's syntax: bare entries "
+            "match exactly; a leading dot covers the apex and every subdomain; an "
+            "IP literal matches only itself."
         ),
     )
     verified_domains: list[str] = Field(
         default_factory=list,
         description=(
-            "Domains to treat as verified: bare entries match exactly; a leading dot "
-            "covers the apex and every subdomain; an IP literal matches only itself. "
-            "A leading-dot verified_domains entry makes every host under that suffix "
-            "degrade open when the classifier is unavailable, including under "
-            "promptguard_fail_closed_floor and a load-triggered classification wait "
-            "timeout. Never name a multi-tenant or registry-level apex "
-            "(.co.uk, .github.io, .s3.amazonaws.com). "
-            "policy_suffix_trusted_skip counts "
-            "wildcard-caused resolution to either trusted or verified "
-            "(counter added by US-007)."
+            "Domains the caller asks to treat as verified. Compared against the "
+            "operator's policy.verified_domains and never grants a tier: an entry "
+            "the operator has not granted is ignored (reported as "
+            "verified_not_granted in ignored_policy_inputs) and the host fails "
+            "closed when the classifier is unavailable. Entries use the "
+            "operator's syntax: bare entries match exactly; a leading dot covers "
+            "the apex and every subdomain; an IP literal matches only itself."
         ),
     )
     blocked_domains: list[str] = Field(
@@ -351,9 +424,19 @@ class RetrieveRequest(BaseModel):
         description=(
             "When True, block content if PromptGuard is unavailable "
             "(fail-closed). When False, allow with a trust penalty (fail-open). "
-            "Bounded by the operator's floor; trusted_domains skips classification "
-            "(trusted_tier), and verified_domains (VERIFIED) degrades open when "
+            "Bounded by the operator's floor: a caller may narrow policy to "
+            "fail-closed but never loosen it. Hosts the operator lists in "
+            "policy.trusted_domains skip classification (trusted_tier), and "
+            "policy.verified_domains hosts (VERIFIED) degrade open when "
             "unavailable regardless of this flag."
+        ),
+    )
+    require_enforcement: bool = Field(
+        default=False,
+        description=(
+            "When True, this request runs in enforce mode even on a route the "
+            "operator set to signals_only. Can only tighten: False leaves the "
+            "operator's mode unchanged. Added in contract 1.9.0."
         ),
     )
 
@@ -367,11 +450,13 @@ class SearchRequest(BaseModel):
     `/retrieve` fetches and sanitizes one caller-named URL through the full
     pipeline, cached by `sanitizer_revision`. Only `/search` honours
     `allow_paid_fallback`, `num_results` and `providers` and scans every result
-    at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours`,
-    `extract_mode`, `trusted_domains` and `verified_domains`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and
+    `extract_mode`, and accepts `trusted_domains` and `verified_domains` only
+    to compare them with operator policy (they never grant trust).
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
 
@@ -396,6 +481,14 @@ class SearchRequest(BaseModel):
             "When True, drop search results if PromptGuard is unavailable "
             "(fail-closed). When False, allow with a suspicion marker (fail-open). "
             "Bounded by the operator's floor."
+        ),
+    )
+    require_enforcement: bool = Field(
+        default=False,
+        description=(
+            "When True, this request runs in enforce mode even on a route the "
+            "operator set to signals_only. Can only tighten: False leaves the "
+            "operator's mode unchanged. Added in contract 1.9.0."
         ),
     )
     providers: list[str] = Field(
@@ -504,8 +597,12 @@ class SearchResult(BaseModel):
     suspicious: bool = Field(
         default=False,
         description=(
-            "Whether Stage 2 or Stage 3 flagged this result as suspicious — "
-            "and also set for every result PromptGuard did not scan at all, "
+            "Whether Stage 2 or Stage 3 flagged this result as suspicious "
+            "(Stage 2 SUSPICIOUS, or a Stage 3 score above 0.5 but below the "
+            "threshold) — set for every result kept under signals-only "
+            "(`blocked_reason` names why; a Stage 2 block was never scanned "
+            "and counts in `unscanned_results`) — and also set for every "
+            "result PromptGuard did not scan at all, "
             "either because the classifier was absent or because the "
             "request's classification wait expired while it was busy. "
             "`promptguard_unavailable` says whether any result in this "
@@ -515,6 +612,19 @@ class SearchResult(BaseModel):
             "scanned-and-flagged. Since contract 1.3.0 a single response may "
             "mix the two — the wait budget is per request, so earlier results "
             "can be scanned and later ones not."
+        ),
+    )
+
+    blocked_reason: str | None = Field(
+        default=None,
+        description=(
+            "Set only on a signals-only `/search`: the contract.OMIT_* token "
+            "this result would have been omitted under in enforce mode "
+            "('structural_blocked', 'injection_detected' or "
+            "'promptguard_unavailable'), kept and served instead. Null on "
+            "every result in enforce mode and on every unflagged result. "
+            "A result with this set always has `suspicious: true`. Added in "
+            "contract 1.9.0."
         ),
     )
 
@@ -622,6 +732,17 @@ class SearchResponse(BaseModel):
             "validation failure on an old client."
         ),
     )
+    flagged_results: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Results kept and marked with `blocked_reason` under a "
+            "signals-only `/search` — the ones enforce mode would have "
+            "omitted for a content reason. Always 0 in enforce mode. These "
+            "are not counted in `omitted_results` or `omitted_by_reason`, "
+            "which count only real omissions. Added in contract 1.9.0."
+        ),
+    )
     unscanned_results: int = Field(
         default=0,
         ge=0,
@@ -643,9 +764,28 @@ class SearchResponse(BaseModel):
             "classifier is unavailable (absent or classification wait timed out), "
             "not whether results were scanned; read omissions, suspicious, "
             "promptguard_unavailable and unscanned_results for that. This route "
-            "uses STANDARD tier; the floor does not override caller-supplied "
-            "trust tiers on /retrieve: trusted_domains skips classification "
-            "(trusted_tier), and verified_domains (VERIFIED) degrades open "
-            "when unavailable."
+            "uses STANDARD tier; on /retrieve the operator's trusted domains "
+            "skip classification (trusted_tier), and its verified domains "
+            "(VERIFIED) degrade open when unavailable."
+        ),
+    )
+    ignored_policy_inputs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Request values that tried to loosen operator policy and were "
+            "ignored, as a closed set of tokens in a fixed order: "
+            "fail_closed_floor, threshold_ceiling (this route has no trust "
+            "lists, so the two not_granted tokens never appear here). Empty "
+            "when nothing was ignored. Added in contract 1.9.0."
+        ),
+    )
+    enforcement: Literal["enforce", "signals_only"] = Field(
+        default="enforce",
+        description=(
+            "Effective enforcement mode for this request: the operator's "
+            "policy.routes.<route>.enforcement, narrowed to enforce when the "
+            "request set require_enforcement. A request can never produce "
+            "signals_only on a route the operator left at enforce. "
+            "Added in contract 1.9.0."
         ),
     )

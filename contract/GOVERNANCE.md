@@ -26,7 +26,7 @@ response, and does every name it already knows still mean what it meant?
 | Schema fixtures | `tests/golden/contract_X_Y_Z.json` | by hand, one per contract version |
 | What the running service serves | `/openapi.json` `info.version`, `/health`'s `contract_version` | from `CONTRACT_VERSION` at import |
 
-The current contract version is **1.8.0**. *(That sentence is checked against
+The current contract version is **1.9.0**. *(That sentence is checked against
 `pipeline/contract.py` by `tests/test_governance_docs.py`; a bump that leaves it stale is
 a red test, not a stale doc.)*
 
@@ -72,14 +72,16 @@ The last published mapping is image `v1.4.0` (2026-10-11, verified): contract `1
 carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10). Before it,
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
-**No compatibility window is open.** A process built from this tree reports `1.8.0` on
-`/health` (three unpublished MINORs: `1.6.0`, `extract-route-env`, where `/extract`'s 404 gains
+**No compatibility window is open.** A process built from this tree reports `1.9.0` on
+`/health` (four unpublished MINORs: `1.6.0`, `extract-route-env`, where `/extract`'s 404 gains
 `error: route_disabled` and `/health` capabilities gains `extract_route`; and `1.7.0`,
 `fetch-outcome`, where `RetrievedContent` gains `upstream_status` and `challenge_signals`; and
 `1.8.0`, `fetch-transport-surface`, where `/health` gains `fetch_transport` and
-`fetch_impersonation_version`; `contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
-`contract_1_6_0.json`, `contract_1_7_0.json` and `contract_1_8_0.json`). Image `v1.0.0`
-serving contract `1.8.0` is not a mapping that exists; the example above stays the one that shows
+`fetch_impersonation_version`; and `1.9.0`, `policy-core`, where `RetrievedContent`
+gains `ignored_policy_inputs` and request trust lists stop granting tiers (ruling (n));
+`contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
+`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json` and `contract_1_9_0.json`).
+Image `v1.0.0` serving contract `1.9.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
 
 **1.7.0 classification (`fetch-outcome`): MINOR, no new ruling.** `RetrievedContent` gains two
@@ -204,8 +206,9 @@ An urgent fix does not get to skip the rules; it gets a faster lane through them
 
 ## Recorded rulings
 
-Fourteen rulings — five from `feature-forage-contract`, eight from
-`epic-forage-hardening`, one from `forage-structural-hardening` — kept here so the next change re-reads them instead of
+Seventeen rulings — five from `feature-forage-contract`, eight from
+`epic-forage-hardening`, one from `forage-structural-hardening`, three from
+`forage-policy-core` — kept here so the next change re-reads them instead of
 re-litigating them. Each cites its source.
 
 ### (a) The documentation pass does not bump the contract
@@ -317,12 +320,18 @@ passes that text through to the 422 body's `reason` field verbatim. Anyone who c
 `/retrieve` can therefore use Forage as a **DNS-resolution oracle for the network Forage
 sits on**: ask it to fetch a name, read the internal address out of the refusal.
 
-Under Forage's stated posture — no authentication, private network only — the caller
+Under Forage's stated posture — private network only, with the bearer token optional and
+off by default — the caller
 already reaches that network, so the echo gives them nothing new. **The caveat is for
 deployments that break the posture**: anyone exposing Forage beyond a private network is
 exposing internal name resolution with it. Redaction is a wire change (a `reason` string
 consumers may parse) and belongs to a contract bump, which is why it is not in this
 zero-wire-byte epic.
+
+**Note (2026-12-27):** the posture in this ruling's reasoning was written when Forage had no
+authentication at all. It has since moved to an optional bearer token, operator-set policy that a
+caller may only narrow, and per-route signals-only; see rulings (n)–(p). The ruling itself is
+unchanged: the echo is still a caveat for deployments that break the private-network posture.
 
 **Source:** `kit_tools/specs/archive/feature-forage-contract.md`, US-003 *Implementation Hints*
 ruling (d) (round-2 security note); the emission path is `url_validator.py:174` →
@@ -758,3 +767,95 @@ outcome.
 **Source:** `kit_tools/specs/archive/feature-structural-wire-closure.md`, US-001 *Implementation
 Hints* (owner pre-resolution, 2026-10-06); `pipeline/stage4_structuring.py`
 `finalize_quarantine`; `tests/test_stage4_structuring.py` and `tests/test_orchestrator.py`.
+
+### (n) Removing caller widening and enforcing defaults is an expedited MINOR, window waived
+
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001 and Clarifications (session
+2026-12-25); precedents (g), (h), (i) and (l).
+
+**Ruling:** `forage-policy-core` makes the operator the only author of policy; a caller
+may only narrow it. Four request-borne paths could loosen policy: `promptguard_fail_closed`
+set `false`, `promptguard_threshold` raised to the ceiling (shipped at 1.0), a
+`trusted_domains` entry (PromptGuard skipped for the host), and a `verified_domains` entry
+(fail open when the classifier is unavailable). They stop having any effect, and the
+shipped defaults flip to enforcing. That is a **security tightening** under worked
+example 6 and **MINOR**, not MAJOR: no request value stops being *accepted* (the fields stay
+in the schema, validate as before and are ignored when they would widen), and no response
+field is removed, renamed or retyped. The nearest MAJOR row ("an accepted request value
+stops being accepted") is not reached for that reason, as in (h).
+
+**Window: waived by the owner on 2026-12-25** (Clarifications), as the owner waived it
+for the 86M default on 2026-10-06. Step 1's compatible shipping and step 2's announced
+flip collapse into one release because the loosening is the vulnerability: continuing to
+honour it for a named window would be the exposure. The caller-list refinement stands:
+caller `trusted_domains` / `verified_domains` are compared and recorded, never used to
+downgrade, because omitted lists default to empty. Downgrading stays possible through
+`blocked_domains`.
+
+**Behaviour a consumer can observe.** A caller that sent a widening value on a
+shipped-config deployment now gets the operator's policy: PromptGuard runs on hosts it
+used to skip, and an unavailable classifier quarantines `/retrieve` and omits on `/search`
+for every request. The request's `effective_promptguard_fail_closed` and
+`effective_promptguard_threshold` already report what applied; read them, not the request.
+
+**Release-body announcement required:** the four removed paths; that the defaults are
+enforcing; that no compatibility window exists (owner waiver, 2026-12-25); and the
+**Poppy handoff** — Poppy sends these fields today from `CoreRetrievalSettings.tsx` and
+must move its trusted/verified lists into operator configuration. Operators who relied on
+caller trust must set the operator lists before upgrading.
+
+### (o) Operator signals-only mode is MINOR: new optional fields, default enforce, never caller-selectable
+
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001; precedents (b) and (i).
+
+**Ruling:** an operator may configure a route as **signals-only**: PromptGuard still runs
+and its verdict is reported, but a block does not withhold the body. This adds optional
+response fields (including `quarantine_waived`) and optional operator configuration. New
+optional response fields are **MINOR**. The default is **enforce**, so a deployment that
+changes nothing sees identical behaviour, and the mode is **never selectable by a
+caller** — no request field, header or query parameter can turn it on, so it cannot
+re-open the widening (n) closes.
+
+**Consumer-visible meaning change, stated plainly.** On a signals-only route
+`injection_detected=true` **no longer implies a withheld body**. Consumers that treated
+`injection_detected` as "the content was quarantined" must read **`quarantine_waived`**
+to learn whether the body was withheld. On an enforcing route (the default) the old
+implication holds. Because the new meaning is reachable only by operator opt-in, no
+shipped-config consumer observes it; this is why it is not a MAJOR "enum member's meaning
+changes" case. The fields are absent or at their enforcing value by default.
+
+**Window:** none needed — the new behaviour is off unless an operator enables it; the
+owner waiver of 2026-12-25 for the policy epic also applies.
+
+**Release-body announcement required:** the new fields, that signals-only is
+operator-only and default-off, and the `injection_detected` / `quarantine_waived`
+reading rule above.
+
+### (p) The opt-in bearer token adds `/health.auth_required` and a 401: MINOR
+
+**Source:** `kit_tools/specs/archive/feature-policy-core.md`, US-001;
+`tests/test_contract_errors.py`; precedent (b).
+
+**Ruling:** `FORAGE_API_TOKEN` enables an optional runtime bearer token. The contract
+gains a new response field, `/health.auth_required`, and a declared **401** on the guarded
+routes. Both are **MINOR**: a new response field, and a status that is **unreachable
+unless `FORAGE_API_TOKEN` is set**. A deployment without the token never emits it, so a
+shipped-config consumer observes no changed status (the MAJOR row "a status code a client
+observes changes" is not reached). The declaration is the vocabulary arriving before
+anything raises it, the shape (b) records.
+
+**The declared-but-never-returned caveat.** The guarded routes, **`/metrics` included**,
+declare a 401 that an unset deployment never returns. Consumers must not read the
+declaration as "this deployment authenticates"; `/health.auth_required` is the signal.
+`tests/test_contract_errors.py::test_declared_error_statuses_match_the_emission_map` and
+its docstring forbid an unreachable declared status, and `/health` and `/metrics` as
+"only ever answer 200". That test and its docstring must be **updated by
+`feature-api-token`**, which owns the first story that declares the 401; until then no
+401 may be declared.
+
+**Window:** none — nothing is removed or tightened for an existing consumer; the token is
+opt-in. The owner waiver of 2026-12-25 covers the epic.
+
+**Release-body announcement required:** `auth_required` on `/health`; the 401 on the
+guarded routes (and `/metrics`) that is only emitted when `FORAGE_API_TOKEN` is set; that
+the token is not a secret store and is passed at runtime, never in the image build.

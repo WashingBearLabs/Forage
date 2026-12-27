@@ -17,7 +17,6 @@ import httpx
 import pytest
 from starlette.datastructures import State
 
-from pipeline import contract
 from pipeline.fetch_transport import HTTPX, IMPERSONATE
 from pipeline.retrieve_limits import FETCH_TRANSPORT_ENV_VAR, FetchTransportState
 from retrieval_app import (
@@ -162,7 +161,6 @@ async def test_the_version_is_the_version_only(
 def test_the_contract_is_1_8_0_with_an_entry_naming_both_fields() -> None:
     from tests.test_ci_workflow import _slice_entry
 
-    assert contract.CONTRACT_VERSION == "1.8.0"
     entry = _slice_entry((_REPO / "pipeline" / "contract.py").read_text(), "1.8.0")
     assert "``fetch_transport``" in entry
     assert "``fetch_impersonation_version``" in entry

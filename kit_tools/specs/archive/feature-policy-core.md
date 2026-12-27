@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: policy-core
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T4.1 — Enforcing posture & policy core"
@@ -11,7 +11,8 @@ epic: forage-policy-core
 epic_seq: 1
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Policy Core — Operator Policy, Narrow-Only Resolution, Enforcing Defaults
@@ -87,12 +88,12 @@ inventory table in this spec's Implementation Notes.
   editing headings.
 
 **Acceptance Criteria:**
-- [ ] `contract/GOVERNANCE.md` gains rulings (n), (o) and (p) as described, each naming its bump class,
+- [x] `contract/GOVERNANCE.md` gains rulings (n), (o) and (p) as described, each naming its bump class,
       window (or the owner waiver with its date) and the Release-body announcement it requires
-- [ ] This spec's Implementation Notes carry an inventory table: each former widening path, its code
+- [x] This spec's Implementation Notes carry an inventory table: each former widening path, its code
       location (by function name), and its behaviour after the epic
-- [ ] If any change classifies MAJOR, the story records it and marks the dependent specs not ready
-- [ ] `uv run pytest tests/test_governance_docs.py` passes
+- [x] If any change classifies MAJOR, the story records it and marks the dependent specs not ready
+- [x] `uv run pytest tests/test_governance_docs.py` passes
 
 ### US-002: The operator `policy:` block and a pure narrow-only resolver
 
@@ -156,23 +157,23 @@ values; no route is wired yet.
   `retrieval_app.py`).
 
 **Acceptance Criteria:**
-- [ ] `pipeline/policy_core.py` exposes `OperatorPolicy`, `RequestPolicyInputs`, `EffectivePolicy` and a
+- [x] `pipeline/policy_core.py` exposes `OperatorPolicy`, `RequestPolicyInputs`, `EffectivePolicy` and a
       pure `resolve`, with no I/O, no globals and no FastAPI imports
-- [ ] Table-driven tests cover each rule: fail-closed can be set on but not off under the floor; the
+- [x] Table-driven tests cover each rule: fail-closed can be set on but not off under the floor; the
       threshold can be lowered but never raised above the ceiling; a caller never adds a trusted or
       verified host; a caller may add blocked hosts but never remove operator ones; a caller-blocked
       operator-trusted host is blocked
-- [ ] `ignored` contains exactly the right tokens: a caller trusted entry the operator grants produces no
+- [x] `ignored` contains exactly the right tokens: a caller trusted entry the operator grants produces no
       token; one it does not grant produces `trusted_not_granted`; same for verified
-- [ ] Boot refuses (closed token naming the key, never the value): a non-list or invalid operator trust
+- [x] Boot refuses (closed token naming the key, never the value): a non-list or invalid operator trust
       entry, an oversize operator list, an explicit ceiling below the threshold, an unknown `policy.*` key
-- [ ] An operator trust entry also matched by `seed_blocklist` boots with the `policy_trusted_also_blocked`
+- [x] An operator trust entry also matched by `seed_blocklist` boots with the `policy_trusted_also_blocked`
       WARNING
-- [ ] `policy` and its leaves are accepted by `FORAGE_CONFIG_OVERLAY` and merge leaf by leaf
-- [ ] No route behaviour changes in this story
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `policy` and its leaves are accepted by `FORAGE_CONFIG_OVERLAY` and merge leaf by leaf
+- [x] No route behaviour changes in this story
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Wire `/retrieve` to the resolver and open the held contract entry
 
@@ -206,23 +207,23 @@ defaults still permissive until US-005).
   `docs/bootstrap-notes.md` and the GOTCHAS table only, with read-only revert controls.
 
 **Acceptance Criteria:**
-- [ ] A `/retrieve` request listing an ungranted target in `trusted_domains` is classified (PromptGuard
+- [x] A `/retrieve` request listing an ungranted target in `trusted_domains` is classified (PromptGuard
       runs) and the response's `ignored_policy_inputs` contains `trusted_not_granted`
-- [ ] A `/retrieve` request listing an ungranted target in `verified_domains` is quarantined when the
+- [x] A `/retrieve` request listing an ungranted target in `verified_domains` is quarantined when the
       classifier is unavailable under fail-closed
-- [ ] A host in `policy.trusted_domains` resolves TRUSTED whatever the request's trust lists contain; a
+- [x] A host in `policy.trusted_domains` resolves TRUSTED whatever the request's trust lists contain; a
       caller that lists it in `blocked_domains` gets 422 `blocked_domain`
-- [ ] Two requests differing only in an ignored widening value produce the same cache fingerprint;
+- [x] Two requests differing only in an ignored widening value produce the same cache fingerprint;
       requests with different effective policy produce different fingerprints
-- [ ] `run_retrieve_pipeline` receives the effective policy as a parameter; a test asserts the
+- [x] `run_retrieve_pipeline` receives the effective policy as a parameter; a test asserts the
       orchestrator's tier and classification inputs come from it, not from the request fields
-- [ ] `_promptguard_policy_updates` is deleted
-- [ ] `CONTRACT_VERSION` is the next MINOR with a held entry; the held golden is frozen; export and anchor
+- [x] `_promptguard_policy_updates` is deleted
+- [x] `CONTRACT_VERSION` is the next MINOR with a held entry; the held golden is frozen; export and anchor
       regenerated; `tests/test_contract_export.py` and the golden/schema tests pass
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Wire `/search` and `/extract` to the resolver
 
@@ -250,20 +251,20 @@ classifier.
 - Regenerate the export, anchor and held golden; add a continuation line to the held entry.
 
 **Acceptance Criteria:**
-- [ ] `/search` and `/extract` obtain fail-closed and threshold only from `resolve`; `/extract` no longer
+- [x] `/search` and `/extract` obtain fail-closed and threshold only from `resolve`; `/extract` no longer
       reads the configured threshold separately
-- [ ] A `/search` request with `promptguard_fail_closed: false` under the floor still omits results when
+- [x] A `/search` request with `promptguard_fail_closed: false` under the floor still omits results when
       the classifier is unavailable, and `ignored_policy_inputs` contains `fail_closed_floor`
-- [ ] A `/search` request with a threshold above the ceiling is classified at the ceiling and records
+- [x] A `/search` request with a threshold above the ceiling is classified at the ceiling and records
       `threshold_ceiling`
-- [ ] `/extract` uploads stay UNTRUSTED and fail-closed and use the operator threshold
-- [ ] An invalid configured threshold still refuses `/extract` per request as today (test)
-- [ ] `run_search_pipeline` receives the effective policy as a parameter (test), as `/retrieve` does
-- [ ] Export, anchor and held golden regenerated; held entry has the continuation line
-- [ ] Any hashed-source rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `/extract` uploads stay UNTRUSTED and fail-closed and use the operator threshold
+- [x] An invalid configured threshold still refuses `/extract` per request as today (test)
+- [x] `run_search_pipeline` receives the effective policy as a parameter (test), as `/retrieve` does
+- [x] Export, anchor and held golden regenerated; held entry has the continuation line
+- [x] Any hashed-source rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-005: Flip the shipped defaults to enforcing
 
@@ -301,20 +302,20 @@ widening request.
 - Finalise this spec's part of the held contract entry (all fields and tokens so far); regenerate.
 
 **Acceptance Criteria:**
-- [ ] With the unmodified `config.yaml`, each of the four former widening requests yields an effective
+- [x] With the unmodified `config.yaml`, each of the four former widening requests yields an effective
       policy equal to the operator's (one test per path, booting the real config)
-- [ ] With the unmodified `config.yaml`, a classifier-unavailable `/retrieve` is quarantined and a
+- [x] With the unmodified `config.yaml`, a classifier-unavailable `/retrieve` is quarantined and a
       classifier-unavailable `/search` omits every result, whatever the request sends
-- [ ] A lifespan-free app (module-level fallback) has the same enforcing defaults (test)
-- [ ] An overlay setting `promptguard_fail_closed_floor: false` and `promptguard_threshold_ceiling: 1.0`
+- [x] A lifespan-free app (module-level fallback) has the same enforcing defaults (test)
+- [x] An overlay setting `promptguard_fail_closed_floor: false` and `promptguard_threshold_ceiling: 1.0`
       restores today's fail-closed and threshold behaviour (caller trust lists stay ignored)
-- [ ] `docs/configuration.md` documents the block, the defaults, precedence, the no-weights consequence and
+- [x] `docs/configuration.md` documents the block, the defaults, precedence, the no-weights consequence and
       the wildcard warning; the README quickstart names the no-weights consequence and the opt-out
-- [ ] The Poppy handoff entry exists in `docs/bootstrap-notes.md`
-- [ ] Export, anchor and held golden regenerated; the revision rotation is recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The Poppy handoff entry exists in `docs/bootstrap-notes.md`
+- [x] Export, anchor and held golden regenerated; the revision rotation is recorded
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-006: Count ignored widening attempts
 
@@ -335,13 +336,13 @@ widening request.
 - Held contract entry: continuation line naming the counters; regenerate.
 
 **Acceptance Criteria:**
-- [ ] `/metrics` exposes `policy.ignored.<token>` for the four tokens, starting at 0
-- [ ] Each counter increments exactly once per request that carries its token, on `/retrieve` (fresh and
+- [x] `/metrics` exposes `policy.ignored.<token>` for the four tokens, starting at 0
+- [x] Each counter increments exactly once per request that carries its token, on `/retrieve` (fresh and
       cache hit) and `/search`
-- [ ] `tests/test_contract_metrics.py` pins the new counters; the held entry names them
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `tests/test_contract_metrics.py` pins the new counters; the held entry names them
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
@@ -389,6 +390,22 @@ widening request.
 - Vision: [PRODUCT_VISION.md](../PRODUCT_VISION.md) T4.1
 
 ## Implementation Notes
+
+### US-001: classification and widening-path inventory (2026-12-26)
+
+**Classification: no MAJOR.** Rulings (n), (o), (p) in `contract/GOVERNANCE.md` classify the epic
+MINOR (security tightening, window waived by the owner 2026-12-25; optional fields; opt-in 401). No
+dependent spec is marked `session_ready: false`; the Tier 4 gate is not triggered.
+
+| Widening path | Code location (function) | Behaviour after the epic |
+|---|---|---|
+| `promptguard_fail_closed=false` | `_promptguard_policy_updates` (`retrieval_app.py`): `body.promptguard_fail_closed or settings.promptguard_fail_closed_floor`; consumed by `sanitize_and_structure` (`pipeline/orchestrator.py`) | Caller value can only raise to fail-closed; the operator's resolved value is the floor and shipped default is enforcing. Ignored attempt counted in `/metrics`. |
+| `promptguard_threshold` raised to ceiling (ceiling ships at 1.0) | `_promptguard_policy_updates`: `min(threshold, settings.promptguard_threshold_ceiling)` | Caller may only lower the operator threshold; shipped ceiling is no longer 1.0. Ignored attempt counted. |
+| `trusted_domains` (PromptGuard skipped) | `normalize_domain_entries` in the `/retrieve` handler, then `_resolve_request_trust_tier` and `matched_entry` in `run_retrieve_pipeline` (`pipeline/orchestrator.py`) | Caller list never grants trust; trust comes from the operator list. Caller list is compared and recorded only. Ignored attempt counted. |
+| `verified_domains` (fail open when classifier unavailable) | same path; the VERIFIED tier reaches `unavailable_result` / `run_promptguard` via `trust_tier` | Caller list never grants VERIFIED; unavailable classifier quarantines `/retrieve` and omits on `/search` for every request. Ignored attempt counted. |
+
+`/extract` reads only the sidecar `promptguard_threshold` config (no request widening path).
+
 
 ## Refinement Notes
 

@@ -1,17 +1,18 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: session-policy-schema
-status: active
+status: completed
 session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — read/act schema and how policy travels"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 4
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Session Policy Schema — Read/Act Origin Sets and the Per-Session Snapshot
@@ -71,18 +72,18 @@ one module, so that every component compares origins the same way.
   above `MAX_ORIGINS_PER_SET = 64`.
 
 **Acceptance Criteria:**
-- [ ] `Origin.parse` yields equal, equally-hashing origins for `https://Example.COM`, `https://example.com:443`
+- [x] `Origin.parse` yields equal, equally-hashing origins for `https://Example.COM`, `https://example.com:443`
       and `https://example.com/`, and for `https://[::1]` and `https://[0:0:0:0:0:0:0:1]`
-- [ ] `Origin.parse` refuses, each with a closed token: non-http(s) schemes, userinfo, a path, `?`, `#`
+- [x] `Origin.parse` refuses, each with a closed token: non-http(s) schemes, userinfo, a path, `?`, `#`
       (including empty ones), an empty port, port 0, port 65536, a trailing-dot host, whitespace, a
       backslash, an IPv4-mapped IPv6 literal, and a host that fails canonicalisation
-- [ ] `Origin.parse` refuses a zone id (`https://[fe80::1%25eth0]`) and a non-ASCII-digit port; refusal
+- [x] `Origin.parse` refuses a zone id (`https://[fe80::1%25eth0]`) and a non-ASCII-digit port; refusal
       messages never contain the input (test)
-- [ ] `OriginSets` refuses act ⊄ read, an empty read set and more than 64 origins in either set
-- [ ] Both types are immutable and hashable
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `OriginSets` refuses act ⊄ read, an empty read set and more than 64 origins in either set
+- [x] Both types are immutable and hashable
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Versioned per-session snapshot, derivation and the within-policy check
 
@@ -128,26 +129,26 @@ against policies, including session inputs that try to widen.
 - The snapshot is an internal interface, not part of `contract/openapi.yaml`.
 
 **Acceptance Criteria:**
-- [ ] Over at least 200 generated cases, including narrowing inputs that try to widen (threshold above,
+- [x] Over at least 200 generated cases, including narrowing inputs that try to widen (threshold above,
       empty extra list), `derive` never produces a snapshot looser than its `EffectivePolicy`, and
       `is_within(derive(e, s, n), e)` is true
-- [ ] `is_within` returns false for a snapshot with a higher threshold, fail-closed off where the policy has
+- [x] `is_within` returns false for a snapshot with a higher threshold, fail-closed off where the policy has
       it on, or a missing denylist entry
-- [ ] `derive` and `parse` both refuse origin sets with a denied host or a private/localhost origin, each
+- [x] `derive` and `parse` both refuse origin sets with a denied host or a private/localhost origin, each
       with a closed token (the check lives in the `SessionPolicy` constructor)
-- [ ] A narrowing threshold above the effective one is not applied and appears in `ignored`
-- [ ] More than `MAX_SESSION_DENIED` extra denied hosts is refused
-- [ ] `serialise` → `parse` round-trips exactly for every generated case
-- [ ] `parse` refuses duplicate keys, NaN, a boolean where an integer is expected, unknown keys, a missing or
+- [x] A narrowing threshold above the effective one is not applied and appears in `ignored`
+- [x] More than `MAX_SESSION_DENIED` extra denied hosts is refused
+- [x] `serialise` → `parse` round-trips exactly for every generated case
+- [x] `parse` refuses duplicate keys, NaN, a boolean where an integer is expected, unknown keys, a missing or
       unknown `schema_version`, input over the byte cap, act ⊄ read and malformed origins, each with a
       closed token
-- [ ] `derive` and `parse` refuse a snapshot over `MAX_SNAPSHOT_BYTES` with `snapshot_oversize`
-- [ ] `parse` refuses a non-number or out-of-range threshold and non-UTF-8 input
-- [ ] Serialisation is deterministic: equal snapshots give identical bytes (test)
-- [ ] The serialised keys are exactly the documented set (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `derive` and `parse` refuse a snapshot over `MAX_SNAPSHOT_BYTES` with `snapshot_oversize`
+- [x] `parse` refuses a non-number or out-of-range threshold and non-UTF-8 input
+- [x] Serialisation is deterministic: equal snapshots give identical bytes (test)
+- [x] The serialised keys are exactly the documented set (test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 

@@ -74,6 +74,7 @@ from pipeline.extraction_limits import (
     resolve_extract_route,
 )
 from pipeline.orchestrator import PipelineError
+from pipeline.policy_core import OperatorPolicy, resolve
 from pipeline.retrieve_limits import (
     RetrieveConfigurationError,
     RetrieveSettings,
@@ -116,7 +117,9 @@ from promptguard.classifier import (
 from promptguard.device import DeviceSettings
 from retrieval_app import (
     _MAX_DOCUMENT_BYTES,
+    API_TOKEN_ENV_VAR,
     CACHE_HMAC_KEY_ENV_VAR,
+    ApiTokenConfigurationError,
     DocumentSizeLimitMiddleware,
     ExtractionAdmissionController,
     ExtractionMetrics,
@@ -138,6 +141,7 @@ from tests.fakes import (
     hub_download_double,
     make_mock_classifier,
     make_response,
+    run_search_pipeline,
     weights_manifest_document,
 )
 
@@ -156,6 +160,7 @@ def client() -> httpx.AsyncClient:
     app.state.retrieve_settings = retrieve_settings_from_config(app.state.config)
     app.state.search_targets = SearchTargets()
     app.state.promptguard_threshold_default = 0.85
+    app.state.operator_policy = OperatorPolicy()
     app.state.promptguard_settings = PromptGuardSettings()
     app.state.policy_domain_entries_max_bytes = 65536
     settings = extraction_settings_from_config(app.state.config)
@@ -845,7 +850,10 @@ async def test_retrieve_repopulates_a_corrupt_cache_entry(
     app.state.cache = ContentCache(storage=storage, metrics=metrics)
     monkeypatch.setattr(app.state, "cache_metrics", metrics)
     url = "https://example.com/article"
-    request = {"url": url, "trusted_domains": ["example.com"]}
+    monkeypatch.setattr(
+        app.state, "operator_policy", OperatorPolicy(trusted_domains=("example.com",))
+    )
+    request = {"url": url}
     fetched = FetchResult(
         final_url=url,
         content_type="text/html",
@@ -919,6 +927,9 @@ async def test_retrieve_serves_oversize_cache_values_uncached(
         ),
     )
     monkeypatch.setattr(app.state, "cache_metrics", metrics)
+    monkeypatch.setattr(
+        app.state, "operator_policy", OperatorPolicy(trusted_domains=("example.com",))
+    )
     url = "https://example.com/article"
     text = "A safe article with useful information. " * 200
     fetched = FetchResult(
@@ -937,11 +948,7 @@ async def test_retrieve_serves_oversize_cache_values_uncached(
         for _ in range(2):
             response = await client.post(
                 "/retrieve",
-                json={
-                    "url": url,
-                    "trusted_domains": ["example.com"],
-                    "extract_mode": "full",
-                },
+                json={"url": url, "extract_mode": "full"},
             )
             assert response.status_code == 200
             assert not response.json()["cache_hit"]
@@ -1023,11 +1030,12 @@ async def test_metrics_retrieve_records_cache_hit_and_promptguard_state(
     ) as pipeline:
         resp = await client.post("/retrieve", json={"url": "https://example.com/a"})
     assert resp.status_code == 200
-    effective = pipeline.call_args.args[0]
-    assert isinstance(effective, RetrieveRequest)
-    assert effective.trusted_domains == []
-    assert effective.verified_domains == []
-    assert effective.blocked_domains == []
+    assert isinstance(pipeline.call_args.args[0], RetrieveRequest)
+    policy = pipeline.call_args.kwargs["policy"]
+    assert policy.trusted_domains == ()
+    assert policy.verified_domains == ()
+    assert policy.blocked_domains == ()
+    assert resp.json()["ignored_policy_inputs"] == []
 
     metrics_resp = await client.get("/metrics")
     retrieve_metrics = metrics_resp.json()["retrieve"]
@@ -1038,29 +1046,20 @@ async def test_metrics_retrieve_records_cache_hit_and_promptguard_state(
     assert retrieve_metrics["blocked_by_reason"] == {}
 
 
-def test_retrieve_copies_once_and_comparison_sites_never_normalize() -> None:
+def test_retrieve_resolves_once_and_comparison_sites_never_normalize() -> None:
     source = inspect.getsource(retrieval_app.retrieve)
     tree = ast.parse(source)
-    copies = [
-        node
+    calls = [
+        node.func.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "body"
-        and node.func.attr == "model_copy"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     ]
-    assert len(copies) == 1
-    update = copies[0].keywords[0]
-    assert update.arg == "update"
-    assert isinstance(update.value, ast.Dict)
-    assert {
-        key.value for key in update.value.keys if isinstance(key, ast.Constant)
-    } == {"trusted_domains", "verified_domains", "blocked_domains"}
-    assert (
-        "_promptguard_policy_updates( body, retrieve_settings, "
-        "request.app.state.promptguard_threshold_default )" in " ".join(source.split())
-    )
+    assert calls.count("resolve") == 1
+    # The request is never copied back with resolved values: the resolved
+    # policy is a parameter of the pipeline instead.
+    assert "model_copy" not in source.replace("content.model_copy", "")
+    assert "_promptguard_policy_updates" not in source
+    assert not hasattr(retrieval_app, "_promptguard_policy_updates")
     root = Path(__file__).resolve().parent.parent
     for filename in ("pipeline/orchestrator.py", "cache.py"):
         assert "normalize_domain_entries(" not in (root / filename).read_text()
@@ -1072,7 +1071,7 @@ def test_retrieve_copies_once_and_comparison_sites_never_normalize() -> None:
 @pytest.mark.parametrize("field", ["trusted_domains", "verified_domains"])
 @pytest.mark.parametrize("over_budget", [False, True])
 @pytest.mark.parametrize("invalid_entry", ["com", "\ud800"])
-async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
+async def test_retrieve_normalizes_each_list_once_before_resolving(
     client: httpx.AsyncClient,
     field: str,
     over_budget: bool,
@@ -1084,10 +1083,8 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
     monkeypatch.setattr(app.state, "policy_domain_entries_max_bytes", budget)
     monkeypatch.setattr(
         app.state,
-        "retrieve_settings",
-        RetrieveSettings(
-            promptguard_fail_closed_floor=True, promptguard_threshold_ceiling=0.5
-        ),
+        "operator_policy",
+        OperatorPolicy(fail_closed_floor=True, threshold=0.5, threshold_ceiling=0.5),
     )
     if over_budget:
         prefix = " .Example.COM. "
@@ -1136,6 +1133,7 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
             "retrieval_app.normalize_domain_entries",
             wraps=url_validator.normalize_domain_entries,
         ) as normalize,
+        patch("retrieval_app.resolve", wraps=resolve) as resolver,
         patch.object(
             RetrieveRequest,
             "model_copy",
@@ -1149,28 +1147,31 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
             headers={"content-type": "application/json"},
         )
     assert response.status_code == 200
-    effective = pipeline.call_args.args[0]
-    assert isinstance(effective, RetrieveRequest)
-    assert getattr(effective, field) == expected
-    assert getattr(effective, other_field) == [".other.example"]
-    assert effective.blocked_domains == ["evil.com", "xn--strae-oqa.de"]
-    assert effective.promptguard_threshold == 0.5
-    assert effective.promptguard_fail_closed is True
+    # The request reaches the pipeline as sent; the policy is a parameter.
+    sent = pipeline.call_args.args[0]
+    assert isinstance(sent, RetrieveRequest)
+    assert getattr(sent, field) == raw_entries
+    policy = pipeline.call_args.kwargs["policy"]
+    assert policy.blocked_domains == ("evil.com", "xn--strae-oqa.de")
+    assert policy.threshold == 0.5
+    assert policy.fail_closed is True
+    assert policy.trusted_domains == policy.verified_domains == ()
+    inputs = resolver.call_args.args[1]
+    assert list(getattr(inputs, field)) == expected
+    assert list(getattr(inputs, other_field)) == [".other.example"]
+    assert response.json()["ignored_policy_inputs"] == [
+        "fail_closed_floor",
+        "threshold_ceiling",
+        "trusted_not_granted",
+        "verified_not_granted",
+    ]
     assert normalize.call_count == 3
     assert [call.kwargs for call in normalize.call_args_list] == [
         {"denylist": False, "budget_bytes": budget},
         {"denylist": False, "budget_bytes": budget},
         {"denylist": True, "budget_bytes": None},
     ]
-    copy.assert_called_once()
-    assert getattr(copy.call_args.args[0], field) == raw_entries
-    assert set(copy.call_args.kwargs["update"]) == {
-        "trusted_domains",
-        "verified_domains",
-        "blocked_domains",
-        "promptguard_threshold",
-        "promptguard_fail_closed",
-    }
+    copy.assert_not_called()
     counters = (await client.get("/metrics")).json()
     assert counters["retrieve"]["policy_invalid_domain_entry"] == dropped + (
         1 if over_budget else 0
@@ -1242,6 +1243,11 @@ async def test_retrieve_enforces_a_denylist_at_the_exact_raw_byte_budget(
 async def test_retrieve_wildcard_resolution_reaches_served_metrics(
     client: httpx.AsyncClient, field: str, entry: str
 ) -> None:
+    app.state.operator_policy = (
+        OperatorPolicy(trusted_domains=(entry,))
+        if field == "trusted_domains"
+        else OperatorPolicy(verified_domains=(entry,))
+    )
     classifier = make_mock_classifier(loaded=field == "trusted_domains")
     app.state.classifier = classifier
     url = "https://www.example.com/"
@@ -1260,7 +1266,7 @@ async def test_retrieve_wildcard_resolution_reaches_served_metrics(
             ),
         ),
     ):
-        response = await client.post("/retrieve", json={"url": url, field: [entry]})
+        response = await client.post("/retrieve", json={"url": url})
     assert response.status_code == 200
     state = "skipped_trusted" if field == "trusted_domains" else "unavailable_allowed"
     assert response.json()["promptguard_state"] == state
@@ -2750,7 +2756,7 @@ async def test_lifespan_validates_threshold_once_without_mutating_raw_config(
     assert resolved == [f"promptguard_threshold_resolved — value={expected}"]
 
 
-async def test_boolean_threshold_keeps_extracts_raw_coercion_only(
+async def test_boolean_threshold_no_longer_disables_extract_blocking(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _park_the_retry(monkeypatch)
@@ -2814,11 +2820,13 @@ async def test_boolean_threshold_keeps_extracts_raw_coercion_only(
         assert search.json()["omitted_by_reason"] == {"injection_detected": 1}
         for response in (retrieve, search):
             assert response.json()["effective_promptguard_threshold"] == 0.85
-        assert extract.json()["injection_detected"] is False
+        # One source: /extract takes the operator threshold (0.85) too, so a
+        # YAML `true` no longer coerces to 1.0 and disables max-score blocking.
+        assert extract.json()["injection_detected"] is True
         assert [call.kwargs["threshold"] for call in scan.call_args_list] == [
             0.85,
             0.85,
-            1.0,
+            0.85,
         ]
     assert [
         record.getMessage()
@@ -3573,8 +3581,8 @@ class TestRetrieveSettingsReader:
         assert settings.fetch_concurrency == 1
         assert settings.admission_queue_depth == 4
         assert settings.max_queued_fetch_bytes == 31457280
-        assert settings.promptguard_fail_closed_floor is False
-        assert settings.promptguard_threshold_ceiling == 1.0
+        assert settings.promptguard_fail_closed_floor is True
+        assert settings.promptguard_threshold_ceiling == 0.85
         assert settings.promptguard_wait_seconds == 90.0
 
     def test_the_byte_bound_binds_before_the_depth_bound_at_the_defaults(self) -> None:
@@ -3751,6 +3759,8 @@ async def test_lifespan_publishes_nondefault_policy_bounds(
         "_load_config",
         lambda: {
             "promptguard_fail_closed_floor": True,
+            # An explicit ceiling below the threshold refuses boot (US-002).
+            "promptguard_threshold": 0.0,
             "promptguard_threshold_ceiling": ceiling,
         },
     )
@@ -5514,7 +5524,11 @@ async def test_search_domain_policy_seed_normalized_at_boot_and_cannot_be_evicte
     monkeypatch.setattr(
         retrieval_app,
         "_load_config",
-        lambda: {"seed_blocklist": [" Blocked.Example. "]},
+        lambda: {
+            "seed_blocklist": [" Blocked.Example. "],
+            # The permissive path, explicitly: this test sends fail-open.
+            "promptguard_fail_closed_floor": False,
+        },
     )
     free = FakeSearchProvider(name="searxng", outcome=_domain_policy_results())
     paid = FakeSearchProvider(name="brave", paid=True)
@@ -5693,7 +5707,7 @@ async def test_search_domain_policy_pipeline_parameter_is_the_only_channel() -> 
         blocked_domains=["a.example"],
         promptguard_fail_closed=False,
     )
-    response = await orchestrator.run_search_pipeline(
+    response = await run_search_pipeline(
         request,
         config={},
         blocked_domains=["blocked.example"],
@@ -6792,3 +6806,139 @@ async def test_the_route_env_variable_beats_an_overlay_value(
         f"extract_route_resolved — enabled={int(enabled)} source={source} "
         "env_var=FORAGE_EXTRACT_ROUTE_ENABLED"
     ]
+
+
+# -- FORAGE_API_TOKEN: resolved once at boot, advertised on /health --
+
+_API_TOKEN_SENTINEL = "tok-" + "A1b2C3d4" * 4
+
+
+@pytest.fixture
+def auth_state_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lifespan writes the shared app's state; hand it back afterwards."""
+    monkeypatch.setattr(app.state, "auth_required", False)
+    monkeypatch.setattr(app.state, "api_token_digest", None)
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+@pytest.mark.parametrize("value", [None, "", "   ", "\t\n ", " \n"])
+async def test_an_unset_or_blank_api_token_boots_with_auth_off(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is not None:
+        monkeypatch.setenv(API_TOKEN_ENV_VAR, value)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        body = (await client.get("/health")).json()
+        assert body["auth_required"] is False
+        assert app.state.auth_required is False
+        assert app.state.api_token_digest is None
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_valid_api_token_boots_with_auth_on_and_keeps_only_its_digest(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, f" \t\n{_API_TOKEN_SENTINEL}\n ")
+    with caplog.at_level(logging.DEBUG):
+        async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+            body = (await client.get("/health")).json()
+            assert body["auth_required"] is True
+            assert app.state.auth_required is True
+            assert (
+                app.state.api_token_digest
+                == hashlib.sha256(_API_TOKEN_SENTINEL.encode()).digest()
+            )
+            # The raw token is not kept anywhere on the state, and /health
+            # never carries it or its digest.
+            assert _API_TOKEN_SENTINEL not in repr(app.state._state)
+            assert _API_TOKEN_SENTINEL not in json.dumps(body)
+            assert hashlib.sha256(_API_TOKEN_SENTINEL.encode()).hexdigest() not in (
+                json.dumps(body)
+            )
+    assert _API_TOKEN_SENTINEL not in caplog.text
+    assert all(_API_TOKEN_SENTINEL not in repr(vars(r)) for r in caplog.records)
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_32_byte_api_token_is_the_accepted_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, "x" * 32)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        assert (await client.get("/health")).json()["auth_required"] is True
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+@pytest.mark.parametrize(
+    ("token", "marker"),
+    [
+        ("short-token", "api_token_too_short"),
+        ("x" * 31, "api_token_too_short"),
+        ("x" * 16 + " " + "x" * 16, "api_token_invalid"),
+        ("x" * 16 + "\t" + "x" * 16, "api_token_invalid"),
+        ("x" * 16 + "\n" + "x" * 16, "api_token_invalid"),
+        ("x" * 32 + "\r", "api_token_invalid"),
+        ("x" * 32 + "\x1f", "api_token_invalid"),
+        ("x" * 32 + "\x7f", "api_token_invalid"),
+        ("x" * 32 + "\u00e9", "api_token_invalid"),
+        ("x" * 32 + "\udcff", "api_token_invalid"),
+    ],
+)
+async def test_an_unusable_api_token_refuses_boot_naming_the_variable_never_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    token: str,
+    marker: str,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, token)
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(ApiTokenConfigurationError) as caught,
+    ):
+        async with _started_with_valkey_url(monkeypatch, valkey_url=None):
+            pytest.fail("an unusable token must refuse startup")
+    assert API_TOKEN_ENV_VAR in str(caught.value)
+    assert token not in str(caught.value)
+    records = [r for r in caplog.records if "api_token_" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].getMessage().startswith(marker)
+    assert API_TOKEN_ENV_VAR in records[0].getMessage()
+    assert token not in caplog.text
+    assert all(token not in repr(vars(r)) for r in caplog.records)
+    assert app.state.auth_required is False
+
+
+def test_an_api_token_error_is_a_value_error_of_its_own() -> None:
+    assert issubclass(ApiTokenConfigurationError, ValueError)
+    assert not issubclass(ApiTokenConfigurationError, CacheConfigurationError)
+
+
+def test_the_api_token_environment_has_one_read_site_and_one_boot_resolution() -> None:
+    assert API_TOKEN_ENV_VAR == "FORAGE_API_TOKEN"
+    source = inspect.getsource(retrieval_app)
+    read = "os.environ.get(API_TOKEN_ENV_VAR)"
+    assert source.count(read) == 1
+    assert read in inspect.getsource(retrieval_app._resolve_api_token_digest)
+    assert source.count("_resolve_api_token_digest()") == 2
+    assert inspect.getsource(lifespan).count("_resolve_api_token_digest()") == 1
+
+
+def test_a_lifespan_free_app_defaults_to_auth_off() -> None:
+    state = retrieval_app.State()
+    assert retrieval_app._resolved_auth_required(state) is False
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_token_set_at_boot_is_enforced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, _API_TOKEN_SENTINEL)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        refused = await client.get("/metrics")
+        allowed = await client.get(
+            "/metrics", headers={"Authorization": f"Bearer {_API_TOKEN_SENTINEL}"}
+        )
+
+    assert refused.status_code == 401
+    assert allowed.status_code == 200

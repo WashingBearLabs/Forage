@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.8.0"
+CONTRACT_VERSION = "1.9.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -251,6 +251,76 @@ MINOR when fields are only added.
   lifespan-free app). Publishing the version is a deliberate disclosure,
   following ``promptguard_model`` and ``sanitizer_revision``. Both additions
   are additive; a consumer comparing MAJOR keeps working untouched.
+* ``1.9.0`` — ``policy-core``. ``POST /retrieve``'s ``RetrievedContent`` gains
+  ``ignored_policy_inputs``, a list drawn from the closed tokens
+  ``fail_closed_floor``, ``threshold_ceiling``, ``trusted_not_granted`` and
+  ``verified_not_granted`` (empty by default), stamped on every 200 beside
+  ``effective_promptguard_fail_closed`` and ``effective_promptguard_threshold``,
+  cache hits included. The operator is the only author of trust: a request's
+  ``trusted_domains`` and ``verified_domains`` are compared with the operator's
+  ``policy`` lists and never grant a tier, so a host the operator has not
+  granted is classified and fails closed like any other. The request fields
+  stay accepted and validate as before; their descriptions, and the
+  ``RetrieveRequest`` / ``SearchRequest`` docstrings and route descriptions,
+  now say so (governance ruling (n)). Additive; no field is removed or retyped.
+  Continuation: ``POST /search``'s ``SearchResponse`` gains the same
+  ``ignored_policy_inputs`` (only ``fail_closed_floor`` and ``threshold_ceiling``
+  can appear — the route has no trust lists), and ``/search`` and ``/extract``
+  now take fail-closed and the threshold from the same resolver. Additive.
+  Final line: the shipped defaults enforce (``promptguard_fail_closed_floor``
+  true, the threshold ceiling absent and so equal to the 0.85 threshold, the
+  operator trust lists empty), so the four former widening requests are ignored
+  and counted out of the box; an image without model weights quarantines every
+  ``/retrieve`` and omits every ``/search`` result. No field or token is added
+  by this line; the opt-out is an operator overlay.
+  Continuation: ``GET /metrics`` gains a ``policy`` section whose ``ignored``
+  object carries ``policy.ignored.fail_closed_floor``,
+  ``policy.ignored.threshold_ceiling``, ``policy.ignored.trusted_not_granted``
+  and ``policy.ignored.verified_not_granted``, each starting at 0 and moved
+  once per served 200 whose ``ignored_policy_inputs`` carries its token, on
+  ``/retrieve`` (fresh and cache hit) and ``/search``; ``/extract`` never moves
+  them. ``retrieve.policy_suffix_trusted_skip`` keeps its meaning and now
+  counts only operator-granted suffix matches. Additive.
+  Continuation: ``RetrievedContent``, ``SearchResponse`` and
+  ``ExtractedContent`` gain ``enforcement`` (``enforce`` | ``signals_only``,
+  default ``enforce``), the effective mode from the operator-only
+  ``policy.routes.<route>.enforcement``, stamped on every 200 (``/retrieve``
+  cache hits included); ``RetrieveRequest`` and ``SearchRequest`` gain
+  ``require_enforcement`` (bool, default false) and ``/extract`` an optional
+  ``require_enforcement`` form field, which can only narrow ``signals_only`` to
+  ``enforce``. Not a cache-key input. Additive.
+  Continuation: under a signals-only route the flagged content is served, not
+  withheld. ``RetrievedContent`` and ``ExtractedContent`` gain
+  ``quarantine_waived`` (bool, default false; true when the body would have been
+  quarantined and was served in full, never cached), so ``injection_detected``
+  no longer implies a withheld body on a signals-only route — read
+  ``quarantine_waived``. ``SearchResult`` gains ``blocked_reason`` (the content
+  reason the result was kept and marked ``suspicious``) and ``SearchResponse``
+  gains ``flagged_results`` (the count of such kept results, never counted in
+  ``omitted_results``). ``GET /health`` gains ``signals_only_routes`` (the
+  operator's signals-only routes; empty by default; an operator choice, not a
+  ``degraded_reasons`` entry), and ``GET /metrics``'s ``policy`` section gains
+  ``policy.served_flagged.retrieve``, ``policy.served_flagged.search`` and
+  ``policy.served_flagged.extract``, each starting at 0. Additive.
+  Continuation: ``GET /health`` gains ``auth_required`` (bool, always present;
+  false when ``FORAGE_API_TOKEN`` is unset or blank, true when the boot resolved
+  a runtime bearer token). Decided once at boot from the token's presence; the
+  token and its digest are never published. Additive.
+  Continuation: with a token set, every route but ``GET /health`` answers **401**
+  ``{error, reason}`` (``error`` ``unauthorized``, header
+  ``WWW-Authenticate: Bearer``) without it. ``unauthorized`` joins ``ErrorCode``
+  (not the ``/extract`` vocabulary), and the 401 is declared on ``/retrieve``,
+  ``/search``, ``/extract`` and ``/metrics``; it is unreachable while the token
+  is unset (governance ruling (p)). Additive.
+  Final continuation (``posture-rewrite``): the served ``info.description`` and
+  the compose and smoke-script comments now state the enforcing-gateway posture
+  (the operator sets policy and a caller may only narrow it; network controls
+  are guarantees, content controls are detection; the bearer token is optional
+  and the private network is the primary control), replacing the "its consumer
+  owns every trust decision" and "not a trust boundary" sentences. A
+  documentation-only change to the served document, no shape moves, so it rides
+  this MINOR with no separate PATCH. This entry is closed: it is the epic's last
+  wire-affecting change.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
@@ -472,6 +542,21 @@ The same literal is also a ``/retrieve`` 422 code (``RetrieveErrorCode``):
 together, never by code alone.
 """
 
+Auth401ErrorCode = Literal["unauthorized"]
+"""The single code of the 401 refusal, on every route but ``/health``.
+
+Emitted by ``retrieval_app.BearerAuthMiddleware`` only when the boot resolved a
+``FORAGE_API_TOKEN``. It belongs to no one route, so it is deliberately not in
+``ExtractErrorCode``, which mirrors a consumer's pinned list.
+"""
+
+UNAUTHORIZED_REASON = "A valid bearer token is required."
+
+CrossRouteErrorCode = Literal[Auth401ErrorCode]
+"""Codes that any guarded route can answer, whatever its own vocabulary."""
+
+CROSS_ROUTE_ERROR_CODES = frozenset(get_args(CrossRouteErrorCode))
+
 ExtractErrorCode = Literal[
     Extract422ErrorCode,
     RouteDisabled404ErrorCode,
@@ -574,12 +659,14 @@ PIPELINE_422_ERROR_CODES = frozenset(get_args(Pipeline422ErrorCode))
 ErrorCode = Literal[
     ExtractErrorCode,
     Pipeline422ErrorCode,
+    CrossRouteErrorCode,
 ]
-"""Every error code the service can put on the wire — nineteen, deduplicated.
+"""Every error code the service can put on the wire — twenty, deduplicated.
 
 Eleven ``/extract`` codes (``route_disabled`` joined in contract ``1.6.0``),
 plus the five ``/retrieve``-only refusals (``content_too_large``, ``busy`` and
-``extraction_failed`` are shared), plus the three ``/search`` codes.
+``extraction_failed`` are shared), plus the three ``/search`` codes, plus the
+cross-route ``unauthorized``.
 """
 
 ERROR_CODES = frozenset(get_args(ErrorCode))

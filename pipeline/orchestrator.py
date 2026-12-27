@@ -62,6 +62,7 @@ from pipeline.pdf_subprocess import (
     extract_pdf_bytes_in_subprocess,
     extract_pdf_in_subprocess,
 )
+from pipeline.policy_core import EffectivePolicy, Enforcement
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import (
     FAILURE_CLASSES,
@@ -272,6 +273,7 @@ async def sanitize_and_structure(
     classification_wait_seconds: float | None = None,
     on_classification_wait_timeout: Callable[[], None] | None = None,
     extra_scans: Sequence[StructuralScanResult] = (),
+    enforcement: Enforcement = "enforce",
 ) -> SanitizationResult:
     """Run the shared Stage 2-4 gauntlet for any extracted content source.
 
@@ -379,6 +381,7 @@ async def sanitize_and_structure(
         content_type=content_type,
         sanitizer_revision=sanitizer_revision,
         domain_changed_on_redirect=domain_changed_on_redirect,
+        enforcement=enforcement,
     )
 
 
@@ -405,7 +408,7 @@ async def run_retrieve_pipeline(
     classifier: PromptGuardClassifier | None,
     config: dict[str, Any],
     sanitizer_revision: str,
-    promptguard_threshold: float,
+    policy: EffectivePolicy,
     settings: RetrieveSettings,
     retrieve_metrics: RetrieveMetricsSink,
     classification_semaphore: asyncio.Semaphore,
@@ -436,9 +439,12 @@ async def run_retrieve_pipeline(
         defaulted limits parameter would be the second, unbounded limits path
         this spec exists to prevent, exactly as
         ``run_extract_pipeline_from_file`` takes its ``ExtractionSettings``.
-    promptguard_threshold:
-        Handler-resolved threshold, shared by classification and the cache
-        fingerprint. The nullable request field is never read here.
+    policy:
+        The :class:`~pipeline.policy_core.EffectivePolicy` the handler resolved
+        from the operator's policy and the request. Trust tier, fail-closed,
+        threshold and the merged blocklist come only from here, and the same
+        values reach the cache fingerprint. The request's own trust, fail-closed
+        and threshold fields are never read for policy.
     retrieve_metrics:
         The ``/metrics`` retrieve counters this pipeline increments directly.
     classification_semaphore:
@@ -469,15 +475,15 @@ async def run_retrieve_pipeline(
     classifier_loaded = classifier is not None and classifier.loaded
     entry_device = snap.device if (snap := device_snapshot(classifier)) else None
 
-    # Operator entries precede the independently budgeted caller list.
-    seed_blocklist: list[str] = config.get("seed_blocklist", [])
-    blocked_domains = list(dict.fromkeys([*seed_blocklist, *request.blocked_domains]))
+    # Operator entries precede the independently budgeted caller list; the
+    # resolver already merged them.
+    blocked_domains = list(policy.blocked_domains)
     cache_policy = cache_policy_fingerprint(
-        trusted_domains=request.trusted_domains,
-        verified_domains=request.verified_domains,
+        trusted_domains=list(policy.trusted_domains),
+        verified_domains=list(policy.verified_domains),
         blocked_domains=blocked_domains,
-        promptguard_threshold=promptguard_threshold,
-        promptguard_fail_closed=request.promptguard_fail_closed,
+        promptguard_threshold=policy.threshold,
+        promptguard_fail_closed=policy.fail_closed,
         classifier_loaded=classifier_loaded,
         active_device=entry_device,
         sanitizer_revision=sanitizer_revision,
@@ -731,8 +737,8 @@ async def run_retrieve_pipeline(
     trust_tier = TrustTier(
         _resolve_request_trust_tier(
             domain,
-            request.trusted_domains,
-            request.verified_domains,
+            policy.trusted_domains,
+            policy.verified_domains,
             blocked_domains,
         )
     )
@@ -741,9 +747,9 @@ async def run_retrieve_pipeline(
         if isinstance(host, CanonicalHost):
             entry = matched_entry(
                 host.host,
-                request.trusted_domains
+                policy.trusted_domains
                 if trust_tier == TrustTier.TRUSTED
-                else request.verified_domains,
+                else policy.verified_domains,
             )
             if entry is not None and entry.startswith("."):
                 retrieve_metrics.policy_suffix_trusted_skip += 1
@@ -765,8 +771,8 @@ async def run_retrieve_pipeline(
             extraction=extraction,
             trust_tier=trust_tier,
             classifier=classifier,
-            promptguard_threshold=promptguard_threshold,
-            promptguard_fail_closed=request.promptguard_fail_closed,
+            promptguard_threshold=policy.threshold,
+            promptguard_fail_closed=policy.fail_closed,
             promptguard_settings=promptguard_settings,
             promptguard_metrics=retrieve_metrics,
             extract_mode=request.extract_mode,
@@ -781,6 +787,7 @@ async def run_retrieve_pipeline(
             classification_wait_seconds=settings.promptguard_wait_seconds,
             on_classification_wait_timeout=classification_wait_timed_out,
             extra_scans=extra_scans,
+            enforcement=policy.enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise PipelineError(
@@ -788,7 +795,11 @@ async def run_retrieve_pipeline(
             reason=contract.PROMPTGUARD_BUDGET,
             request_id=request_id,
         ) from exc
-    if sanitization.injection_detected:
+    if sanitization.quarantine_waived:
+        # Closed token: the operator's signals_only mode served the flagged
+        # body in full. Distinct from the quarantine line below.
+        logger.warning("quarantine_waived route=retrieve url=%s", request.url)
+    elif sanitization.injection_detected:
         logger.warning(
             "Content quarantined for %s — returning content-free response",
             request.url,
@@ -833,6 +844,10 @@ async def run_retrieve_pipeline(
         cache is not None
         and request.cache_ttl_hours > 0
         and not content.injection_detected
+        # A waived body is the flagged page served in full; it must never be
+        # replayed from cache, whichever trigger waived it (a stage-2 block
+        # leaves stage 3 skipped, so nothing else here would catch it).
+        and not content.quarantine_waived
         # An error or challenge page is never replayed for `cache_ttl_hours`.
         # `None` (no fetch) is not a 2xx either, so it is refused too.
         and content.upstream_status is not None
@@ -880,6 +895,7 @@ async def run_extract_pipeline(
     sanitizer_revision: str,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     extraction_metrics: PromptGuardMetricsSink | None = None,
+    enforcement: Enforcement = "enforce",
 ) -> ExtractedContent:
     """Extract and sanitize an untrusted uploaded PDF or UTF-8 text document.
 
@@ -924,6 +940,7 @@ async def run_extract_pipeline(
             content_type=content_type,
             sanitizer_revision=sanitizer_revision,
             max_promptguard_chunks=MAX_PROMPTGUARD_CHUNKS,
+            enforcement=enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise document_failure("content_too_large_to_classify", request_id) from exc
@@ -949,6 +966,7 @@ async def run_extract_pipeline_from_file(
     classification_semaphore: asyncio.Semaphore,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     extraction_metrics: PromptGuardMetricsSink | None = None,
+    enforcement: Enforcement = "enforce",
 ) -> ExtractedContent:
     """Extract a spooled upload with bounded PDF parsing and classification."""
     try:
@@ -994,7 +1012,7 @@ async def run_extract_pipeline_from_file(
         # Stage 3 only, and exactly once: the permit used to wrap stages 2, 3
         # and 4 out here, which would only lengthen as those stages move off
         # the event loop. Untimed and uncounted — `/extract` is the
-        # authenticated route and keeps waiting — and never both an outer and
+        # internal-network upload route and keeps waiting — and never both an outer and
         # an inner acquisition, which on a size-1 semaphore is a deadlock.
         sanitization = await sanitize_and_structure(
             extraction=extraction,
@@ -1010,6 +1028,7 @@ async def run_extract_pipeline_from_file(
             max_promptguard_chunks=settings.max_promptguard_chunks,
             classification_semaphore=classification_semaphore,
             classification_wait_seconds=None,
+            enforcement=enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise document_failure("content_too_large_to_classify", request_id) from exc
@@ -1055,7 +1074,7 @@ _MAX_SEARCH_ENGINE_LENGTH = 64
 # `snippet` are now truncated *after* extraction, so without this the parser
 # would be handed the provider's whole body (up to 1 MiB) per field per result.
 # The multiplier is measured, not picked: the parser's cost is superlinear on
-# unclosed-tag input, so 4x is a ~2 s lever on an unauthenticated, undeadlined
+# unclosed-tag input, so 4x is a ~2 s lever on an undeadlined
 # route where 8x is a ~6 s one. Any change re-derives from the three-shape
 # table in `kit_tools/specs/feature-hardening-search-sanitization.md`.
 _SEARCH_PARSER_INPUT_MULTIPLIER = 4
@@ -1351,7 +1370,7 @@ def _url_rule_parse(state: _UrlState) -> _UrlState | SearchUrlOutcome:
         # `hostname == "example.com"`; it is the port read that raises. Both
         # reads live in this rule, and `port` travels on in `_UrlState`, so the
         # canonicalisation tail never touches `parsed.port` itself -- an
-        # unhandled `ValueError` there would be a 500 on an unauthenticated
+        # unhandled `ValueError` there would be a 500 on a network-reachable
         # route from a provider-supplied URL.
         return _reject_search_url("invalid_port")
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
@@ -1533,7 +1552,7 @@ def _searxng_pipeline_error(
     exception text behind the seam — and the endpoint echo is
     ``provider.origin``, the userinfo-stripped scheme, host and port, so a
     credential in ``SEARXNG_URL`` cannot reach a 422 body on an
-    unauthenticated route. Host and port still appear, which is what makes a
+    network-reachable route. Host and port still appear, which is what makes a
     misconfigured deployment diagnosable from the response alone.
     """
     if failure.detail.startswith(HTTP_STATUS_DETAIL_PREFIX):
@@ -1830,8 +1849,8 @@ async def run_search_pipeline(
     blocked_domains: Sequence[str] = (),
     search_metrics: SearchMetricsSink | None = None,
     config: dict[str, Any],
+    policy: EffectivePolicy,
     classifier: Any = None,
-    promptguard_threshold: float = 0.85,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     classification_semaphore: asyncio.Semaphore | None = None,
     classification_wait_seconds: float | None = None,
@@ -1905,9 +1924,14 @@ async def run_search_pipeline(
     results. *classification_wait_seconds* is a **per-request** budget, not a
     per-result one: one deadline is computed before the result loop, and once
     it passes, that result and every remaining one take the
-    classifier-unavailable branch under the effective ``promptguard_fail_closed``
+    classifier-unavailable branch under the effective policy's ``fail_closed``
     without touching the semaphore. Both default to ``None`` — no permit, no
     deadline, today's behaviour — so no existing call site changes.
+
+    *policy* is the :class:`EffectivePolicy` the handler resolved once; this
+    function reads fail-closed and the threshold only from it, never from
+    *request*. ``/search`` scans every result at the STANDARD tier, so the
+    policy's trust lists do not apply here.
 
     This function never reads the environment.
     """
@@ -1959,6 +1983,35 @@ async def run_search_pipeline(
         else None
     )
     wait_expired = False
+    signals_only = policy.enforcement == "signals_only"
+    flagged_results = 0
+
+    def keep_flagged(
+        reason: str,
+        *,
+        title: str,
+        url: str,
+        domain: str,
+        snippet: str,
+        engine: str,
+        result_date: Any,
+    ) -> None:
+        """Keep a content-omitted result, marked, under signals-only."""
+        nonlocal flagged_results
+        flagged_results += 1
+        sanitized_results.append(
+            SearchResult(
+                title=title,
+                url=url,
+                domain=domain,
+                snippet=snippet,
+                engine=engine or None,
+                content_kind=served.content_kind,
+                date=result_date,
+                suspicious=True,
+                blocked_reason=reason,
+            )
+        )
 
     def wait_timed_out() -> PromptGuardResult:
         """Take the classifier-unavailable outcome, counted once per request."""
@@ -1971,7 +2024,7 @@ async def run_search_pipeline(
             metrics.classification_wait_timeouts += 1
         return unavailable_result(
             TrustTier.STANDARD.value,
-            fail_closed=request.promptguard_fail_closed,
+            fail_closed=policy.fail_closed,
         )
 
     for raw in raw_results:
@@ -2055,6 +2108,19 @@ async def run_search_pipeline(
                 domain,
                 refused_field,
             )
+            if signals_only:
+                # Kept, marked, and never scanned: stage 3 stays skipped.
+                unscanned_results += 1
+                keep_flagged(
+                    contract.OMIT_STRUCTURAL_BLOCKED,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+                continue
             omitted_by_reason[contract.OMIT_STRUCTURAL_BLOCKED] += 1
             continue
 
@@ -2105,11 +2171,23 @@ async def run_search_pipeline(
             if scan.verdict == Stage2Verdict.SUSPICIOUS:
                 suspicious = True
         if blocked:
+            if signals_only:
+                unscanned_results += 1
+                keep_flagged(
+                    contract.OMIT_STRUCTURAL_BLOCKED,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+                continue
             omitted_by_reason[contract.OMIT_STRUCTURAL_BLOCKED] += 1
             continue
 
         # Stage 3 always runs, including when the classifier is unavailable.
-        # run_promptguard then honors request.promptguard_fail_closed.
+        # run_promptguard then honors policy.fail_closed.
         #
         # The acquisition guard is the condition `run_promptguard` itself
         # classifies on — a classifier that is present *and* loaded. A warming
@@ -2123,11 +2201,11 @@ async def run_search_pipeline(
             pg_result = await run_promptguard(
                 _search_result_promptguard_input(title, url, snippet),
                 admitted_classifier,
-                threshold=promptguard_threshold,
+                threshold=policy.threshold,
                 contiguity_windows=promptguard_settings.contiguity_windows,
                 contiguity_threshold=promptguard_settings.contiguity_threshold,
                 trust_tier="standard",
-                fail_closed=request.promptguard_fail_closed,
+                fail_closed=policy.fail_closed,
             )
         elif wait_expired or (
             classification_deadline is not None
@@ -2147,25 +2225,26 @@ async def run_search_pipeline(
                     pg_result = await run_promptguard(
                         _search_result_promptguard_input(title, url, snippet),
                         admitted_classifier,
-                        threshold=promptguard_threshold,
+                        threshold=policy.threshold,
                         contiguity_windows=promptguard_settings.contiguity_windows,
                         contiguity_threshold=promptguard_settings.contiguity_threshold,
                         trust_tier="standard",
-                        fail_closed=request.promptguard_fail_closed,
+                        fail_closed=policy.fail_closed,
                     )
                 else:
                     pg_result = wait_timed_out()
         if pg_result.rule in ("contiguity", "both"):
             metrics.promptguard_contiguity_detections += 1
         if pg_result.verdict == Stage3Verdict.INJECTION_DETECTED:
+            flagged_reason: str
             if pg_result.skip_reason == "model_unavailable":
                 logger.info(
                     "search_result_omitted reason=%s domain=%s",
                     contract.OMIT_PROMPTGUARD_UNAVAILABLE,
                     domain,
                 )
-                omitted_by_reason[contract.OMIT_PROMPTGUARD_UNAVAILABLE] += 1
                 promptguard_unavailable = True
+                flagged_reason = contract.OMIT_PROMPTGUARD_UNAVAILABLE
             else:
                 logger.info(
                     "search_result_omitted reason=%s domain=%s score=%.2f rule=%s",
@@ -2174,7 +2253,23 @@ async def run_search_pipeline(
                     pg_result.score,
                     pg_result.rule,
                 )
-                omitted_by_reason[contract.OMIT_INJECTION_DETECTED] += 1
+                flagged_reason = contract.OMIT_INJECTION_DETECTED
+            if signals_only:
+                if flagged_reason == contract.OMIT_PROMPTGUARD_UNAVAILABLE:
+                    unscanned_results += 1
+                else:
+                    promptguard_scanned += 1
+                keep_flagged(
+                    flagged_reason,
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    snippet=snippet,
+                    engine=engine,
+                    result_date=result_date,
+                )
+            else:
+                omitted_by_reason[flagged_reason] += 1
             continue
 
         if pg_result.skipped and pg_result.skip_reason == "model_unavailable":
@@ -2215,6 +2310,7 @@ async def run_search_pipeline(
             "max_scanned_results": _MAX_SEARCH_RESULTS_SCANNED,
             "omitted_results": omitted_results,
             "omitted_by_reason": dict(omitted_by_reason),
+            "flagged_results": flagged_results,
             "unscanned_results": unscanned_results,
             "duration_ms": promptguard_duration_ms,
             "local_target_ms": promptguard_latency_target_ms,
@@ -2242,6 +2338,7 @@ async def run_search_pipeline(
         unresponsive_engines=unresponsive_engines,
         omitted_results=omitted_results,
         omitted_by_reason=dict(omitted_by_reason),
+        flagged_results=flagged_results,
         unscanned_results=unscanned_results,
         promptguard_unavailable=promptguard_unavailable,
     )
@@ -2254,9 +2351,9 @@ async def run_search_pipeline(
 
 def _resolve_request_trust_tier(
     domain: str,
-    trusted_domains: list[str],
-    verified_domains: list[str],
-    blocked_domains: list[str],
+    trusted_domains: Sequence[str],
+    verified_domains: Sequence[str],
+    blocked_domains: Sequence[str],
 ) -> str:
     """Resolve the trust tier string for a domain from canonical request lists."""
     host = canonicalize_host(domain)

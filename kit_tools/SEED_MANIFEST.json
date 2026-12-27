@@ -301,7 +301,7 @@
       "validated_at": null,
       "validation_result": null,
       "validation_issues": [],
-      "skipped_reason": "not installed by init-project (Forage ships no authentication by design)"
+      "skipped_reason": "not installed by init-project (Forage carries one optional bearer token, not an auth pattern)"
     },
     "arch/patterns/ERROR_HANDLING.md": {
       "tier": 3,

@@ -24,6 +24,7 @@ import pytest
 
 from cache import CacheMetrics
 from model_fetcher import repo_dirname
+from pipeline.policy_core import EffectivePolicy
 from pipeline.search_providers.base import ProviderFailure, ProviderSearchResult
 from promptguard.classifier import PromptGuardClassifier
 
@@ -31,10 +32,63 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Generator, Mapping
     from types import FrameType
 
-    from models import RetrievedContent
+    from models import RetrievedContent, RetrieveRequest
 
 
 CACHE_HMAC_SENTINEL = "cache-hmac-test-only-" + "x" * 24
+
+
+def default_policy(**overrides: Any) -> EffectivePolicy:
+    """The shipped-default effective policy: fail closed at 0.85, no trust lists."""
+    values: dict[str, Any] = {
+        "fail_closed": True,
+        "threshold": 0.85,
+        "trusted_domains": (),
+        "verified_domains": (),
+        "blocked_domains": (),
+    }
+    values.update(overrides)
+    return EffectivePolicy(**values)
+
+
+def policy_for_request(
+    request: RetrieveRequest, *, seed_blocklist: tuple[str, ...] = ()
+) -> EffectivePolicy:
+    """The policy for an operator who granted exactly what *request* lists.
+
+    For tests that exercise the orchestrator's use of a trust list: the lists
+    reach it only through ``policy=``, so this stands in for an operator whose
+    ``policy:`` block matches the request.
+    """
+    return default_policy(
+        fail_closed=request.promptguard_fail_closed,
+        threshold=0.85
+        if request.promptguard_threshold is None
+        else request.promptguard_threshold,
+        trusted_domains=tuple(request.trusted_domains),
+        verified_domains=tuple(request.verified_domains),
+        blocked_domains=tuple(
+            dict.fromkeys([*seed_blocklist, *request.blocked_domains])
+        ),
+    )
+
+
+async def run_search_pipeline(request: Any, **kwargs: Any) -> Any:
+    """``orchestrator.run_search_pipeline`` under a policy matching *request*.
+
+    The pipeline reads fail-closed and the threshold only from ``policy=``.
+    Unless a test passes one, this builds it from the request's
+    ``promptguard_fail_closed`` and the legacy ``promptguard_threshold=``
+    keyword (default 0.85), so tests keep driving it through request fields.
+    """
+    from pipeline.orchestrator import run_search_pipeline as real
+
+    threshold: float = kwargs.pop("promptguard_threshold", 0.85)
+    if "policy" not in kwargs:
+        kwargs["policy"] = default_policy(
+            fail_closed=request.promptguard_fail_closed, threshold=threshold
+        )
+    return await real(request, **kwargs)
 
 
 def make_mock_classifier(

@@ -3015,6 +3015,80 @@ input joins; `retrieval_app.py` and `models.py` are not hashed. A read-only whol
 moved. Old cache keys invalidate. `contract/openapi.yaml` and its anchor are regenerated
 (`2736d12a…`) and the four quoted copies updated. Not replayed to Poppy.
 
+### The seventy-third rotation: `/retrieve` takes policy from the resolver and contract 1.9.0 (`policy-core` US-003)
+
+`ffe615f7…` → `4cf1d5f1…` (`4cf1d5f1876c7bbed58fb805da526fdfb727b385f23e16c71b62359bb9d74aec`).
+**Not a sanitization-behaviour change** for any request the shipped config could already make:
+the sanitizing stages are untouched. Two hashed sources move: `pipeline/orchestrator.py`
+(`run_retrieve_pipeline` takes an `EffectivePolicy` parameter and reads trust tier, fail-closed,
+threshold and the merged blocklist only from it, not from the request) and `pipeline/contract.py`
+(`CONTRACT_VERSION` `1.8.0` → `1.9.0` and the held 1.9.0 entry). No hashed input joins;
+`retrieval_app.py`, `models.py` and `pipeline/policy_core.py` are not hashed. A read-only whole-file
+reversal against `HEAD` of `orchestrator.py` alone gives `9291637a…` and of `contract.py` alone
+gives `74d0cf6b…`; both reverted together reproduce `ffe615f7…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate, which also retires any entry written under caller
+trust. `contract/openapi.yaml` and its anchor (`a317fd02…`) are regenerated, the four quoted copies
+updated, and `tests/golden/contract_1_9_0.json` frozen. The held entry is open: later `policy-core` stories add continuation lines. Not replayed to
+Poppy.
+
+### The seventy-fourth rotation: `/search` and `/extract` take policy from the resolver (`policy-core` US-004)
+
+`4cf1d5f1…` → `cf665eb2…` (`cf665eb234ffbba59e6c6ef057d721c8fe575fbf61d745f049d844a64abaefc6`).
+**Not a sanitization-behaviour change** for any config the shipped defaults can reach: the
+sanitizing stages are untouched. Two hashed sources move: `pipeline/orchestrator.py`
+(`run_search_pipeline` takes a required `policy: EffectivePolicy` and reads fail-closed and the
+threshold only from it, replacing the `promptguard_threshold` parameter and the request's
+`promptguard_fail_closed`) and `pipeline/contract.py` (a continuation line on the held 1.9.0
+entry; `CONTRACT_VERSION` stays `1.9.0`). No hashed input joins; `retrieval_app.py` and `models.py`
+are not hashed. Read-only whole-file reversals against `HEAD` (copied to a temp dir, imported with
+`python -I`; the tree is never touched): `orchestrator.py` alone gives `42986736…`, `contract.py`
+alone gives `9b375282…`, both reverted reproduce `4cf1d5f1…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate. One observable `/extract` change: a YAML
+`promptguard_threshold: true` used to coerce to `1.0` there; `/extract` now runs at the operator
+threshold like the fetch routes (an unparseable or out-of-range value still refuses per request,
+from a boot-time flag). `contract/openapi.yaml` and its anchor (`ff435be4…`) are regenerated, the
+four quoted copies updated, and `tests/golden/contract_1_9_0.json` re-frozen (the held entry is
+still open). Not replayed to Poppy.
+
+### The seventy-fifth rotation: the shipped defaults enforce (`policy-core` US-005)
+
+`cf665eb2…` → `949655f2…` (`949655f2c5a55b6f371b747a2a0dd2e37af05dcf22e81206d63514de68618def`).
+**Not a sanitization-behaviour change**: the sanitizing stages are untouched. One hashed source
+moves: `pipeline/contract.py` (the held 1.9.0 entry is finalised with a last line stating the
+enforcing defaults; `CONTRACT_VERSION` stays `1.9.0`). No hashed input joins or moves:
+`config.yaml` and `bench/config.yaml` are not hashed files, and the revision reads only the
+threshold and contiguity values from them, which are unchanged. Read-only whole-file reversal
+against `HEAD` (copied to a temp dir, imported with `python -I`; the tree is never touched):
+`contract.py` reverted reproduces `cf665eb2…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate. The shipped values change, not the code that
+reads them: `promptguard_fail_closed_floor` `false` → `true`, `promptguard_threshold_ceiling`
+removed from both shipped files (absent = equal to the threshold, 0.85; the constant is `0.85`),
+and the lifespan-free fallback policy follows the same constants. `contract/openapi.yaml`, its
+anchor (`ff435be4…`) and `tests/golden/contract_1_9_0.json` are byte-identical: the wire shape
+did not change. Not replayed to Poppy.
+
+### Poppy consumer note: shipped defaults enforce (`policy-core` US-005)
+
+For the Poppy repo; nothing was pushed. Forage now enforces out of the box, and a request can
+only narrow policy:
+
+- A request's `trusted_domains` and `verified_domains` are ignored and counted
+  (`ignored_policy_inputs`: `trusted_not_granted`, `verified_not_granted`). They no longer grant
+  a tier.
+- A `promptguard_threshold` above the operator value is capped; `promptguard_fail_closed: false`
+  is overridden by the floor (`threshold_ceiling`, `fail_closed_floor`).
+- Poppy's settings page (`clients/web/src/pages/CoreRetrievalSettings.tsx`) must therefore write
+  these values into Forage's `FORAGE_CONFIG_OVERLAY` (`policy.trusted_domains`,
+  `policy.verified_domains`, `promptguard_threshold`, `promptguard_threshold_ceiling`,
+  `promptguard_fail_closed_floor`), not send them per request. Poppy is single-user, so its user
+  is the operator. The overlay list is **deployment-wide**: it applies to every caller of that
+  Forage, not to one request.
+- An image run without model weights now quarantines every `/retrieve` and omits every `/search`
+  result. Poppy's degraded-mode UX should expect this; the opt-out is
+  `promptguard_fail_closed_floor: false` in the overlay.
+- Never put a wildcard on a shared-hosting suffix (`.github.io`) in either list: it trusts every
+  tenant under it (`docs/configuration.md`, "The `policy:` block").
+
 ### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
 
 Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`
@@ -3032,3 +3106,132 @@ configured `user_agents` pool is ignored. Poppy needs no config change. To opt o
 by the system store stops verifying under `impersonate`
 ([`configuration.md` § Fetch transport](configuration.md#fetch-transport)). No contract change
 and no rotation. Not replayed to Poppy.
+
+### The seventy-sixth rotation: ignored-input counters (`policy-core` US-006)
+
+`949655f2…` → `88983ce9…` (`88983ce90b3d5d7c47a0fed27fcb5dc3b0dd5cc96806fc0a18450af1451466ea`).
+Only `pipeline/contract.py` moves (a continuation line on the held 1.9.0 entry naming
+`policy.ignored.fail_closed_floor`, `threshold_ceiling`, `trusted_not_granted` and
+`verified_not_granted`; `CONTRACT_VERSION` stays `1.9.0`). A read-only whole-file reversal of
+`contract.py` against `HEAD` — also the all-reverted control, since `retrieval_app.py` is not
+hashed — reproduces `949655f2…` under default, `config.yaml` and `bench/config.yaml`. **Not a
+sanitization-behaviour change.** `GET /metrics` gains the additive `policy` section with its
+`ignored` object, so `contract/openapi.yaml` is regenerated and the anchor moves `ff435be4…` →
+`050ed420…` (`050ed420f9b6b06eff64e0ad5fd040e6f7f6136ca2a6d18d70e0c267fe2f52d6`) across the four
+quoted copies. `retrieve.policy_suffix_trusted_skip`'s description now says it counts only
+operator-granted suffix matches. Not replayed to Poppy.
+
+### The seventy-seventh rotation: per-route enforcement mode (`signals-only` US-001)
+
+`88983ce9…` → `92f86925…` (`92f86925dbed89c4ee957e52eb1fab2986836e993492c81fe32f5327715703d6`).
+Only `pipeline/contract.py` moves (a continuation line on the held 1.9.0 entry naming
+`enforcement` and `require_enforcement`; `CONTRACT_VERSION` stays `1.9.0`). A read-only
+whole-file reversal of `contract.py` against `HEAD` — also the all-reverted control, since
+`retrieval_app.py`, `models.py` and `pipeline/policy_*.py` are not hashed and the new
+`policy.routes` block in `config.yaml` / `bench/config.yaml` is not a hashed input — reproduces
+`88983ce9…` under default, `config.yaml` and `bench/config.yaml`. **Not a
+sanitization-behaviour change**: every route ships at `enforce` and nothing reads the mode yet
+beyond stamping it. `RetrievedContent`, `SearchResponse` and `ExtractedContent` gain the
+additive `enforcement` field and the request models `require_enforcement`, so
+`contract/openapi.yaml` is regenerated and the anchor moves `050ed420…` → `fa1030ef…`
+(`fa1030ef778ad9de70cd85ee95520a3a5884945c2d669bad655d5630c74626c1`) across the four quoted
+copies. Not replayed to Poppy.
+
+### The seventy-eighth rotation: signals-only serves flagged content (`signals-only` US-002)
+
+`92f86925…` → `d895b537…` (`d895b53727c4df0bd64b756af6f778b5faea23c3d6bd7f4cce1a1923fb355995`).
+Two hashed sources move: `pipeline/stage4_structuring.py` (`waive_quarantine`, the shared
+`_quarantine_diagnostic` helper, `SanitizationResult.quarantine_waived`, the `enforcement`
+parameter of `structure_sanitization_result`) and `pipeline/orchestrator.py` (the pass-through,
+the closed `quarantine_waived route=retrieve` log token, and the explicit
+`not content.quarantine_waived` condition on the step-8 cache write). Read-only whole-file
+reversals against `HEAD`, run on a copy of the tree and agreeing under default, `config.yaml`
+and `bench/config.yaml`: reverting `stage4_structuring.py` alone gives `8cfd029a…`, reverting
+`orchestrator.py` alone gives `896b7cab…`, and both reverted (the all-reverted control)
+reproduce `92f86925…`. **A sanitization-behaviour change only where the operator sets
+`signals_only`**: every route ships `enforce`, where output is unchanged apart from the new
+`quarantine_waived: false`. `RetrievedContent` and `ExtractedContent` gain `quarantine_waived`
+and the `stage3_verdict` / `promptguard_state` descriptions say SAFE with
+`structural_blocked` means not scanned, so `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `fa1030ef…` →
+`93c2a861…` (`93c2a8613583293b7795944ba1c7231e8141ed6c458aebb3f886c9aa0eb7bce9`) across the
+four quoted copies. Not replayed to Poppy.
+
+### The seventy-ninth rotation: signals-only keeps flagged `/search` results (`signals-only` US-003)
+
+`d895b537…` → `75ea9d68…` (`75ea9d68d2b259ec2632b8c86d1faf2d5b8e2222d7db0d31f28953745df5ff66`).
+One hashed source moves: `pipeline/orchestrator.py` (the `/search` loop keeps a result that
+enforce mode would omit for a content reason — `structural_blocked`, `injection_detected`,
+`promptguard_unavailable` — marked with `blocked_reason` and `suspicious`, counted in
+`flagged_results` and, when unscanned, `unscanned_results`). A read-only whole-file reversal of
+`orchestrator.py` against `HEAD`, run on a copy of the tree and agreeing under default,
+`config.yaml` and `bench/config.yaml`, is also the all-reverted control and reproduces
+`d895b537…`; `models.py` is not hashed. **A sanitization-behaviour change only where the operator
+sets `signals_only` for `search`**: every route ships `enforce`, where output is unchanged apart
+from `flagged_results: 0` and `blocked_reason: null`. `blocked_url` and `invalid_url` stay
+omissions in every mode. `SearchResult` gains `blocked_reason`, `SearchResponse` gains
+`flagged_results` and the `suspicious` description changes, so `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `93c2a861…` →
+`233c296d…` (`233c296d2edf3a33ba726c185b4eeb87b9216158b70dfacc452079e82b59c26a`) across the four quoted copies. Not replayed to Poppy.
+
+### The eightieth rotation: signals-only contract continuation (`signals-only` US-004)
+
+`75ea9d68…` → `1136c9da…` (`1136c9dad8769ce95f36d01830fe9d22693fe34a1273761a0341d92e5d337471`).
+One hashed source moves: `pipeline/contract.py` (the 1.9.0 held-entry continuation naming
+`quarantine_waived`, `blocked_reason`, `flagged_results`, `signals_only_routes` and
+`policy.served_flagged.*`). A read-only whole-file reversal of `contract.py` against `HEAD`, run on
+a copy of the tree and agreeing under default, `config.yaml` and `bench/config.yaml`, is also the
+all-reverted control and reproduces `75ea9d68…`. **No sanitization-behaviour change**: the story
+adds a `/health` field, a `/metrics` group and descriptions only. `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `233c296d…` → `53cf77c3…`
+(`53cf77c36036bf7adea0a9e05143ffba8be14ab396f965b1baa094ba0d9567a7`) across the four quoted copies. Not replayed to Poppy.
+
+#### Poppy handoff: `signals-only`
+
+Until Poppy handles `quarantine_waived`, Poppy should send `require_enforcement: true` on every
+`/retrieve`, `/search` and `/extract` request. That narrows any operator `signals_only` route back to
+`enforce`, so Poppy never receives a flagged body it would treat as safe. Poppy must also read
+`quarantine_waived` (not only `injection_detected`) and, on `/search`, `blocked_reason` /
+`flagged_results`, before it stops sending the flag. This property is Poppy-side: the assertion
+belongs there, not here.
+
+### The eighty-first rotation: `/health` `auth_required` (`api-token` US-001)
+
+`1136c9da…` → `bee95f6e…` (`bee95f6ec61909e032111df6aab9ada77752a23dbdec7f98c828f5d48d3043ad`).
+One hashed source moves: `pipeline/contract.py` (a 1.9.0 held-entry continuation naming
+`GET /health`'s `auth_required`). A read-only whole-file reversal of `contract.py` against `HEAD`,
+run on a copy of the tree and agreeing under default, `config.yaml` and `bench/config.yaml`, is also
+the all-reverted control and reproduces `1136c9da…`. **No sanitization-behaviour change**: the story
+resolves `FORAGE_API_TOKEN` once at boot (`retrieval_app.py`, not hashed) and adds one `/health` field.
+`contract/openapi.yaml` and `tests/golden/contract_1_9_0.json` are regenerated and the anchor moves
+`53cf77c3…` → `a97f515b…` (`a97f515be241e99853b338be7d1a848ef135d20ed2d0c62ffb2dcc5d3f606ccb`) across
+the four quoted copies. Not replayed to Poppy.
+
+### The eighty-second rotation: the bearer-token 401 (`api-token` US-002)
+
+`bee95f6e…` → `d8006a35…` (`d8006a35f7dd56fcef518c070019be978687e0a5facbf01449d317a37abffdf5`).
+One hashed source moves: `pipeline/contract.py` (`Auth401ErrorCode`, `CrossRouteErrorCode`,
+`UNAUTHORIZED_REASON`, `unauthorized` in `ErrorCode`, and a 1.9.0 held-entry continuation). The new
+`pipeline/auth.py` is not a hashed source and no hashed input changed. A read-only whole-file reversal
+of `contract.py` against `HEAD`, run on a copy of the tree and agreeing under default, `config.yaml`
+and `bench/config.yaml`, is also the all-reverted control and reproduces `bee95f6e…`.
+**No sanitization-behaviour change**: the story adds a middleware in `retrieval_app.py` (not hashed)
+that answers 401 before a request is read, only when `FORAGE_API_TOKEN` is set.
+`contract/openapi.yaml` is regenerated (the held golden regenerates byte-identical) and the anchor
+moves `a97f515b…` → `eb43437f…` (`eb43437f8d4ec75e9574f6e8058ec9ade2001b13cc3742e121014ed36c96aeda`) across the four quoted
+copies. Not replayed to Poppy.
+
+### The eighty-third rotation: served posture wording and the stale "authenticated" comments (`posture-rewrite` US-002)
+
+`d8006a35…` → `27be3c53…` (`27be3c538f311335a5a423ae03124573a9484c3f71b40a433ff89e67f694182e`).
+Two hashed sources move: `pipeline/contract.py` (the closing continuation on the 1.9.0 entry, which
+is closed here) and `pipeline/orchestrator.py` (four comments/docstring lines that called `/extract`
+"authenticated" and the search routes "unauthenticated"; no code). Whole-file reversals against
+`HEAD`, each run on a copy of the tree, measure `contract.py` alone at `409e7fa7…` and
+`orchestrator.py` alone at `dd299cb3…`; reverting both is the all-reverted control and reproduces
+`d8006a35…` under default, `config.yaml` and `bench/config.yaml`. **No sanitization-behaviour
+change**: the story rewrites served descriptions (`retrieval_app.py`, not hashed), compose and
+`contract_smoke.py` comments, and pipeline comments. `contract/openapi.yaml` and the unregenerated
+fixture are regenerated (the held golden `tests/golden/contract_1_9_0.json` regenerates
+byte-identical) and the anchor moves `eb43437f…` → `9ed66f99…` (`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`) across the four quoted
+copies. Not replayed to Poppy.

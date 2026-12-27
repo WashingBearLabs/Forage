@@ -11,11 +11,14 @@
 Forage is a headless HTTP **extraction and telemetry service for safe web access by LLM
 agents**. It fetches, searches, extracts, and sanitizes web content, emits
 prompt-injection *signals* and a honest health report, and returns a versioned response
-contract. It is **not a trust boundary** — the calling agent's own security layer owns
-every trust decision; Forage's output is evidence, not an all-clear.
+contract. Its posture is a guarantee/detection split: network controls are guarantees, content
+controls are detection enforced by default, and the operator sets policy while a caller
+may only narrow it. The calling agent's own security layer still owns its own trust
+decisions; Forage's output is evidence, not an all-clear.
 
-Forage ships **no authentication** on any of its five endpoints and must run on a private
-network only. See `README.md` for the full framing and posture note.
+Authentication is **one optional bearer token, off by default** (`FORAGE_API_TOKEN`); with
+it unset, none of the five endpoints is authenticated. Forage must run on a private
+network only either way. See `README.md` for the full framing and posture note.
 
 **Direction (vision revised 2026-12-23, `PRODUCT_VISION.md`, DECISIONS 2026-12-23):** Forage is becoming an
 **LLM web proxy with a security control layer** — an enforcing gateway with an optional sandboxed headless browser
@@ -107,7 +110,7 @@ path and yields a `promptguard_unavailable` degraded runtime.
 | `pipeline/` | The five sanitization stages, the orchestrator, and the response contract |
 | `promptguard/` | The Llama Prompt Guard 2 classifier wrapper |
 | `searxng/config/` | SearXNG `settings.yml` + `limiter.toml` |
-| `contract/` | The frozen wire contract: generated `openapi.yaml` + its committed `.sha256` anchor, and `GOVERNANCE.md` — the semver rules, the fourteen recorded rulings and the consumer vendoring procedure. Regenerate the two generated files with `uv run python -m scripts.export_contract`; never hand-edit. The whole directory ships in the image at `/app/contract/` and the two generated files ship as `v*` Release assets (US-004) |
+| `contract/` | The frozen wire contract: generated `openapi.yaml` + its committed `.sha256` anchor, and `GOVERNANCE.md` — the semver rules, the seventeen recorded rulings and the consumer vendoring procedure. Regenerate the two generated files with `uv run python -m scripts.export_contract`; never hand-edit. The whole directory ships in the image at `/app/contract/` and the two generated files ship as `v*` Release assets (US-004) |
 | `scripts/` | Operator-only, run by hand from a checkout; in no image |
 | `tests/` | 38 `test_*.py` modules, one per subject, plus `conftest.py`, `fakes.py`, `__init__.py`, `golden/` and `fixtures/` |
 | `docs/` | `configuration.md` (full env/config reference), `releases.md`, `weights.md`, `searxng.md`, `bootstrap-notes.md`, `bootstrap-scan.txt` (audit 2026-09-11: three were missing from this row) |

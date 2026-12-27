@@ -55,6 +55,10 @@ components:
           - type: string
           - type: 'null'
           title: Request Id
+        require_enforcement:
+          default: false
+          title: Require Enforcement
+          type: boolean
         timeout_s:
           anyOf:
           - exclusiveMinimum: 0.0
@@ -233,9 +237,22 @@ components:
           description: 'Source format: ''pdf'' or ''text'''
           title: Content Type
           type: string
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Added in contract
+            1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
+          type: string
         injection_detected:
           default: false
-          description: Whether prompt injection was detected
+          description: 'Whether prompt injection was detected. On a route in signals-only
+            enforcement this no longer implies a withheld body: read quarantine_waived, which
+            is true when the flagged body was served in full.'
           title: Injection Detected
           type: boolean
         injection_spans:
@@ -258,6 +275,14 @@ components:
           type: string
         provenance:
           $ref: '#/components/schemas/UploadProvenance'
+        quarantine_waived:
+          default: false
+          description: True when this content would have been quarantined but the operator's
+            signals_only mode for this route served it in full instead. injection_detected
+            is also true and injection_spans carries the label quarantine would have used.
+            Never cached. False under enforce. Added in contract 1.9.0.
+          title: Quarantine Waived
+          type: boolean
         request_id:
           description: Extraction request ID
           minLength: 1
@@ -273,7 +298,8 @@ components:
           description: Stage-2 structural heuristic verdict
         stage3_verdict:
           $ref: '#/components/schemas/Stage3Verdict'
-          description: Stage-3 PromptGuard ML verdict
+          description: Stage-3 PromptGuard ML verdict. SAFE together with promptguard_state=structural_blocked
+            means stage 3 did not run (not scanned).
         structural_flags:
           description: Structural heuristic flags raised
           items:
@@ -448,6 +474,14 @@ components:
 
         container may still have its classifier unloaded.'
       properties:
+        auth_required:
+          default: false
+          description: Whether this start resolved a runtime bearer token from FORAGE_API_TOKEN,
+            so that every route except /health requires it. False when the variable was unset
+            or blank. Decided once at boot; the token itself is never published. Added in
+            contract 1.9.0.
+          title: Auth Required
+          type: boolean
         cache_backend:
           description: 'Which storage the content cache selected at start: ''valkey'' when
             VALKEY_URL was set, ''memory'' when it was fully unset. Added in contract 1.1.0.'
@@ -571,6 +605,21 @@ components:
             type: string
           title: Search Providers
           type: array
+        signals_only_routes:
+          default: []
+          description: 'Routes the operator has set to `signals_only` enforcement, in `retrieve`,
+            `search`, `extract` order; empty by default. An operator choice made visible,
+            not a fault: it is never a `degraded_reasons` entry and does not move `status`.
+            A request''s `require_enforcement: true` narrows a listed route back to `enforce`.
+            Added in contract 1.9.0.'
+          items:
+            enum:
+            - retrieve
+            - search
+            - extract
+            type: string
+          title: Signals Only Routes
+          type: array
         status:
           enum:
           - healthy
@@ -598,15 +647,15 @@ components:
       description: 'Response body for ``GET /metrics``.
 
 
-        Unauthenticated, like every Forage endpoint (``docs/configuration.md``,
+        Guarded by the optional bearer token (off by default), like every route but
 
-        "Deployment posture"). The counters are content-free by construction — no
+        ``/health`` (``docs/configuration.md``, "Deployment posture"). The counters
 
-        URL, query, filename or document text reaches any of them — but they do
+        are content-free by construction — no URL, query, filename or document text
 
-        describe traffic volume and failure rates, so they are part of what network
+        reaches any of them — but they do describe traffic volume and failure rates,
 
-        placement protects.'
+        so they are part of what network placement protects.'
       properties:
         cache:
           $ref: '#/components/schemas/CacheMetricsResponse'
@@ -619,6 +668,8 @@ components:
           $ref: '#/components/schemas/ExtractionMetricsResponse'
         model:
           $ref: '#/components/schemas/ModelMetricsResponse'
+        policy:
+          $ref: '#/components/schemas/PolicyMetricsResponse'
         retrieve:
           $ref: '#/components/schemas/RetrieveMetricsResponse'
         search:
@@ -630,6 +681,7 @@ components:
       - retrieve
       - cache
       - model
+      - policy
       title: MetricsResponse
       type: object
     ModelMetricsResponse:
@@ -747,6 +799,82 @@ components:
       - request_id
       title: Pipeline422ErrorResponse
       type: object
+    PolicyIgnoredMetricsResponse:
+      additionalProperties: false
+      description: '``policy.ignored``: one counter per ``ignored_policy_inputs`` token.'
+      properties:
+        fail_closed_floor:
+          description: 'Requests (`/retrieve` fresh and cache hit, `/search`) whose `promptguard_fail_closed:
+            false` was ignored because the operator floor is on. One increment per request.'
+          title: Fail Closed Floor
+          type: integer
+        threshold_ceiling:
+          description: Requests (`/retrieve` fresh and cache hit, `/search`) whose `promptguard_threshold`
+            was clamped to the operator ceiling. One increment per request.
+          title: Threshold Ceiling
+          type: integer
+        trusted_not_granted:
+          description: '`/retrieve` requests (fresh and cache hit) whose `trusted_domains`
+            matched no operator grant. One increment per request, not per entry. `/search`
+            and `/extract` never move it.'
+          title: Trusted Not Granted
+          type: integer
+        verified_not_granted:
+          description: '`/retrieve` requests (fresh and cache hit) whose `verified_domains`
+            matched no operator grant. One increment per request, not per entry. `/search`
+            and `/extract` never move it.'
+          title: Verified Not Granted
+          type: integer
+      required:
+      - fail_closed_floor
+      - threshold_ceiling
+      - trusted_not_granted
+      - verified_not_granted
+      title: PolicyIgnoredMetricsResponse
+      type: object
+    PolicyMetricsResponse:
+      additionalProperties: false
+      description: 'The ``policy`` section: ignored widening attempts, served-flagged counts.'
+      properties:
+        ignored:
+          $ref: '#/components/schemas/PolicyIgnoredMetricsResponse'
+          description: Per-token counts of request values the resolved policy ignored; the
+            tokens are those of `ignored_policy_inputs`. Counted on served 200s only, beside
+            the stamped field.
+        served_flagged:
+          $ref: '#/components/schemas/PolicyServedFlaggedMetricsResponse'
+          description: Flagged results served instead of withheld under a signals-only route,
+            one counter per route. Always 0 while every route enforces. Added in contract
+            1.9.0.
+      required:
+      - ignored
+      - served_flagged
+      title: PolicyMetricsResponse
+      type: object
+    PolicyServedFlaggedMetricsResponse:
+      additionalProperties: false
+      description: '``policy.served_flagged``: flagged results served under signals-only.'
+      properties:
+        extract:
+          description: '`/extract` responses served with `quarantine_waived: true`.'
+          title: Extract
+          type: integer
+        retrieve:
+          description: '`/retrieve` responses served with `quarantine_waived: true` — one
+            per request. Cache hits never move it: a waived body is never cached.'
+          title: Retrieve
+          type: integer
+        search:
+          description: '`/search` results kept and marked with `blocked_reason` — the sum
+            of each served response''s `flagged_results`.'
+          title: Search
+          type: integer
+      required:
+      - retrieve
+      - search
+      - extract
+      title: PolicyServedFlaggedMetricsResponse
+      type: object
     RateLimit429Response:
       additionalProperties: false
       description: '``POST /extract`` admission refusal — the 429 shape.
@@ -849,7 +977,9 @@ components:
           type: integer
         policy_suffix_trusted_skip:
           description: Uncached retrievals resolving to trusted or verified through a leading-dot
-            entry. Covers both the trusted classifier skip and the verified exemption when
+            entry of the operator's own `policy` lists; a request's entries are never granted
+            and are counted on `policy.ignored.trusted_not_granted` / `verified_not_granted`
+            instead. Covers both the trusted classifier skip and the verified exemption when
             classification is unavailable, even if classification is available on this request.
             Exact matches through bare entries do not increment it.
           title: Policy Suffix Trusted Skip
@@ -922,17 +1052,21 @@ components:
 
         every result sanitized, never cached. Only `/retrieve` honours
 
-        `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`;
+        `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
 
-        only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
+        `verified_domains` only to compare them with operator policy (they never
 
-        and scans every result at trust tier `standard`.
+        grant trust); only `/search` honours `allow_paid_fallback`, `num_results`
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        and `providers` and scans every result at trust tier `standard`.
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       properties:
@@ -964,10 +1098,12 @@ components:
           type: string
         promptguard_fail_closed:
           default: true
-          description: When True, block content if PromptGuard is unavailable (fail-closed).
-            When False, allow with a trust penalty (fail-open). Bounded by the operator's
-            floor; trusted_domains skips classification (trusted_tier), and verified_domains
-            (VERIFIED) degrades open when unavailable regardless of this flag.
+          description: 'When True, block content if PromptGuard is unavailable (fail-closed).
+            When False, allow with a trust penalty (fail-open). Bounded by the operator''s
+            floor: a caller may narrow policy to fail-closed but never loosen it. Hosts the
+            operator lists in policy.trusted_domains skip classification (trusted_tier), and
+            policy.verified_domains hosts (VERIFIED) degrade open when unavailable regardless
+            of this flag.'
           title: Promptguard Fail Closed
           type: boolean
         promptguard_threshold:
@@ -980,13 +1116,20 @@ components:
             block independently. Null or omitted uses the server's validated config.yaml default
             (shipped as 0.85). The requested or default value is bounded by promptguard_threshold_ceiling.
           title: Promptguard Threshold
+        require_enforcement:
+          default: false
+          description: 'When True, this request runs in enforce mode even on a route the operator
+            set to signals_only. Can only tighten: False leaves the operator''s mode unchanged.
+            Added in contract 1.9.0.'
+          title: Require Enforcement
+          type: boolean
         trusted_domains:
-          description: 'Domains to treat as trusted: bare entries match exactly; a leading
-            dot covers the apex and every subdomain; an IP literal matches only itself. A
-            leading-dot trusted_domains entry skips injection classification for every host
-            under that suffix. Never name a multi-tenant or registry-level apex (.co.uk, .github.io,
-            .s3.amazonaws.com). policy_suffix_trusted_skip counts wildcard-caused resolution
-            to either trusted or verified (counter added by US-007).'
+          description: 'Domains the caller asks to treat as trusted. Compared against the
+            operator''s policy.trusted_domains and never grants trust: an entry the operator
+            has not granted is ignored (reported as trusted_not_granted in ignored_policy_inputs)
+            and the host is classified as usual. Entries use the operator''s syntax: bare
+            entries match exactly; a leading dot covers the apex and every subdomain; an IP
+            literal matches only itself.'
           items:
             type: string
           title: Trusted Domains
@@ -997,14 +1140,12 @@ components:
           title: Url
           type: string
         verified_domains:
-          description: 'Domains to treat as verified: bare entries match exactly; a leading
-            dot covers the apex and every subdomain; an IP literal matches only itself. A
-            leading-dot verified_domains entry makes every host under that suffix degrade
-            open when the classifier is unavailable, including under promptguard_fail_closed_floor
-            and a load-triggered classification wait timeout. Never name a multi-tenant or
-            registry-level apex (.co.uk, .github.io, .s3.amazonaws.com). policy_suffix_trusted_skip
-            counts wildcard-caused resolution to either trusted or verified (counter added
-            by US-007).'
+          description: 'Domains the caller asks to treat as verified. Compared against the
+            operator''s policy.verified_domains and never grants a tier: an entry the operator
+            has not granted is ignored (reported as verified_not_granted in ignored_policy_inputs)
+            and the host fails closed when the classifier is unavailable. Entries use the
+            operator''s syntax: bare entries match exactly; a leading dot covers the apex
+            and every subdomain; an IP literal matches only itself.'
           items:
             type: string
           title: Verified Domains
@@ -1067,30 +1208,52 @@ components:
           description: 'Policy applied to this request''s promptguard_fail_closed flag, bounded
             by the operator''s floor. Decides behaviour only when the classifier is unavailable
             (absent or classification wait timed out), not whether content was scanned; read
-            promptguard_state for that. Neither effective policy field overrides caller-supplied
-            trust tiers: a trusted_domains match skips classification (trusted_tier), and
-            a verified_domains match (VERIFIED) degrades open when unavailable.'
+            promptguard_state for that. Trust tiers come from the operator''s policy.trusted_domains
+            and policy.verified_domains, never from the request: a trusted match skips classification
+            (trusted_tier), and a verified match (VERIFIED) degrades open when unavailable.'
           title: Effective Promptguard Fail Closed
           type: boolean
         effective_promptguard_threshold:
           default: 0.85
           description: 'Block threshold applied to this request, bounded by the operator''s
             ceiling. Reports policy, not whether content was scanned; read promptguard_state
-            for that. Neither effective policy field overrides caller-supplied trust tiers:
-            a trusted_domains match skips classification (trusted_tier), and a verified_domains
-            match (VERIFIED) degrades open when the classifier is unavailable.'
+            for that. Trust tiers come from the operator''s policy, never from the request:
+            a trusted match skips classification (trusted_tier), and a verified match (VERIFIED)
+            degrades open when the classifier is unavailable.'
           maximum: 1.0
           minimum: 0.0
           title: Effective Promptguard Threshold
           type: number
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Stamped on every
+            200, including cache hits. Added in contract 1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
+          type: string
         final_url:
           description: URL after redirects resolved
           minLength: 1
           title: Final Url
           type: string
+        ignored_policy_inputs:
+          description: 'Request values that tried to loosen operator policy and were ignored,
+            as a closed set of tokens in a fixed order: fail_closed_floor, threshold_ceiling,
+            trusted_not_granted, verified_not_granted. Empty when nothing was ignored. Stamped
+            on every 200, including cache hits. Added in contract 1.9.0.'
+          items:
+            type: string
+          title: Ignored Policy Inputs
+          type: array
         injection_detected:
           default: false
-          description: Whether prompt-injection was detected
+          description: 'Whether prompt injection was detected. On a route in signals-only
+            enforcement this no longer implies a withheld body: read quarantine_waived, which
+            is true when the flagged body was served in full.'
           title: Injection Detected
           type: boolean
         injection_spans:
@@ -1111,6 +1274,14 @@ components:
           - unavailable_allowed
           title: Promptguard State
           type: string
+        quarantine_waived:
+          default: false
+          description: True when this content would have been quarantined but the operator's
+            signals_only mode for this route served it in full instead. injection_detected
+            is also true and injection_spans carries the label quarantine would have used.
+            Never cached. False under enforce. Added in contract 1.9.0.
+          title: Quarantine Waived
+          type: boolean
         redirect_chain:
           description: Ordered list of redirect URLs
           items:
@@ -1137,7 +1308,8 @@ components:
           description: Stage-2 structural heuristic verdict
         stage3_verdict:
           $ref: '#/components/schemas/Stage3Verdict'
-          description: Stage-3 PromptGuard ML verdict
+          description: Stage-3 PromptGuard ML verdict. SAFE together with promptguard_state=structural_blocked
+            means stage 3 did not run (not scanned).
         structural_flags:
           description: Structural heuristic flags raised
           items:
@@ -1361,15 +1533,19 @@ components:
 
         `allow_paid_fallback`, `num_results` and `providers` and scans every result
 
-        at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours`,
+        at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and
 
-        `extract_mode`, `trusted_domains` and `verified_domains`.
+        `extract_mode`, and accepts `trusted_domains` and `verified_domains` only
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        to compare them with operator policy (they never grant trust).
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       properties:
@@ -1442,6 +1618,13 @@ components:
           minLength: 1
           title: Query
           type: string
+        require_enforcement:
+          default: false
+          description: 'When True, this request runs in enforce mode even on a route the operator
+            set to signals_only. Can only tighten: False leaves the operator''s mode unchanged.
+            Added in contract 1.9.0.'
+          title: Require Enforcement
+          type: boolean
       required:
       - query
       title: SearchRequest
@@ -1451,13 +1634,13 @@ components:
       properties:
         effective_promptguard_fail_closed:
           default: true
-          description: 'Policy applied to this request''s promptguard_fail_closed flag, bounded
-            by the operator''s floor. Decides behaviour only when the classifier is unavailable
+          description: Policy applied to this request's promptguard_fail_closed flag, bounded
+            by the operator's floor. Decides behaviour only when the classifier is unavailable
             (absent or classification wait timed out), not whether results were scanned; read
             omissions, suspicious, promptguard_unavailable and unscanned_results for that.
-            This route uses STANDARD tier; the floor does not override caller-supplied trust
-            tiers on /retrieve: trusted_domains skips classification (trusted_tier), and verified_domains
-            (VERIFIED) degrades open when unavailable.'
+            This route uses STANDARD tier; on /retrieve the operator's trusted domains skip
+            classification (trusted_tier), and its verified domains (VERIFIED) degrade open
+            when unavailable.
           title: Effective Promptguard Fail Closed
           type: boolean
         effective_promptguard_threshold:
@@ -1471,6 +1654,17 @@ components:
           minimum: 0.0
           title: Effective Promptguard Threshold
           type: number
+        enforcement:
+          default: enforce
+          description: 'Effective enforcement mode for this request: the operator''s policy.routes.<route>.enforcement,
+            narrowed to enforce when the request set require_enforcement. A request can never
+            produce signals_only on a route the operator left at enforce. Added in contract
+            1.9.0.'
+          enum:
+          - enforce
+          - signals_only
+          title: Enforcement
+          type: string
         fallback_fired:
           default: false
           description: 'True iff the provider chain advanced past the first provider before
@@ -1480,6 +1674,24 @@ components:
             the free provider ends up serving.'
           title: Fallback Fired
           type: boolean
+        flagged_results:
+          default: 0
+          description: Results kept and marked with `blocked_reason` under a signals-only
+            `/search` — the ones enforce mode would have omitted for a content reason. Always
+            0 in enforce mode. These are not counted in `omitted_results` or `omitted_by_reason`,
+            which count only real omissions. Added in contract 1.9.0.
+          minimum: 0.0
+          title: Flagged Results
+          type: integer
+        ignored_policy_inputs:
+          description: 'Request values that tried to loosen operator policy and were ignored,
+            as a closed set of tokens in a fixed order: fail_closed_floor, threshold_ceiling
+            (this route has no trust lists, so the two not_granted tokens never appear here).
+            Empty when nothing was ignored. Added in contract 1.9.0.'
+          items:
+            type: string
+          title: Ignored Policy Inputs
+          type: array
         omitted_by_reason:
           additionalProperties:
             type: integer
@@ -1561,6 +1773,16 @@ components:
     SearchResult:
       description: A single search result.
       properties:
+        blocked_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Set only on a signals-only `/search`: the contract.OMIT_* token this
+            result would have been omitted under in enforce mode (''structural_blocked'',
+            ''injection_detected'' or ''promptguard_unavailable''), kept and served instead.
+            Null on every result in enforce mode and on every unflagged result. A result with
+            this set always has `suspicious: true`. Added in contract 1.9.0.'
+          title: Blocked Reason
         content_kind:
           default: snippet
           description: 'What kind of content this result carries: ''snippet'' for a search
@@ -1609,15 +1831,17 @@ components:
           type: string
         suspicious:
           default: false
-          description: 'Whether Stage 2 or Stage 3 flagged this result as suspicious — and
-            also set for every result PromptGuard did not scan at all, either because the
-            classifier was absent or because the request''s classification wait expired while
-            it was busy. `promptguard_unavailable` says whether any result in this response
-            was unscanned and `unscanned_results` says how many, so the consumer rule is:
-            on `promptguard_unavailable: true`, treat every `suspicious` result as unscanned
-            rather than as scanned-and-flagged. Since contract 1.3.0 a single response may
-            mix the two — the wait budget is per request, so earlier results can be scanned
-            and later ones not.'
+          description: 'Whether Stage 2 or Stage 3 flagged this result as suspicious (Stage
+            2 SUSPICIOUS, or a Stage 3 score above 0.5 but below the threshold) — set for
+            every result kept under signals-only (`blocked_reason` names why; a Stage 2 block
+            was never scanned and counts in `unscanned_results`) — and also set for every
+            result PromptGuard did not scan at all, either because the classifier was absent
+            or because the request''s classification wait expired while it was busy. `promptguard_unavailable`
+            says whether any result in this response was unscanned and `unscanned_results`
+            says how many, so the consumer rule is: on `promptguard_unavailable: true`, treat
+            every `suspicious` result as unscanned rather than as scanned-and-flagged. Since
+            contract 1.3.0 a single response may mix the two — the wait budget is per request,
+            so earlier results can be scanned and later ones not.'
           title: Suspicious
           type: boolean
         title:
@@ -1660,6 +1884,29 @@ components:
       - blocked
       title: TrustTier
       type: string
+    Unauthorized401Response:
+      additionalProperties: false
+      description: 'The 401 refusal of a request without the configured bearer token.
+
+
+        :class:`BearerAuthMiddleware` refuses before any body is read or handler
+
+        runs, so there is no ``request_id``. Carries ``WWW-Authenticate: Bearer``.'
+      properties:
+        error:
+          const: unauthorized
+          description: Always 'unauthorized' at this status.
+          title: Error
+          type: string
+        reason:
+          description: Fixed, content-free message; never echoes what was presented.
+          title: Reason
+          type: string
+      required:
+      - error
+      - reason
+      title: Unauthorized401Response
+      type: object
     UploadProvenance:
       description: 'Display-only metadata for an untrusted uploaded document.
 
@@ -1724,21 +1971,25 @@ components:
       type: object
 info:
   description: 'Forage fetches, sanitizes and caches web content for an AI agent: it reports
-    what it found and how confident it is, and its consumer owns every trust decision.
+    what it found and how confident it is. The operator sets policy and a caller may only
+    narrow it.
 
 
-    **Forage ships no authentication.** Every endpoint below — and `/docs`, `/redoc` and `/openapi.json`
-    with them — is unauthenticated by design. There is no API key, no bearer token, no allowlist
-    and no rate limit, so **network placement is the access control**: run Forage only on
-    a private network and never publish its port to an untrusted segment. Anyone who can reach
-    it can make it fetch arbitrary URLs on your behalf and can read every counter `/metrics`
-    exposes.
+    **Authentication is an optional bearer token (off by default).** When `FORAGE_API_TOKEN`
+    is set, every endpoint below except `/health` — and `/docs`, `/redoc` and `/openapi.json`
+    with them — answers 401 unless the HTTP `authorization` header is `Bearer <token>`. There
+    is no allowlist and no rate limit, so **network placement is the primary access control**:
+    run Forage only on a private network and never publish its port to an untrusted segment.
+    Without a token, anyone who can reach it can make it fetch arbitrary URLs on your behalf
+    and can read every counter `/metrics` exposes.
 
 
-    Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
-    returned is safe. See `docs/configuration.md`, "Deployment posture".'
+    Network controls (SSRF, DNS-rebinding and domain policy) are guarantees; content controls
+    are detection. Injection screening quarantines or omits what it flags by default, but
+    it is known to miss, and a `healthy` Forage is not a promise that the content it returned
+    is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.8.0
+  version: 1.9.0
 openapi: 3.1.0
 paths:
   /extract:
@@ -1746,9 +1997,9 @@ paths:
       description: 'Extract an internal-network upload with fixed untrusted fail-closed policy.
 
 
-        This endpoint is unauthenticated — like every other Forage route — so
+        This endpoint is guarded only by the optional bearer token (off by default),
 
-        network placement is its only access control: keep the service on a
+        so network placement is its primary access control: keep the service on a
 
         private network and never publish port 8020 to an untrusted one (see
 
@@ -1790,6 +2041,14 @@ paths:
             parsing the body'' — and it is also what an over-sized upload actually receives
             today: the guard catches the streaming size refusal below before it can become
             a 413. Measured on the pinned FastAPI; see kit_tools/docs/GOTCHAS.md.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '404':
           content:
             application/json:
@@ -1856,7 +2115,8 @@ paths:
       summary: Health
   /metrics:
     get:
-      description: 'Expose internal extraction, search, retrieve, cache, and model counters.
+      description: 'Expose internal extraction, search, retrieve, cache, model and policy
+        counters.
 
 
         The handler still builds the body as a dict and lets
@@ -1874,6 +2134,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/MetricsResponse'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
       summary: Metrics
   /retrieve:
     post:
@@ -1891,17 +2159,21 @@ paths:
         every result sanitized, never cached.
 
 
-        Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
+        Only `/retrieve` honours `cache_ttl_hours` and `extract_mode`, and accepts
 
-        and `verified_domains`; only `/search` honours `allow_paid_fallback`,
+        `trusted_domains` and `verified_domains` only to compare them with operator
+
+        policy (they never grant trust); only `/search` honours `allow_paid_fallback`,
 
         `num_results` and `providers` and scans every result at trust tier `standard`.
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       operationId: retrieve_retrieve_post
@@ -1918,6 +2190,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/RetrievedContent'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '422':
           content:
             application/json:
@@ -1949,13 +2229,19 @@ paths:
 
         and scans every result at trust tier `standard`; only `/retrieve` honours
 
-        `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`.
+        `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
 
-        Shared by both routes: `blocked_domains`, `promptguard_threshold` and
+        `verified_domains` only to compare them with operator policy (they never
 
-        `promptguard_fail_closed`. On both routes, an omitted or null threshold
+        grant trust).
 
-        uses the validated `config.yaml` default (shipped as 0.85), then
+        Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+
+        `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+
+        omitted or null threshold uses the validated `config.yaml` default
+
+        (shipped as 0.85), then
 
         `promptguard_threshold_ceiling` bounds the requested or default value.'
       operationId: search_search_post
@@ -1972,6 +2258,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/SearchResponse'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '422':
           content:
             application/json:

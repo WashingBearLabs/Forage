@@ -47,10 +47,10 @@ from starlette.routing import Route
 import retrieval_app
 from cache import CacheMetrics
 from model_fetcher import ModelMetrics, WeightAcquisition
-from models import SearchRequest
+from models import ExtractedContent, RetrievedContent, SearchRequest
 from pipeline.contract import CONTRACT_VERSION
 from pipeline.extraction_limits import extraction_settings_from_config
-from pipeline.orchestrator import run_search_pipeline
+from pipeline.policy_core import IGNORED_TOKENS
 from pipeline.search_providers.base import ProviderFailure, ProviderSearchResult
 from pipeline.search_providers.brave import BraveApiProvider, BraveSettings
 from pipeline.search_providers.searxng import SearxngProvider, SearxngSettings
@@ -65,6 +65,9 @@ from retrieval_app import (
     ExtractionMetricsResponse,
     MetricsResponse,
     ModelMetricsResponse,
+    PolicyIgnoredMetricsResponse,
+    PolicyMetricsResponse,
+    PolicyServedFlaggedMetricsResponse,
     RetrieveMetricsResponse,
     SearchMetricsResponse,
     app,
@@ -74,6 +77,7 @@ from tests.fakes import (
     RecordingSearchMetrics,
     client_patch,
     make_response,
+    run_search_pipeline,
 )
 from tests.test_ci_workflow import _slice_entry
 from tests.test_fetch_transport_selection import (
@@ -92,6 +96,7 @@ _CONFIG_READER_MODULES = (
     "pipeline/orchestrator.py",
     "pipeline/sanitizer_revision.py",
     "pipeline/retrieve_limits.py",
+    "pipeline/policy_config.py",
     "pipeline/search_targets.py",
     "pipeline/stage3_promptguard.py",
     "pipeline/config_bounds.py",
@@ -123,7 +128,12 @@ _SECTION_MODELS = {
     "retrieve": RetrieveMetricsResponse,
     "cache": CacheMetricsResponse,
     "model": ModelMetricsResponse,
+    "policy": PolicyMetricsResponse,
 }
+
+# Sections that did not exist at 1.2.0; each is named by its own entry
+# (``policy`` by 1.9.0, tested below).
+_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy"})
 
 # Field sets from v1.1.0's published contract 1.2.0, without editing old goldens.
 _ONE_TWO_ZERO_SECTION_FIELDS = {
@@ -286,10 +296,131 @@ async def test_html_worker_counters_are_typed_and_emitted(
     assert after["html_worker_refusals"] == 2
 
 
+def test_policy_ignored_model_carries_exactly_the_tokens() -> None:
+    """One required, described ``int`` per ``ignored_policy_inputs`` token."""
+    fields = PolicyIgnoredMetricsResponse.model_fields
+    assert list(fields) == list(IGNORED_TOKENS)
+    for name, field in fields.items():
+        assert field.is_required(), name
+        assert field.annotation is int, name
+        assert field.description, name
+    assert PolicyIgnoredMetricsResponse.model_config.get("extra") == "forbid"
+    assert list(PolicyMetricsResponse.model_fields) == ["ignored", "served_flagged"]
+    for name in ("ignored", "served_flagged"):
+        assert PolicyMetricsResponse.model_fields[name].is_required()
+        assert PolicyMetricsResponse.model_fields[name].description
+
+
+def test_policy_served_flagged_model_carries_one_counter_per_route() -> None:
+    fields = PolicyServedFlaggedMetricsResponse.model_fields
+    assert list(fields) == ["retrieve", "search", "extract"]
+    for name, field in fields.items():
+        assert field.is_required(), name
+        assert field.annotation is int, name
+        assert field.description, name
+    assert PolicyServedFlaggedMetricsResponse.model_config.get("extra") == "forbid"
+
+
+def test_every_served_flagged_counter_is_named_in_the_1_9_0_entry() -> None:
+    entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.9.0")
+    for route in ("retrieve", "search", "extract"):
+        assert f"``policy.served_flagged.{route}``" in entry, route
+    for name in (
+        "enforcement",
+        "require_enforcement",
+        "quarantine_waived",
+        "blocked_reason",
+        "flagged_results",
+        "signals_only_routes",
+    ):
+        assert f"``{name}``" in entry, name
+    assert "no longer implies a withheld body" in entry
+
+
+def test_injection_detected_descriptions_carry_the_signals_only_caveat() -> None:
+    for model in (RetrievedContent, ExtractedContent):
+        description = model.model_fields["injection_detected"].description or ""
+        assert "quarantine_waived" in description, model.__name__
+
+
+async def test_health_lists_no_signals_only_routes_by_default(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state, "classifier", MagicMock(loaded=True), raising=False)
+    body = (await client.get("/health")).json()
+    assert body["signals_only_routes"] == []
+
+
+async def test_health_lists_signals_only_routes_without_degrading(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state, "classifier", MagicMock(loaded=True), raising=False)
+    baseline = (await client.get("/health")).json()
+    original = app.state.operator_policy
+    app.state.operator_policy = dataclasses.replace(
+        original,
+        route_enforcement={
+            "retrieve": "enforce",
+            "search": "signals_only",
+            "extract": "signals_only",
+        },
+    )
+    try:
+        body = (await client.get("/health")).json()
+    finally:
+        app.state.operator_policy = original
+    assert body["signals_only_routes"] == ["search", "extract"]
+    assert body["status"] == baseline["status"]
+    assert body["degraded_reasons"] == baseline["degraded_reasons"]
+
+
+def test_served_flagged_counters_move_per_route_and_ignore_junk() -> None:
+    metrics = retrieval_app.PolicyMetrics()
+    metrics.record_served_flagged("retrieve")
+    metrics.record_served_flagged("search", 3)
+    metrics.record_served_flagged("search", 0)
+    metrics.record_served_flagged("nonsense")
+    assert metrics.served_flagged == {"retrieve": 1, "search": 3, "extract": 0}
+
+
+def test_every_policy_ignored_counter_is_named_in_the_1_9_0_entry() -> None:
+    entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.9.0")
+    for token in IGNORED_TOKENS:
+        assert f"``policy.ignored.{token}``" in entry, token
+
+
+async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
+    client: httpx.AsyncClient,
+) -> None:
+    payload = (await client.get("/metrics")).json()
+    assert list(payload)[-1] == "policy"
+    assert payload["policy"] == {
+        "ignored": dict.fromkeys(IGNORED_TOKENS, 0),
+        "served_flagged": {"retrieve": 0, "search": 0, "extract": 0},
+    }
+
+    policy_metrics: retrieval_app.PolicyMetrics = app.state.policy_metrics
+    policy_metrics.record_ignored(["fail_closed_floor", "trusted_not_granted"])
+    policy_metrics.record_ignored(["fail_closed_floor", "fail_closed_floor"])
+    policy_metrics.record_ignored(["not_a_token"])
+    response = await client.get("/metrics")
+    assert response.status_code == 200
+    assert response.json()["policy"]["ignored"] == {
+        "fail_closed_floor": 2,
+        "threshold_ceiling": 0,
+        "trusted_not_granted": 1,
+        "verified_not_granted": 0,
+    }
+
+
 def test_every_1_3_0_metric_addition_is_named_in_the_contract_entry() -> None:
     entry = _slice_entry((_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.3.0")
-    assert set(_ONE_TWO_ZERO_SECTION_FIELDS) == set(_SECTION_MODELS)
+    assert set(_ONE_TWO_ZERO_SECTION_FIELDS) == (
+        set(_SECTION_MODELS) - _POST_ONE_TWO_ZERO_SECTIONS
+    )
     for section, model in _SECTION_MODELS.items():
+        if section in _POST_ONE_TWO_ZERO_SECTIONS:
+            continue
         previous = _ONE_TWO_ZERO_SECTION_FIELDS[section]
         # Fields 1.4.0 added are named in its entry, not this one.
         later = frozenset[str]()
@@ -348,6 +479,7 @@ def client() -> Iterator[httpx.AsyncClient]:
     app.state.retrieve_metrics = retrieval_app.RetrieveMetrics()
     app.state.cache_metrics = CacheMetrics()
     app.state.model_metrics = ModelMetrics()
+    app.state.policy_metrics = retrieval_app.PolicyMetrics()
     transport = httpx.ASGITransport(app=app)
     yield httpx.AsyncClient(transport=transport, base_url="http://test")
 
@@ -661,7 +793,10 @@ async def test_cgroup_keys_stay_flat_in_the_extraction_section(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("model", [*_SECTION_MODELS.values(), MetricsResponse])
+@pytest.mark.parametrize(
+    "model",
+    [*_SECTION_MODELS.values(), PolicyIgnoredMetricsResponse, MetricsResponse],
+)
 def test_every_metrics_model_forbids_extras(model: type[BaseModel]) -> None:
     """Forbidding extras is what makes these models a leash rather than a filter."""
     assert model.model_config.get("extra") == "forbid"
@@ -731,6 +866,17 @@ def test_metrics_schema_is_fully_rendered() -> None:
         assert set(component["required"]) == set(model.model_fields)
         for name in model.model_fields:
             assert component["properties"][name]["description"]
+    # The one nested object: `policy.ignored`, fully rendered the same way.
+    assert components["PolicyMetricsResponse"]["properties"]["ignored"]["$ref"] == (
+        "#/components/schemas/PolicyIgnoredMetricsResponse"
+    )
+    ignored: dict[str, Any] = components["PolicyIgnoredMetricsResponse"]
+    assert ignored["additionalProperties"] is False
+    assert ignored["required"] == list(IGNORED_TOKENS)
+    assert list(ignored["properties"]) == list(IGNORED_TOKENS)
+    for name in IGNORED_TOKENS:
+        assert ignored["properties"][name]["type"] == "integer"
+        assert ignored["properties"][name]["description"]
 
 
 # ---------------------------------------------------------------------------
@@ -794,11 +940,19 @@ async def test_health_and_the_document_report_one_contract_version(
 async def test_served_description_states_the_deployment_posture(
     client: httpx.AsyncClient,
 ) -> None:
-    """A reader meets the no-auth/private-network precondition before a route."""
+    """A reader meets the auth/private-network precondition before a route."""
     description: str = (await client.get("/openapi.json")).json()["info"]["description"]
 
-    assert "no authentication" in description.lower()
+    assert "optional bearer token (off by default)" in description.lower()
+    assert "no authentication" not in description.lower()
+    assert "no bearer token" not in description.lower()
     assert "private network" in description.lower()
+    assert "not a trust boundary" not in description.lower()
+    assert "its consumer owns every trust decision" not in description.lower()
+    assert "operator sets policy and a caller may only narrow it" in (
+        description.lower()
+    )
+    assert "guarantees; content controls are detection" in description.lower()
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert path in description
 
@@ -831,7 +985,7 @@ def _posture_section() -> str:
     return match.group(1)
 
 
-def test_posture_doc_states_the_docs_endpoints_are_unauthenticated() -> None:
+def test_posture_doc_states_the_docs_endpoints_take_the_optional_token() -> None:
     """The AC in prose: each documentation endpoint is named, with its auth."""
     section = _posture_section()
 
@@ -845,7 +999,28 @@ def test_posture_doc_states_the_docs_endpoints_are_unauthenticated() -> None:
             None,
         )
         assert row is not None, f"{path} has no row in the posture table"
-        assert "| none |" in row
+        assert "| optional bearer token (off by default) |" in row
+
+
+def test_posture_table_leaves_health_as_the_only_always_open_path() -> None:
+    """Only `GET /health` is always open; every other endpoint row is tokened."""
+    rows = [
+        line
+        for line in _posture_section().splitlines()
+        if line.startswith("| `GET ") or line.startswith("| `POST ")
+    ]
+    assert rows
+    always_open = [row for row in rows if "| none |" in row]
+    assert [row.split("|")[1].strip() for row in always_open] == ["`GET /health`"]
+    for row in rows:
+        if row not in always_open:
+            assert "optional bearer token (off by default)" in row, row
+
+
+def test_served_metrics_description_names_the_optional_token() -> None:
+    doc = MetricsResponse.__doc__ or ""
+    assert "optional bearer token (off by default)" in doc
+    assert "Unauthenticated" not in doc
 
 
 def test_config_registry_equals_documented_keys() -> None:
@@ -928,6 +1103,11 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "retrieve.max_promptguard_chunks",
         "retrieve.html_worker_threshold_bytes",
         "retrieve.fetch_transport",
+        "policy.trusted_domains",
+        "policy.verified_domains",
+        "policy.routes.retrieve.enforcement",
+        "policy.routes.search.enforcement",
+        "policy.routes.extract.enforcement",
     }
 )
 _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
@@ -949,6 +1129,11 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "extraction.admission_queue_depth",
         "extraction.max_queued_upload_bytes",
         "retrieve",
+        "policy",
+        "policy.routes",
+        "policy.routes.retrieve",
+        "policy.routes.search",
+        "policy.routes.extract",
         "retrieve.fetch_concurrency",
         "retrieve.admission_queue_depth",
         "retrieve.max_queued_fetch_bytes",
@@ -1002,6 +1187,12 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
                 for key, value in retrieve.items()
             },
             **{f"search_{key}": value for key, value in targets.items()},
+            "policy.trusted_domains": list(state.operator_policy.trusted_domains),
+            "policy.verified_domains": list(state.operator_policy.verified_domains),
+            **{
+                f"policy.routes.{route}.enforcement": mode
+                for route, mode in state.operator_policy.route_enforcement.items()
+            },
         }
         batch_size = state.classifier.device_state().effective_batch_size
     # Throughput only, so outside the security loop, but still pinned shipped.
@@ -1011,14 +1202,18 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
         "Missing default readers: "
         f"{sorted(SECURITY_RELEVANT_CONFIG_KEYS - defaults.keys())}"
     )
+    # The ceiling ships *absent*: absent means "equal to promptguard_threshold",
+    # so a caller can only lower the threshold. Pin the absence, then compare
+    # the code default against the threshold it stands for.
+    assert "promptguard_threshold_ceiling" not in shipped
+    shipped["promptguard_threshold_ceiling"] = shipped["promptguard_threshold"]
     for key in sorted(SECURITY_RELEVANT_CONFIG_KEYS):
-        block, separator, leaf = key.partition(".")
-        assert block in shipped, f"Missing shipped key: {key}"
-        if separator:
-            assert leaf in shipped[block], f"Missing shipped key: {key}"
-            actual = shipped[block][leaf]
-        else:
-            actual = shipped[key]
+        actual: Any = shipped
+        for part in key.split("."):
+            assert isinstance(actual, dict) and part in actual, (
+                f"Missing shipped key: {key}"
+            )
+            actual = cast(dict[str, Any], actual)[part]
         assert actual == defaults[key], (
             f"{key}: shipped {actual!r} != code default {defaults[key]!r}"
         )

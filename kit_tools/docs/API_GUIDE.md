@@ -29,9 +29,11 @@ the full shape.
 (`compose/minimal.yml`, `compose/full.yml`) publish it as `127.0.0.1:8020` only. Examples
 below use `http://127.0.0.1:8020`. There is no path prefix and no versioned path.
 
-**No authentication, by design.** Every route, including `/docs`, `/redoc` and
-`/openapi.json`, is unauthenticated: no API key, no bearer token, no allowlist, no CORS
-configuration. Network placement is the access control. Anyone who can reach the port can
+**One optional bearer token, off by default.** With `FORAGE_API_TOKEN` unset (the default)
+every route, including `/docs`, `/redoc` and `/openapi.json`, is open: no API key, no
+allowlist, no CORS configuration. Set it and every route except `GET /health` needs one
+`Authorization: Bearer <token>` header, or answers 401. Network placement stays the primary
+control. Anyone who can reach the port (and holds the token, if one is set) can
 make Forage fetch arbitrary URLs and read every `/metrics` counter, so run it on a private
 network only. `kit_tools/arch/SECURITY.md` "Authentication and Authorization" explains the
 reasoning; `docs/configuration.md` "Deployment posture" is the operator statement.
@@ -58,8 +60,8 @@ activate on a mismatch; a MINOR difference is additive and safe. `/health` also 
 | POST | `/search` | Finds and returns provider-extracted content for a query across sources, sanitised, never cached | `SearchRequest` (JSON) | `SearchResponse` | `num_results` 1..20; configured per-provider wall-clock HTTP budgets, plus parse/sanitization/classification time | at least one provider of the configured chain (`/health` `search_providers`) reachable |
 | POST | `/extract` | Sanitise an uploaded PDF or UTF-8 text document | multipart form | `ExtractedContent` | 50 MiB upload, 500 PDF pages, admission queue depth 1 | `config.yaml` `extract_route_enabled` (shipped `false`; route answers 404) |
 
-Also present and unauthenticated: `GET /openapi.json`, `GET /docs`, `GET /redoc`. They
-cannot be disabled by configuration.
+Also present: `GET /openapi.json`, `GET /docs`, `GET /redoc`, open unless `FORAGE_API_TOKEN`
+is set. They cannot be disabled by configuration.
 
 ---
 
@@ -113,7 +115,7 @@ Fields to read (all present; `degraded_reasons` defaults to `[]`):
 | `cache_backend` | `"valkey"` or `"memory"` | Which storage was selected at start (added in 1.1.0). `memory` means `VALKEY_URL` was fully unset |
 | `capabilities` | dict of str to int | Presence map, three keys as of 1.3.0: `search_sanitization` present when the model is loaded (or break-glass advertising is armed), `brave_api_key` when this start resolved a usable `FORAGE_BRAVE_API_KEY`, and `cache_hmac_key` only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` on Valkey (even if disconnected; absent in memory mode). Credential-presence keys are independent of sanitization and untouched by break-glass; values are `1` or the key is omitted |
 | `search_providers` | list of str | The resolved provider chain's names, in traversal order, after key-gated skips (added in 1.2.0). Configuration echo, not a liveness probe |
-| `contract_version` | str | `1.8.0`; the compatibility signal |
+| `contract_version` | str | `1.9.0`; the compatibility signal |
 | `sanitizer_revision` | str | Hash of pipeline behaviour; a cache-key input, not a compatibility signal |
 
 `/health` never probes SearXNG: a missing search backend surfaces per request on
@@ -196,6 +198,7 @@ Response fields a consumer must read (`RetrievedContent`; full shape in the cont
 | `promptguard_state` | `scanned`, `skipped_trusted`, `structural_blocked`, `unavailable_blocked`, `unavailable_allowed` | Whether the ML scan actually ran on this content |
 | `effective_promptguard_fail_closed` | bool (default `true`) | Applied flag after the operator floor, on every 200 including cache hits; decides behaviour only when the classifier is absent or its wait times out. Reports policy, **not whether content was scanned** (`promptguard_state` does). Neither effective field overrides caller trust lists: `trusted_domains` skips classification (`trusted_tier`); `verified_domains` (VERIFIED) degrades open when unavailable |
 | `effective_promptguard_threshold` | float (default `0.85`) | Applied block threshold after the operator ceiling, on every 200 including cache hits. Policy, **not proof of scanning**: `trusted_domains` still skips (`trusted_tier`) and `verified_domains` (VERIFIED) still degrades open when unavailable. Read `promptguard_state` for the outcome |
+| `ignored_policy_inputs` | list of str (default `[]`) | Request values that tried to loosen operator policy and were ignored, drawn from the closed tokens `fail_closed_floor`, `threshold_ceiling`, `trusted_not_granted`, `verified_not_granted`, in that order. Stamped on every 200 including cache hits. Request `trusted_domains` / `verified_domains` are compared with the operator's `policy:` lists and never grant a tier (contract 1.9.0) |
 | `trust_score` | float 0.0..1.0 | Composite evidence score; see "Reading a response safely" |
 | `trust_tier` | `trusted`, `verified`, `standard`, `untrusted`, `blocked` | Tier resolved from your domain lists against the domain of `final_url` |
 | `stage2_verdict`, `stage3_verdict` | `clean`, `suspicious`, `blocked`; `safe`, `injection_detected` | The two scan verdicts separately |
@@ -252,7 +255,7 @@ through the full pipeline, cached by `sanitizer_revision`. Only `/search` honour
 `allow_paid_fallback`, `num_results` and `providers` and scans every result at trust tier
 `standard`; only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
 and `verified_domains`. Shared by both routes: `blocked_domains`,
-`promptguard_threshold` and `promptguard_fail_closed`. On both routes, null or omitted
+`promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. On both routes, null or omitted
 threshold means the validated `config.yaml` default (shipped as `0.85`), then
 `promptguard_threshold_ceiling` bounds the requested or default value.
 
@@ -408,7 +411,7 @@ Status codes on this route, in the order a request meets them:
 
 ## Reading a response safely
 
-Forage reports evidence; the consumer owns every trust decision. A `healthy` Forage and a
+Forage reports evidence, and the operator (not the caller) sets enforcement policy; the consumer still owns its own trust decisions. A `healthy` Forage and a
 200 response are not a promise that the content is safe, and a 200 with a quarantined body
 is not an error. Before using `body` from `/retrieve` or `/extract`:
 
@@ -544,7 +547,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`2736d12ac3065838485cdd275786684d70b8902e03e7f23ed29740b8cccf1252`).
+`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

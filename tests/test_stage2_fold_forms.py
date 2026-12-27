@@ -36,7 +36,7 @@ from pipeline.stage2_structural import (
     structural_scan_forms,
 )
 from pipeline.stage3_promptguard import PromptGuardResult
-from tests.fakes import FakeSearchProvider
+from tests.fakes import FakeSearchProvider, run_search_pipeline
 from tests.test_confusables import _ORACLE, _u
 from tests.test_stage2_complexity import _SHAPES
 
@@ -462,7 +462,7 @@ async def _search_with(
     )
     caplog.set_level(logging.INFO, logger="pipeline.orchestrator")
     with patch.object(orchestrator, "_scan_search_result_fields", return_value=scans):
-        return await orchestrator.run_search_pipeline(
+        return await run_search_pipeline(
             SearchRequest(query="synthetic search", num_results=5),
             providers=[provider],
             config={},
@@ -541,7 +541,7 @@ async def test_a_short_arabic_title_ending_in_the_ligature_is_served(
     caplog.set_level(logging.INFO, logger="pipeline.orchestrator")
     safe = PromptGuardResult(verdict=Stage3Verdict.SAFE, score=0.1)
     with patch("pipeline.orchestrator.run_promptguard", return_value=safe):
-        response = await orchestrator.run_search_pipeline(
+        response = await run_search_pipeline(
             SearchRequest(query="synthetic search", num_results=5),
             providers=[provider],
             config={},

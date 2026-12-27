@@ -67,10 +67,11 @@ from pipeline.orchestrator import (
     _search_result_promptguard_input,
     document_failure,
     run_extract_pipeline,
-    run_retrieve_pipeline,
-    run_search_pipeline,
 )
+from pipeline.orchestrator import run_retrieve_pipeline as _run_retrieve_pipeline
+from pipeline.orchestrator import run_search_pipeline as _real_run_search_pipeline
 from pipeline.pdf_subprocess import PDFClassifiableTextLimitError
+from pipeline.policy_core import EffectivePolicy
 from pipeline.retrieve_limits import RetrieveSettings, retrieve_settings_from_config
 from pipeline.search_providers.base import (
     FAILURE_CLASSES,
@@ -113,6 +114,8 @@ from tests.fakes import (
     make_mock_classifier,
     make_response,
     make_stream_cm,
+    policy_for_request,
+    run_search_pipeline,
 )
 from url_validator import matched_entry, normalize_domain_entries, validate_url
 
@@ -331,7 +334,6 @@ def _retrieve_kwargs(**overrides: Any) -> dict[str, Any]:
     settings = RetrieveSettings()
     retrieve_metrics = _NullRetrieveMetrics()
     kwargs: dict[str, Any] = {
-        "promptguard_threshold": 0.85,
         "settings": settings,
         "retrieve_metrics": retrieve_metrics,
         "classification_semaphore": asyncio.Semaphore(1),
@@ -342,6 +344,25 @@ def _retrieve_kwargs(**overrides: Any) -> dict[str, Any]:
     }
     kwargs.update(overrides)
     return kwargs
+
+
+async def run_retrieve_pipeline(
+    request: RetrieveRequest, *, policy: EffectivePolicy | None = None, **kwargs: Any
+) -> Any:
+    """``orchestrator.run_retrieve_pipeline`` under an operator matching *request*.
+
+    The orchestrator reads trust, fail-closed, threshold and the blocklist only
+    from ``policy``. Unless a test passes one, this stands in for an operator
+    whose ``policy:`` block and seed blocklist equal what the test's request and
+    config list, so the many tests that drive the pipeline through request
+    fields keep exercising it unchanged.
+    """
+    if policy is None:
+        config: dict[str, Any] = kwargs["config"]
+        policy = policy_for_request(
+            request, seed_blocklist=tuple(config.get("seed_blocklist", []))
+        )
+    return await _run_retrieve_pipeline(request, policy=policy, **kwargs)
 
 
 def _make_text_pdf(text: str) -> bytes:
@@ -3907,7 +3928,7 @@ class TestProviderChainCleanup:
     def test_traversal_and_failure_logging_have_one_owner(self) -> None:
         source = inspect.getsource(orchestrator)
         helper = inspect.getsource(orchestrator._query_provider_chain)
-        driver = inspect.getsource(run_search_pipeline)
+        driver = inspect.getsource(_real_run_search_pipeline)
         assert "searxng_url" not in source
         assert "await provider.search(" not in driver
         assert "enumerate(chain)" not in driver
@@ -6067,7 +6088,7 @@ class TestSearchUrlAuditWiring:
         # out loud, and a substring check would read that as a call.
         referenced: set[str] = set()
         for function in (
-            run_search_pipeline,
+            _real_run_search_pipeline,
             _canonicalize_search_url,
             *(rule for _name, rule in _SEARCH_URL_RULES),
         ):
@@ -7548,7 +7569,7 @@ async def test_a_retrieve_and_a_search_classification_serialise() -> None:
 
 async def test_the_search_parameters_are_defaulted() -> None:
     """No pre-existing ``run_search_pipeline(`` call site needed editing."""
-    signature = inspect.signature(run_search_pipeline)
+    signature = inspect.signature(_real_run_search_pipeline)
 
     for name in ("classification_semaphore", "classification_wait_seconds"):
         parameter = signature.parameters[name]

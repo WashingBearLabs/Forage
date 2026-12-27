@@ -33,7 +33,7 @@ Related pages: `kit_tools/arch/SERVICE_MAP.md` (failure impact matrix per depend
 
 ## Quick Reference
 
-Forage listens on `0.0.0.0:8020` inside the container; the compose fragments publish it on `127.0.0.1:8020` only (no auth exists on any endpoint, including `/docs`, `/redoc`, `/openapi.json`).
+Forage listens on `0.0.0.0:8020` inside the container; the compose fragments publish it on `127.0.0.1:8020` only (no auth unless `FORAGE_API_TOKEN` is set; the token is off by default and, when set, guards every endpoint but `/health`, including `/docs`, `/redoc`, `/openapi.json`).
 
 | Resource | How to reach it |
 |----------|-----------------|
@@ -51,7 +51,7 @@ Forage listens on `0.0.0.0:8020` inside the container; the compose fragments pub
 
 ### The endpoint
 
-`GET /health` is unauthenticated, always returns HTTP 200, and is modelled by `retrieval_app.HealthResponse`. The HTTP status code tells you only that the process is up and serving; **check the body, not the status code**. `status` is `degraded` exactly when `degraded_reasons` is non-empty.
+`GET /health` is never token-guarded (the healthcheck sends no headers; `auth_required` reports whether a token is in force), always returns HTTP 200, and is modelled by `retrieval_app.HealthResponse`. The HTTP status code tells you only that the process is up and serving; **check the body, not the status code**. `status` is `degraded` exactly when `degraded_reasons` is non-empty.
 
 ### Field reference
 
@@ -120,7 +120,7 @@ Measured weights boot on the reference envelope (1 vCPU / 1 GB), configurable vi
 
 ### Format and lifetime
 
-`GET /metrics` is unauthenticated JSON modelled by `retrieval_app.MetricsResponse`: a `contract_version` string plus five sections — `extraction`, `search`, `retrieve`, `cache`, `model`. All six models are `extra="forbid"`, so an unmodelled counter makes the endpoint 500 rather than leak an unannounced field. It is JSON only: not Prometheus text format, not OpenTelemetry.
+`GET /metrics` is open when `FORAGE_API_TOKEN` is unset (the default) and needs the bearer token when it is set, so scrapers must send it; it is JSON modelled by `retrieval_app.MetricsResponse`: a `contract_version` string plus five sections — `extraction`, `search`, `retrieve`, `cache`, `model`. All six models are `extra="forbid"`, so an unmodelled counter makes the endpoint 500 rather than leak an unannounced field. It is JSON only: not Prometheus text format, not OpenTelemetry.
 
 Every value is an **in-process counter or gauge**. They reset to zero on restart, are per container (one uvicorn worker), and are not scraped by anything in this repo. If you want history, poll and store them yourself.
 
@@ -217,7 +217,7 @@ Backed by `retrieval_app.RetrieveMetrics`.
 
 **Head-of-line blocking: which route holds the permit.** All three classifying routes share one permit (`extraction.classification_concurrency`, shipped at 1), and they do not hold it for comparable lengths of time. A `/retrieve` classifying a large fetched page (at most 64 chunks by default; unbounded under the `0` opt-out) holds it for orders of magnitude longer than any `/search` snippet, and `/extract` holds it for one bounded document. So a spike in either `classification_wait_timeouts` counter under mixed traffic correlates with **large fetched pages**, not with search volume: check `retrieve.requests` and the size of what `/retrieve` is being pointed at before touching the search path. The sizing rule (`docs/configuration.md`) is that `promptguard_wait_seconds` must exceed `retrieve.max_promptguard_chunks` × the per-window classify latency; under the shipped default of 64 the hold is bounded; with the explicit `0` opt-out it is bounded only by the 10 MB fetch cap and timeouts are expected under modest concurrency.
 
-**`/extract` has no wait timeout and no counter of its own.** Its acquisition is untimed by design (it is the authenticated route and would rather wait than serve unscanned), so a hanging `/extract` under fetch load produces no counter movement anywhere — only latency. The coupling is one-directional: `/retrieve` and `/search` traffic can block `/extract` classification, never the reverse. `extract.route_enabled` ships `false`, so this is latent until the route is turned on.
+**`/extract` has no wait timeout and no counter of its own.** Its acquisition is untimed by design (it would rather wait than serve unscanned), so a hanging `/extract` under fetch load produces no counter movement anywhere — only latency. The coupling is one-directional: `/retrieve` and `/search` traffic can block `/extract` classification, never the reverse. `extract.route_enabled` ships `false`, so this is latent until the route is turned on.
 
 ### `cache`
 
@@ -358,7 +358,7 @@ All are `logging.getLogger(__name__)`: `retrieval_app`, `cache`, `model_fetcher`
 | WARNING | `cache_bounds_inverted — cache.max_value_bytes exceeds cache.max_bytes; the in-memory storage applies cache.max_bytes` | Supported start; the memory total is the tighter bound. No values are logged. |
 | WARNING | `valkey_url_option_forbidden — option=<key>` | Boot refuses a reply-shaping query key (`decode_responses`, `encoding`, `encoding_errors`, `protocol`). No URL, host, password or option value is logged. |
 | WARNING | `PromptGuard model not available — ML injection detection disabled` (with traceback, `exc_info=True`) | The verified weight set failed to load (torch/transformers); followed by ERROR `weights_load_failed`. |
-| WARNING | `extract_route_resolved — enabled=1 source=<env-or-config> env_var=FORAGE_EXTRACT_ROUTE_ENABLED` | Once at boot when the `/extract` release gate resolved **open** — an unauthenticated upload route is now reachable. The closed case logs the same line at INFO (invisible in-container). An invalid `FORAGE_EXTRACT_ROUTE_ENABLED` refuses boot instead. |
+| WARNING | `extract_route_resolved — enabled=1 source=<env-or-config> env_var=FORAGE_EXTRACT_ROUTE_ENABLED` | Once at boot when the `/extract` release gate resolved **open** — an upload route is now reachable (open unless `FORAGE_API_TOKEN` is set). The closed case logs the same line at INFO (invisible in-container). An invalid `FORAGE_EXTRACT_ROUTE_ENABLED` refuses boot instead. |
 | WARNING | `envelope_memory_rule_unmet — memory_max=<bytes> required=<bytes> classification_concurrency=<n> worker_count=<n> extract_route_enabled=<0-or-1> child_address_space_bytes=<bytes> model_id=<id> parent_bytes=<bytes> cache_backend=<memory-or-valkey> cache_term_bytes=<bytes>` | Once at boot when readable cgroup v2 `memory.max` is strictly below the advisory reservation. `worker_count` is `retrieve.fetch_concurrency`, plus `extraction_concurrency` while `/extract` is open (contract 1.6.0 era; the field was `extraction_concurrency=<n>` before). Boot proceeds; equality and unreadable/unlimited limits are silent. The parent includes the selected model's resident delta; the cache term is total memory storage or one bounded Valkey read. See `docs/configuration.md`'s advisory memory rule. |
 | WARNING | `promptguard_threads_apply_failed — n=<count> error=<exception-type>` | Applying a positive thread setting failed; model loading continues rather than reporting the classifier unavailable for a sizing failure. No exception text or environment value is logged. The tokenizer pool is disabled before torch's thread setter runs. |
 

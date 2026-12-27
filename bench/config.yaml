@@ -44,9 +44,10 @@ search_searxng_query_max_chars: 400
 search_promptguard_latency_target_ms: 1000
 search_first_token_target_ms: 5000
 # Release gate: /extract remains invisible (404) until this is enabled and the
-# service is restarted. Forage ships no authentication, so once the gate is
-# open the route is reachable by anything that can reach port 8020 — network
-# placement is the only control (docs/configuration.md, "Deployment posture").
+# service is restarted. The bearer token (FORAGE_API_TOKEN) is optional and off by default, so once the
+# gate is open the route is reachable by anything that can reach port 8020 unless it
+# is set; network placement is the first control either way (docs/configuration.md,
+# "Deployment posture").
 extract_route_enabled: true
 cache:
   # Bounds for cache values on both backends and total in-memory storage.
@@ -112,15 +113,35 @@ retrieve:
   # Permanently `httpx`: benchmarks measure the pipeline, not fetch fidelity,
   # and stay offline-reproducible (no native curl stack, no live fingerprint).
   fetch_transport: httpx
-# Per-request PromptGuard policy floors for the fetch routes. A request may
-# not relax below `promptguard_fail_closed_floor` nor above
-# `promptguard_threshold_ceiling`; the shipped values (false / 1.0) impose no
-# additional bound. Both /retrieve and /search select the requested threshold
-# or configured default before applying the ceiling. Neither overrides
-# caller-supplied trust tiers (trusted-tier skip / VERIFIED fail-open), nor
-# /extract's separate raw-config policy.
-promptguard_fail_closed_floor: false
-promptguard_threshold_ceiling: 1.0
+# The operator's trust lists. A caller can never add to them: a request's own
+# `trusted_domains` / `verified_domains` are only compared against these.
+# Empty ships. Entries are hostnames (`.example.com` covers subdomains); an
+# invalid entry refuses boot. See docs/configuration.md, "The `policy:` block".
+policy:
+  trusted_domains: []
+  verified_domains: []
+  # Per-route enforcement mode: enforce | signals_only (operator-only; a
+  # request's require_enforcement narrows signals_only back to enforce).
+  routes:
+    retrieve:
+      enforcement: enforce
+    search:
+      enforcement: enforce
+    extract:
+      enforcement: enforce
+# Operator bounds on the per-request PromptGuard policy for the fetch routes.
+# A request may not relax below `promptguard_fail_closed_floor` (shipped true:
+# a classifier outage quarantines /retrieve and omits /search results) nor
+# raise the threshold above `promptguard_threshold_ceiling`. The ceiling key is
+# deliberately absent: absent means "equal to promptguard_threshold" (0.85), so
+# a caller can only lower the threshold. An image run without model weights
+# therefore quarantines every /retrieve and omits every /search result; to opt
+# out, overlay `promptguard_fail_closed_floor: false` (and, to let callers
+# raise the threshold, `promptguard_threshold_ceiling: 1.0`). Both /retrieve and
+# /search select the requested threshold or configured default before applying
+# the ceiling. /extract uses the operator threshold. See docs/configuration.md,
+# "The `policy:` block".
+promptguard_fail_closed_floor: true
 # How long either fetch route waits for a classification slot before giving
 # up. A float so sub-second values are expressible.
 promptguard_wait_seconds: 90.0

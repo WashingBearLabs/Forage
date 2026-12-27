@@ -69,6 +69,7 @@ from retrieval_app import (
     RetrieveMetrics,
     RouteDisabled404Response,
     SearchMetrics,
+    Unauthorized401Response,
     app,
 )
 from tests.fakes import FakeContentCache
@@ -182,7 +183,7 @@ def _assert_validation_mirror(response: httpx.Response) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The vocabulary: nineteen codes, swept from the raise sites
+# The vocabulary: twenty codes, swept from the raise sites
 # ---------------------------------------------------------------------------
 
 # Calls whose error code can be read straight off the call site. The value is
@@ -253,20 +254,23 @@ def _swept_error_codes(module_path: Path) -> set[str]:
     return found
 
 
-def test_error_vocabulary_is_the_documented_nineteen() -> None:
-    """The complete vocabulary is nineteen codes across the three surfaces."""
-    assert len(contract.ERROR_CODES) == 19
+def test_error_vocabulary_is_the_documented_twenty() -> None:
+    """Twenty codes: three route surfaces plus the cross-route set."""
+    assert len(contract.ERROR_CODES) == 20
     assert contract.ERROR_CODES == (
         contract.EXTRACT_ERROR_CODES
         | contract.RETRIEVE_ERROR_CODES
         | contract.SEARCH_ERROR_CODES
+        | contract.CROSS_ROUTE_ERROR_CODES
     )
+    assert {"unauthorized"} == contract.CROSS_ROUTE_ERROR_CODES
+    assert "unauthorized" not in contract.EXTRACT_ERROR_CODES
     assert len(contract.EXTRACT_ERROR_CODES) == 11
     assert len(contract.RETRIEVE_ERROR_CODES) == 8
     assert len(contract.SEARCH_ERROR_CODES) == 3
     # `content_too_large`, `extraction_failed` and `busy` are the three codes
-    # two surfaces share, and they are why 11 + 8 + 3 documents nineteen codes
-    # rather than twenty-two.
+    # two surfaces share, and they are why 11 + 8 + 3 + 1 documents twenty codes
+    # rather than twenty-three.
     assert {
         "busy",
         "content_too_large",
@@ -429,6 +433,22 @@ async def test_pipeline_422_body_is_mirrored(
     assert response.status_code == 422
     assert set(response.json()) == {"error", "reason", "request_id"}
     assert_mirrors(Pipeline422ErrorResponse, response)
+
+
+async def test_401_body_is_mirrored_and_carries_no_request_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_app({})
+    monkeypatch.setattr(app.state, "auth_required", True)
+    monkeypatch.setattr(app.state, "api_token_digest", b"\0" * 32)
+
+    async with _client() as client:
+        response = await client.get("/metrics")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert set(response.json()) == {"error", "reason"}
+    assert_mirrors(Unauthorized401Response, response)
 
 
 async def test_extract_413_body_is_mirrored_and_carries_no_request_id() -> None:
@@ -636,6 +656,7 @@ _REQUEST_FIELD_CASES = {
         "providers",
         "blocked_domains",
         "allow_paid_fallback",
+        "require_enforcement",
     },
     "/retrieve": {
         "url",
@@ -646,6 +667,7 @@ _REQUEST_FIELD_CASES = {
         "blocked_domains",
         "promptguard_threshold",
         "promptguard_fail_closed",
+        "require_enforcement",
     },
 }
 _EXTRACT_FIELDS = frozenset(inspect.signature(retrieval_app.extract).parameters) - {
@@ -710,7 +732,7 @@ async def _post_marker_case(
             if field == "file":
                 files = {"unused": ("document.txt", b"safe", "text/plain")}
                 data["file"] = _VALIDATION_MARKER
-            elif field in {"extract_mode", "timeout_s"}:
+            elif field in {"extract_mode", "timeout_s", "require_enforcement"}:
                 data[field] = _VALIDATION_MARKER
             else:
                 data.pop(field, None)
@@ -1081,9 +1103,10 @@ def _openapi() -> dict[str, Any]:
 def test_declared_error_statuses_match_the_emission_map() -> None:
     """Declarations sit on the pairs that emit, and nowhere else.
 
-    ``/health`` and ``/metrics`` are the load-bearing half of this assertion:
-    both only ever answer 200, and an error declaration on either would be
-    documentation of something that cannot happen.
+    ``/health`` is the load-bearing half of this assertion: it only ever
+    answers 200. The 401 is the one declared status a deployment may never
+    return: it is emitted only when ``FORAGE_API_TOKEN`` is set (GOVERNANCE
+    ruling (p)), and it is ``/metrics``'s only error.
     """
     paths = _openapi()["paths"]
     declared = {
@@ -1094,10 +1117,10 @@ def test_declared_error_statuses_match_the_emission_map() -> None:
 
     assert declared == {
         "/health": ["200"],
-        "/metrics": ["200"],
-        "/retrieve": ["200", "422"],
-        "/search": ["200", "422"],
-        "/extract": ["200", "400", "404", "413", "422", "429", "503"],
+        "/metrics": ["200", "401"],
+        "/retrieve": ["200", "401", "422"],
+        "/search": ["200", "401", "422"],
+        "/extract": ["200", "400", "401", "404", "413", "422", "429", "503"],
     }
 
 
@@ -1106,7 +1129,7 @@ async def test_busy_status_is_chosen_by_route_at_runtime() -> None:
 
     ``pipeline_error_handler`` picks 429 for ``busy`` on ``/extract`` only
     (``hardening-retrieve-parity`` US-002). ``/retrieve``'s admission refusal
-    carries the same literal and must stay inside its declared ``["200",
+    carries the same literal and must stay inside its declared ``["200", "401",
     "422"]`` — a 429 there would be a new status on the route, a MAJOR change.
     Both refusals are driven for real: each route's controller is saturated
     with a zero-depth queue, so neither is a patched pipeline.
@@ -1187,6 +1210,10 @@ def test_each_declaration_points_at_its_mirror_model() -> None:
     assert schema_for("/extract", "429") == {
         "$ref": "#/components/schemas/RateLimit429Response"
     }
+    for path in ("/metrics", "/retrieve", "/search", "/extract"):
+        assert schema_for(path, "401") == {
+            "$ref": "#/components/schemas/Unauthorized401Response"
+        }
     for path, pipeline_model in (
         ("/extract", "Extract422ErrorResponse"),
         ("/retrieve", "Pipeline422ErrorResponse"),
@@ -1198,7 +1225,7 @@ def test_each_declaration_points_at_its_mirror_model() -> None:
         ]
 
 
-def test_all_nineteen_codes_render_as_enums_in_the_schema() -> None:
+def test_all_twenty_codes_render_as_enums_in_the_schema() -> None:
     """Every code reaches the document as an enum member of some component."""
     components: dict[str, Any] = _openapi()["components"]["schemas"]
     rendered: set[str] = set()
@@ -1208,6 +1235,7 @@ def test_all_nineteen_codes_render_as_enums_in_the_schema() -> None:
         "Admission413Response",
         "RateLimit429Response",
         "RouteDisabled404Response",
+        "Unauthorized401Response",
     ):
         error_schema: dict[str, Any] = components[name]["properties"]["error"]
         # A single-member Literal renders as `const`, more than one as `enum`.

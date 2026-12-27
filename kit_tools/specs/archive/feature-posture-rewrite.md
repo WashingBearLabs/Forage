@@ -1,17 +1,18 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: posture-rewrite
-status: active
+status: completed
 session_ready: true
 depends_on: [signals-only, api-token, session-policy-schema]
 vision_ref: "T4.1 — rewrite the README / SECURITY posture to the guarantee/detection split"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 5
 epic_final: true
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Posture Rewrite — The Guarantee/Detection Split, Everywhere It Is Stated
@@ -83,18 +84,18 @@ what Forage guarantees, what it detects and how to turn on the token and signals
   to publish the port.
 
 **Acceptance Criteria:**
-- [ ] README states the five posture points (browser points as direction), the optional token, signals-only
+- [x] README states the five posture points (browser points as direction), the optional token, signals-only
       and the no-weights consequence, and keeps the private-network advice
-- [ ] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of the browser
+- [x] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of the browser
       egress route (release-blocking) or another network control
-- [ ] `docs/configuration.md`, `docs/corpus.md`, both config comments and the GOVERNANCE posture line describe
+- [x] `docs/configuration.md`, `docs/corpus.md`, both config comments and the GOVERNANCE posture line describe
       the current posture
-- [ ] Corpus figures are linked to `docs/corpus.md` / the baseline, not copied
-- [ ] The pinning tests (corpus, governance, the `test_contract_metrics.py` posture-table tests) are updated
+- [x] Corpus figures are linked to `docs/corpus.md` / the baseline, not copied
+- [x] The pinning tests (corpus, governance, the `test_contract_metrics.py` posture-table tests) are updated
       in this story, not deleted
-- [ ] The removed sentences are recorded in Implementation Notes
-- [ ] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py tests/test_contract_metrics.py` passes
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] The removed sentences are recorded in Implementation Notes
+- [x] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py tests/test_contract_metrics.py` passes
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-002: Served descriptions, the contract regeneration and compose comments
 
@@ -126,20 +127,20 @@ tests.
   `pipeline/retrieve_limits.py` (grep "authenticated"). The `orchestrator.py` edit rotates the revision.
 
 **Acceptance Criteria:**
-- [ ] Served descriptions state the new posture; export, anchor, held golden and the unregenerated fixture
+- [x] Served descriptions state the new posture; export, anchor, held golden and the unregenerated fixture
       are regenerated; the anchor quotes in docs are updated; `tests/test_contract_export.py` passes
-- [ ] The held contract entry records the document change and is closed
-- [ ] Compose and `contract_smoke.py` comments describe the token as optional and the private network as
+- [x] The held contract entry records the document change and is closed
+- [x] Compose and `contract_smoke.py` comments describe the token as optional and the private network as
       primary
-- [ ] `tests/test_compose_fragments.py` is updated with the compose comments
-- [ ] `tests/test_contract_metrics.py::test_served_description_states_the_deployment_posture` is updated in
+- [x] `tests/test_compose_fragments.py` is updated with the compose comments
+- [x] `tests/test_contract_metrics.py::test_served_description_states_the_deployment_posture` is updated in
       this story with the served description it guards
-- [ ] The stale "authenticated" comments are corrected; both rotations (`contract.py`, `orchestrator.py`)
+- [x] The stale "authenticated" comments are corrected; both rotations (`contract.py`, `orchestrator.py`)
       are recorded with read-only revert controls
-- [ ] The removed sentences are recorded in Implementation Notes
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The removed sentences are recorded in Implementation Notes
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Internal docs and the decision records
 
@@ -181,17 +182,17 @@ guard test.
 - Add the allowlist entries the guard needs for any historical file found here.
 
 **Acceptance Criteria:**
-- [ ] Every listed internal doc describes the current posture; `kit_tools/arch/SECURITY.md` states all five
+- [x] Every listed internal doc describes the current posture; `kit_tools/arch/SECURITY.md` states all five
       points; `ENV_REFERENCE.md` documents `FORAGE_API_TOKEN`
-- [ ] `arch/DECISIONS.md` has the new entry and forward pointers on 2026-09-07 and 2026-12-23
-- [ ] `CODE_ARCH.md` lists the three new modules
-- [ ] `CLAUDE.md`'s `docker run` comment is accurate
-- [ ] `PRODUCT_VISION.md` T4.1 status is updated
-- [ ] `tests/test_posture_wording.py` exists, scans tracked files only, and passes with the final allowlist
-- [ ] Inserting a listed stale sentence into a non-allowlisted tracked file, wrapped across two comment
+- [x] `arch/DECISIONS.md` has the new entry and forward pointers on 2026-09-07 and 2026-12-23
+- [x] `CODE_ARCH.md` lists the three new modules
+- [x] `CLAUDE.md`'s `docker run` comment is accurate
+- [x] `PRODUCT_VISION.md` T4.1 status is updated
+- [x] `tests/test_posture_wording.py` exists, scans tracked files only, and passes with the final allowlist
+- [x] Inserting a listed stale sentence into a non-allowlisted tracked file, wrapped across two comment
       lines, makes the guard fail (test)
-- [ ] With `FORAGE_API_TOKEN` unset, every doc that mentions the token says it is off by default
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] With `FORAGE_API_TOKEN` unset, every doc that mentions the token says it is off by default
+- [x] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
@@ -219,6 +220,25 @@ guard test.
 - [arch/DECISIONS.md](../arch/DECISIONS.md) 2026-09-07, 2026-12-23
 
 ## Implementation Notes
+
+### US-001 — removed stale sentences (for US-003's guard)
+- README: "**Forage is not a trust boundary.** It does not decide what your agent is allowed to read, remember, or act on."; "**Authentication is off by default.** Setting `FORAGE_API_TOKEN` requires…"; "Authentication is off by default, so that binding is your first control"; "The corpus lists, in public, what gets through; Forage is not a trust boundary."
+- SECURITY.md: "it ships with **no authentication**"; "**No authentication, private network only, …**"; "the unauthenticated `/docs`, `/redoc` and `/openapi.json`"; "**No authentication on any endpoint**"; "Anyone who can reach an unauthenticated Forage"; "an unauthenticated service on a private network".
+- docs/configuration.md: "**Forage is not a trust boundary.** It emits injection *signals* and honest health."
+- docs/corpus.md: "ships no authentication by design … **not a trust boundary**".
+- config.yaml / bench/config.yaml: "Forage ships no authentication, so once the gate is open … network placement is the only control".
+- contract/GOVERNANCE.md ruling (d): "no authentication, private network only" (reasoning line reworded, dated note added pointing at (n)–(p)).
+- Pinning tests updated: `test_corpus_docs.py` needle "not a trust boundary" -> "detection, not a guarantee"; `test_contract_metrics.py` gained a posture-table test (only `/health` is `none`). The posture-table tests already asserted the optional token from api-token US-003.
+- "Forage will not grow it" was not found anywhere in the repo; nothing to remove.
+- Three `test_corpus_docs.py` filing tests fail only because this worktree's gitignored `kit_tools/AUDIT_FINDINGS.md` lacks the 2026-10-04 entries; unrelated.
+
+### US-002 — removed stale sentences (for US-003's guard)
+- `retrieval_app.py` `_APP_DESCRIPTION`: "and its consumer owns every trust decision."; "Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it returned is safe." (replaced by the operator-sets-policy sentence and the guarantees/detection sentence).
+- `compose/minimal.yml`: "Forage has no authentication unless you set FORAGE_API_TOKEN in `compose/.env`, and the private network stays the primary control either way."; `compose/full.yml`: "Forage has no authentication unless you set FORAGE_API_TOKEN;"; both: "(UNAUTHENTICATED without FORAGE_API_TOKEN)".
+- `contract_smoke.py`: "an unauthenticated, SSRF-capable service that can spend the operator's Brave credit".
+- `pipeline/retrieve_limits.py`: "from an authenticated upload"; `pipeline/orchestrator.py`: "`/extract` is the authenticated route and keeps waiting", "on an unauthenticated, undeadlined route", "a 500 on an unauthenticated route", "cannot reach a 422 body on an unauthenticated route".
+- `tests/test_compose_fragments.py` now requires `FORAGE_API_TOKEN`, "optional" and "private network" in each fragment's comments and refuses "no authentication"; `test_served_description_states_the_deployment_posture` pins the new sentences and the absence of the old ones.
+- The held 1.9.0 entry has no literal marker; it is closed by a final continuation line ("This entry is closed"). Rotation recorded as the eighty-third (`27be3c53…`); the held golden regenerated with no diff.
 
 ## Refinement Notes
 

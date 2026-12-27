@@ -1,17 +1,18 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: signals-only
-status: active
+status: completed
 session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — Enforcing posture & policy core (scope of signals-only)"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 2
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Signals-Only — An Operator Per-Route Mode That Serves Flagged Content With Its Verdict
@@ -67,17 +68,17 @@ serving change yet.
   feature-policy-core US-003).
 
 **Acceptance Criteria:**
-- [ ] `policy.routes.<route>.enforcement` is read at boot, defaults to `enforce`, and an unknown value
+- [x] `policy.routes.<route>.enforcement` is read at boot, defaults to `enforce`, and an unknown value
       refuses boot with a closed token
-- [ ] `resolve(..., route=...)` returns `signals_only` only when the operator set it for that route and the
+- [x] `resolve(..., route=...)` returns `signals_only` only when the operator set it for that route and the
       request did not set `require_enforcement: true`
-- [ ] No request value produces `signals_only` on a route the operator left at `enforce` (test)
-- [ ] `RetrievedContent`, `SearchResponse` and `ExtractedContent` carry the effective `enforcement`, on
+- [x] No request value produces `signals_only` on a route the operator left at `enforce` (test)
+- [x] `RetrievedContent`, `SearchResponse` and `ExtractedContent` carry the effective `enforcement`, on
       fresh responses and `/retrieve` cache hits
-- [ ] Export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Serve flagged content on `/retrieve` and `/extract` in signals-only
 
@@ -117,20 +118,20 @@ one with the classifier unavailable, on a signals-only route.
 - `stage4_structuring.py` and `orchestrator.py` are hashed: record rotations.
 
 **Acceptance Criteria:**
-- [ ] On a signals-only route each of the three triggers serves the extracted body with
+- [x] On a signals-only route each of the three triggers serves the extracted body with
       `injection_detected=true`, `quarantine_waived=true` and the diagnostic label quarantine would have used
-- [ ] A stage-2-blocked page served waived carries `promptguard_state="structural_blocked"` (the wire field
+- [x] A stage-2-blocked page served waived carries `promptguard_state="structural_blocked"` (the wire field
       that says stage 3 did not run); no new `stage3_verdict` value is added
-- [ ] A waived body is never written to the cache, for each trigger (test with a stub storage)
-- [ ] On an `enforce` route, or with `require_enforcement: true`, all three still quarantine, and the
+- [x] A waived body is never written to the cache, for each trigger (test with a stub storage)
+- [x] On an `enforce` route, or with `require_enforcement: true`, all three still quarantine, and the
       response is unchanged apart from the new fields at their enforce values (`enforcement: "enforce"`,
       `quarantine_waived: false`)
-- [ ] The budget 422, worker/PDF 422s, fetch errors, blocklist 422 and SSRF refusals are unchanged in
+- [x] The budget 422, worker/PDF 422s, fetch errors, blocklist 422 and SSRF refusals are unchanged in
       signals-only
-- [ ] Revision rotations recorded with read-only revert controls; export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Revision rotations recorded with read-only revert controls; export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Keep flagged results on `/search` in signals-only
 
@@ -158,16 +159,16 @@ unavailable classifier.
 - The kept result carries the normalised wire form the route already produces.
 
 **Acceptance Criteria:**
-- [ ] On a signals-only `/search`, each content-reason result is kept with `blocked_reason` set to the token
+- [x] On a signals-only `/search`, each content-reason result is kept with `blocked_reason` set to the token
       it would have been omitted under and `suspicious=true`
-- [ ] `blocked_url` results are still omitted in signals-only
-- [ ] `flagged_results` equals the number of kept-and-marked results; `omitted_by_reason` no longer counts them
-- [ ] Kept stage-2-blocked results are counted in `unscanned_results`
-- [ ] On an `enforce` `/search` the response is unchanged apart from the new fields at their enforce values
-- [ ] Export, anchor and held golden regenerated; any rotation recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `blocked_url` results are still omitted in signals-only
+- [x] `flagged_results` equals the number of kept-and-marked results; `omitted_by_reason` no longer counts them
+- [x] Kept stage-2-blocked results are counted in `unscanned_results`
+- [x] On an `enforce` `/search` the response is unchanged apart from the new fields at their enforce values
+- [x] Export, anchor and held golden regenerated; any rotation recorded
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Contract continuation, metrics, health and operator docs
 
@@ -191,16 +192,16 @@ unavailable classifier.
   handles `quarantine_waived`.
 
 **Acceptance Criteria:**
-- [ ] The held entry names every field and token this spec adds and the `injection_detected` caveat
-- [ ] `/metrics` counts served-flagged results per route
-- [ ] `/health` lists signals-only routes (empty list by default)
-- [ ] `docs/configuration.md` documents the mode, its default, what is served, the consumer warning, and
+- [x] The held entry names every field and token this spec adds and the `injection_detected` caveat
+- [x] `/metrics` counts served-flagged results per route
+- [x] `/health` lists signals-only routes (empty list by default)
+- [x] `docs/configuration.md` documents the mode, its default, what is served, the consumer warning, and
       that network controls and other refusals are unaffected
-- [ ] The Poppy handoff note exists
-- [ ] Export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The Poppy handoff note exists
+- [x] Export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 

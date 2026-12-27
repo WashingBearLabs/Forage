@@ -9,19 +9,31 @@
 
 > **TEMPLATE_INTENT:** Document authentication, authorization, and secrets management. Security architecture reference.
 
-> Last updated: 2026-12-25
-> Updated by: Claude (transport-rollout US-006: fetch transport seam)
+> Last updated: 2026-12-27
+> Updated by: Claude (posture-rewrite US-003: five-point posture, policy core, optional token)
 
 ---
 
 ## Security Overview
 
-Forage is an extraction and telemetry service that fetches, parses, and scans web content on behalf of LLM agents. It is **not a trust boundary**: it reports what it found and how confident it is (`trust_score`, `injection_detected`, `promptguard_state`, and the rest of the wire signals), and the calling agent's own security layer owns every trust decision. Treat every Forage response as evidence, never as an all-clear (`README.md` "not a trust boundary"; `docs/configuration.md`: "A `healthy` Forage is not a promise that the content it returned is safe.").
+Forage is an extraction and telemetry service that fetches, parses, and scans web content on behalf of LLM agents. It splits its posture into **guarantees** and **detection** (the five points below), and the operator, not the caller, sets policy. It still reports what it found and how confident it is (`trust_score`, `injection_detected`, `promptguard_state`, and the rest of the wire signals), and the calling agent's own security layer owns its own trust decisions. Treat every Forage response as evidence, never as an all-clear (`README.md` "Honest posture"; `docs/configuration.md`: "A `healthy` Forage is not a promise that the content it returned is safe.").
+
+**The posture, in five points** (the authority is the README's "Honest posture" box; this restates it for maintainers):
+
+1. **Network controls are guarantees, and are never optional.** SSRF and DNS-rebinding defence and per-request domain policy govern *where* traffic may go; they hold or they are a bug. HTTPS passes uninspected, so they do not see *what* is sent.
+2. **Outbound-action policy is enforced, but it is not a network guarantee.** The browser direction is a per-session act set enforced in Forage's browser-control layer for the actions the model takes through Forage's tools. A page's own scripts could still send data to any origin the network policy allows: a named residual the proxy cannot close.
+3. **Content controls are detection, enforced by default.** Flagged content is quarantined or omitted unless the operator drops a route to *signals-only* (operator-only, per route); they block what they detect and are known to miss (`docs/corpus.md` publishes what gets through). With no model, `/health` is `degraded` and an enforcing route fails closed.
+4. **Screenshots are not sanitized.** The text pipeline cannot read pixels; any future screenshot output will be opt-in and labelled unsanitized.
+5. **An allowed destination receives whatever is sent to it.** Policy decides where a model may write, not whether what it writes is wise; judging intent stays with the calling agent.
+
+The browser tier is a direction, not shipped.
+
+**The policy core.** `pipeline/policy_core.py` resolves every request against operator policy in one pure function: precedence is operator, then request, then session, and **the operator owns trust; a caller may only narrow**. A caller can no longer turn `promptguard_fail_closed` off, raise the threshold to the ceiling, or exempt its own target through `trusted_domains` or `verified_domains` (the old caller-trust behaviour is recorded as superseded in `kit_tools/arch/DECISIONS.md`). `pipeline/session_policy.py` defines the read/act origin sets and the per-session snapshot the egress proxy (T4.3) and interactive sessions (T4.5) will carry (no enforcement mode, no trust tier, no credentials in it). The proxy is the network guarantee (where); browser control is the outbound-action policy (what the model does).
 
 Two facts shape the whole threat model:
 
 1. **Outbound fetching is the job**, so server-side request forgery is the standing threat. Anyone who can reach port 8020 can make Forage fetch a URL of their choosing; the defences in `url_validator.py` and `pipeline/stage5_url_audit.py` decide which URLs are refused.
-2. **There is no authentication on any route.** Eight paths are reachable, all unauthenticated: `GET /health`, `GET /metrics`, `POST /search`, `POST /retrieve`, `POST /extract` (404 until `extract_route_enabled: true`), plus FastAPI's `/openapi.json`, `/docs` (an interactive client for an SSRF-capable service), and `/redoc` (`/docs/oauth2-redirect` also answers but is inert). Network placement is the operator's first control; everything below is defence in depth behind it. `GET /health` deliberately discloses the resolved search chain and paid-key presence, by design (`search_providers`, `capabilities.brave_api_key`; `search-policy-and-health` US-002) — never the key value itself, and never over a second channel that `/search` varies by (see "Documented non-vulnerabilities").
+2. **Authentication is one optional bearer token, off by default.** With `FORAGE_API_TOKEN` unset (the default) all eight paths are open: `GET /health`, `GET /metrics`, `POST /search`, `POST /retrieve`, `POST /extract` (404 until `extract_route_enabled: true`), plus FastAPI's `/openapi.json`, `/docs` (an interactive client for an SSRF-capable service), and `/redoc` (`/docs/oauth2-redirect` also answers but is inert). With it set, everything but `/health` needs `Authorization: Bearer <token>` (`pipeline/auth.py`). Network placement stays the operator's first control; the token and everything below are defence in depth behind it. `GET /health` deliberately discloses the resolved search chain and paid-key presence, by design (`search_providers`, `capabilities.brave_api_key`; `search-policy-and-health` US-002) — never the key value itself, and never over a second channel that `/search` varies by (see "Documented non-vulnerabilities").
 
 `/health.promptguard_model` unconditionally publishes the startup-selected id,
 not readiness. The identity is contract-relevant and inferable from behaviour;
@@ -29,7 +41,7 @@ contiguity settings are tuning an attacker would otherwise have to guess and
 are not published here. This is not a secrecy claim: the planned per-rule
 metrics offer a differential channel, recorded below.
 
-**Auth provider:** none, by design (see "Authentication and Authorization").
+**Auth provider:** none by default; one optional runtime bearer token, `FORAGE_API_TOKEN` (see "Authentication and Authorization").
 **Secrets management:** runtime environment variables only; no secret store, no build-time secrets.
 **Encryption:** outbound fetches use TLS with `ssl.create_default_context()` verification, preserved even when the connection is IP-pinned; inbound HTTP on 8020 is plaintext and must stay on a private network. Whether the Valkey and SearXNG links are TLS-protected is not stated anywhere in the repo (see "Known Limitations and Open Questions").
 
@@ -52,11 +64,13 @@ The vulnerability-disclosure policy, supported versions, and the in-scope list l
 
 ## Authentication and Authorization
 
-### There is none, by design
+### One optional bearer token, off by default
 
-`retrieval_app.py` contains no auth dependency, API-key scheme, bearer check, CORS middleware, or trusted-host filter (a grep for `Depends|APIKey|CORSMiddleware|Authorization|HTTPBearer|OAuth2|allow_origins|TrustedHost` returns zero hits). The only two middlewares, `DocumentSizeLimitMiddleware` and `ExtractionAdmissionMiddleware`, gate on `scope["path"] == "/extract"` and enforce resource bounds, not identity. The FastAPI app is constructed with default `docs_url`, `redoc_url`, and `openapi_url`, so the interactive documentation is exactly as reachable as the routes it documents; there is no configuration switch to turn it off because "turning the contract off is not a substitute for a private network" (`docs/configuration.md`). No security headers (HSTS, CSP, X-Frame-Options) and no CORS policy are configured, and none are expected for a JSON API on a private network.
+There is exactly one credential: `FORAGE_API_TOKEN`, a runtime-only shared secret (never a build argument, never logged; see `docs/configuration.md` "credential handling"). **Unset, the default, there is no authentication on any route** and behaviour is the private-network-only posture. Set, `pipeline/auth.py` `verify_bearer` guards every path except `GET /health` (exempt because the container healthcheck sends no headers); `/health.auth_required` reports whether a token is in force. It is one secret with no per-caller identity, travels in the clear over plain HTTP, and is defence in depth, not a reason to publish the port. The same token is intended to guard the MCP HTTP transport (T4.2).
 
-`kit_tools/AGENT_README.md` makes this a standing rule: do not add half-measures that read as auth without being it. `docs/configuration.md` gives the reasoning: a partial auth layer would invite exactly the "it's protected" assumption that a private network makes unnecessary.
+The only two other middlewares, `DocumentSizeLimitMiddleware` and `ExtractionAdmissionMiddleware`, gate on `scope["path"] == "/extract"` and enforce resource bounds, not identity. The FastAPI app is constructed with default `docs_url`, `redoc_url`, and `openapi_url`, so the interactive documentation is exactly as reachable as the routes it documents (token-guarded when a token is set); there is no switch to turn it off because "turning the contract off is not a substitute for a private network" (`docs/configuration.md`). No security headers (HSTS, CSP, X-Frame-Options) and no CORS policy are configured, and none are expected for a JSON API on a private network.
+
+`kit_tools/AGENT_README.md` keeps the standing rule: do not add half-measures that read as auth without being it. Per-caller identities or scopes terminate in front of Forage.
 
 ### The control that replaces it: network placement
 
@@ -71,7 +85,7 @@ Anyone who can reach the port is, by design, able to use Forage as a request pro
 
 ### If Forage must ever be exposed
 
-Terminate authentication *in front of* Forage, in a reverse proxy, a service mesh, or the consumer itself, and keep Forage's own port private (`docs/configuration.md` "Deployment posture"). Do not add it inside the service.
+Terminate per-caller authentication *in front of* Forage, in a reverse proxy, a service mesh, or the consumer itself, and keep Forage's own port private (`docs/configuration.md` "Deployment posture"). The single optional token is not that: do not grow it into identities or scopes inside the service.
 
 ### Reporting a vulnerability
 
@@ -715,7 +729,7 @@ These are recorded in the repo with a source and a reason; they are decisions, n
 
 | Item | Source |
 |---|---|
-| No authentication on any endpoint, including `/docs`, `/redoc`, `/openapi.json` | root `SECURITY.md`; `docs/configuration.md` |
+| With `FORAGE_API_TOKEN` unset (the default) no endpoint is authenticated, including `/docs`, `/redoc`, `/openapi.json`; `/health` is open even when it is set | root `SECURITY.md`; `docs/configuration.md` |
 | Forage is a request proxy for anyone who can reach the port | root `SECURITY.md` |
 | Private-IP echo in the `/retrieve` refusal `reason` (DNS oracle) | root `SECURITY.md`; `contract/GOVERNANCE.md` ruling (d) |
 | Over-sized `/extract` upload answers 400, not the documented 413 | `contract/GOVERNANCE.md` ruling (a2); `kit_tools/docs/GOTCHAS.md` |
@@ -793,4 +807,5 @@ For PRs that touch fetching, parsing, the contract, startup, or the image. `.git
 - [ ] `/health` still reports `degraded` with the right `degraded_reasons` for every new failure mode; nothing new makes a missing model or cache look healthy (CLAUDE.md invariant 5).
 - [ ] New tests mock at the seam and pass under the `pytest-socket` guard; no network in the suite.
 - [ ] No new dependency without re-locking through the three torch sources; `uv.lock` committed and `uv run python -m scripts.check_lock_cuda_scope` clean.
-- [ ] Nothing that reads as authentication was added (`kit_tools/AGENT_README.md`).
+- [ ] Nothing beyond the one optional `FORAGE_API_TOKEN` that reads as authentication was added (`kit_tools/AGENT_README.md`).
+- [ ] No request field can loosen operator policy: a caller narrows only (`pipeline/policy_core.py`).

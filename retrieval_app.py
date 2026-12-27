@@ -7,17 +7,18 @@ No direct database access. Communicates with core via internal API only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypedDict, cast, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
 import yaml
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -47,6 +48,7 @@ from models import (
     SearchResponse,
 )
 from pipeline import contract
+from pipeline.auth import verify_bearer
 from pipeline.config_bounds import bounded_float, bounded_int
 from pipeline.config_overlay import merge_config_overlay, read_overlay_file
 from pipeline.contract import (
@@ -59,7 +61,9 @@ from pipeline.contract import (
     POLICY_DOMAIN_LIST_TOO_LARGE,
     POLICY_EXCLUDED_ALL_PROVIDERS,
     ROUTE_DISABLED_REASON,
+    UNAUTHORIZED_REASON,
     Admission413ErrorCode,
+    Auth401ErrorCode,
     DegradedReason,
     Extract422ErrorCode,
     Pipeline422ErrorCode,
@@ -90,6 +94,14 @@ from pipeline.orchestrator import (
     run_search_pipeline,
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
+from pipeline.policy_config import operator_policy_from_config
+from pipeline.policy_core import (
+    IGNORED_TOKENS,
+    ROUTES,
+    OperatorPolicy,
+    RequestPolicyInputs,
+    resolve,
+)
 from pipeline.retrieve_limits import (
     FetchTransportState,
     RetrieveConfigurationError,
@@ -152,6 +164,8 @@ SEARXNG_URL = os.environ.get("SEARXNG_URL", DEFAULT_SEARXNG_URL)
 # name cannot appear in one place and not the others.
 CacheBackend = Literal["valkey", "memory"]
 CACHE_HMAC_KEY_ENV_VAR = "FORAGE_CACHE_HMAC_KEY"
+API_TOKEN_ENV_VAR = "FORAGE_API_TOKEN"
+_API_TOKEN_MIN_BYTES = 32
 
 # Break-glass capability override. ``FORAGE_BREAK_GLASS_ADVERTISE_SANITIZATION``
 # is the current name — deliberately self-describing, so nobody arms it thinking
@@ -312,6 +326,52 @@ def _resolve_cache_hmac_key() -> bytes | None:
         )
         raise CacheConfigurationError(f"{CACHE_HMAC_KEY_ENV_VAR} is too short")
     return encoded
+
+
+class ApiTokenConfigurationError(ValueError):
+    """Raised when ``FORAGE_API_TOKEN`` is set to a value that cannot be a token."""
+
+
+def _resolve_api_token_digest() -> bytes | None:
+    """Resolve the optional runtime bearer token once at boot.
+
+    Returns the SHA-256 digest of the token, or ``None`` when auth is off. The
+    raw token is never returned and never kept: the lifespan stores only the
+    digest. Same shape rules as :func:`_resolve_cache_hmac_key` — strip only
+    space, tab and newline; a blank value is absent; printable ASCII without
+    interior whitespace or control characters; at least 32 UTF-8 bytes (a
+    length floor, not an entropy check). A refusal logs a closed token naming
+    the variable and raises; neither the log line nor the exception carries
+    the value.
+    """
+    raw = os.environ.get(API_TOKEN_ENV_VAR)
+    if raw is None:
+        return None
+    token = raw.strip(" \t\n")
+    if not token:
+        return None
+    if any(not "!" <= char <= "~" for char in token):
+        logger.warning(
+            "api_token_invalid — %s must be printable ASCII without "
+            "interior whitespace or control characters",
+            API_TOKEN_ENV_VAR,
+        )
+        raise ApiTokenConfigurationError(f"{API_TOKEN_ENV_VAR} is malformed")
+    encoded = token.encode("ascii")
+    if len(encoded) < _API_TOKEN_MIN_BYTES:
+        logger.warning(
+            "api_token_too_short — %s must contain at least %d bytes",
+            API_TOKEN_ENV_VAR,
+            _API_TOKEN_MIN_BYTES,
+        )
+        raise ApiTokenConfigurationError(f"{API_TOKEN_ENV_VAR} is too short")
+    return hashlib.sha256(encoded).digest()
+
+
+def _resolved_auth_required(state: State) -> bool:
+    """Read the boot verdict, defaulting to auth off without a lifespan."""
+    required: bool = getattr(state, "auth_required", False)
+    return required
 
 
 def _configured_cache_backend() -> CacheBackend:
@@ -512,6 +572,16 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "retrieve.max_queued_fetch_bytes",
         "retrieve.html_worker_threshold_bytes",
         "retrieve.fetch_transport",
+        "policy",
+        "policy.trusted_domains",
+        "policy.verified_domains",
+        "policy.routes",
+        "policy.routes.retrieve",
+        "policy.routes.retrieve.enforcement",
+        "policy.routes.search",
+        "policy.routes.search.enforcement",
+        "policy.routes.extract",
+        "policy.routes.extract.enforcement",
     }
 )
 
@@ -716,6 +786,27 @@ class HealthResponse(BaseModel):
             "validated against on the way out — so a reason added to the "
             "handler without being added to the alias fails response "
             "validation loudly instead of reaching a consumer unannounced."
+        ),
+    )
+    signals_only_routes: list[Literal["retrieve", "search", "extract"]] = Field(
+        default=[],
+        description=(
+            "Routes the operator has set to `signals_only` enforcement, in "
+            "`retrieve`, `search`, `extract` order; empty by default. An "
+            "operator choice made visible, not a fault: it is never a "
+            "`degraded_reasons` entry and does not move `status`. A request's "
+            "`require_enforcement: true` narrows a listed route back to "
+            "`enforce`. Added in contract 1.9.0."
+        ),
+    )
+    auth_required: bool = Field(
+        default=False,
+        description=(
+            "Whether this start resolved a runtime bearer token from "
+            "FORAGE_API_TOKEN, so that every route except /health requires "
+            "it. False when the variable was unset or blank. Decided once at "
+            "boot; the token itself is never published. Added in contract "
+            "1.9.0."
         ),
     )
 
@@ -944,9 +1035,12 @@ class RetrieveMetricsResponse(BaseModel):
     policy_suffix_trusted_skip: int = Field(
         description=(
             "Uncached retrievals resolving to trusted or verified through a "
-            "leading-dot entry. Covers both the trusted classifier skip and "
-            "the verified exemption when classification is unavailable, even "
-            "if classification is available on this request. Exact matches "
+            "leading-dot entry of the operator's own `policy` lists; a "
+            "request's entries are never granted and are counted on "
+            "`policy.ignored.trusted_not_granted` / `verified_not_granted` "
+            "instead. Covers both the trusted classifier skip and the "
+            "verified exemption when classification is unavailable, even if "
+            "classification is available on this request. Exact matches "
             "through bare entries do not increment it."
         )
     )
@@ -1119,7 +1213,85 @@ class ModelMetricsResponse(BaseModel):
     )
 
 
-# ``extra="forbid"`` on all six metrics models is a choice about failure mode,
+class PolicyIgnoredMetricsResponse(BaseModel):
+    """``policy.ignored``: one counter per ``ignored_policy_inputs`` token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fail_closed_floor: int = Field(
+        description=(
+            "Requests (`/retrieve` fresh and cache hit, `/search`) whose "
+            "`promptguard_fail_closed: false` was ignored because the operator "
+            "floor is on. One increment per request."
+        )
+    )
+    threshold_ceiling: int = Field(
+        description=(
+            "Requests (`/retrieve` fresh and cache hit, `/search`) whose "
+            "`promptguard_threshold` was clamped to the operator ceiling. One "
+            "increment per request."
+        )
+    )
+    trusted_not_granted: int = Field(
+        description=(
+            "`/retrieve` requests (fresh and cache hit) whose `trusted_domains` "
+            "matched no operator grant. One increment per request, not per "
+            "entry. `/search` and `/extract` never move it."
+        )
+    )
+    verified_not_granted: int = Field(
+        description=(
+            "`/retrieve` requests (fresh and cache hit) whose `verified_domains` "
+            "matched no operator grant. One increment per request, not per "
+            "entry. `/search` and `/extract` never move it."
+        )
+    )
+
+
+class PolicyServedFlaggedMetricsResponse(BaseModel):
+    """``policy.served_flagged``: flagged results served under signals-only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    retrieve: int = Field(
+        description=(
+            "`/retrieve` responses served with `quarantine_waived: true` — one "
+            "per request. Cache hits never move it: a waived body is never cached."
+        )
+    )
+    search: int = Field(
+        description=(
+            "`/search` results kept and marked with `blocked_reason` — the sum "
+            "of each served response's `flagged_results`."
+        )
+    )
+    extract: int = Field(
+        description="`/extract` responses served with `quarantine_waived: true`."
+    )
+
+
+class PolicyMetricsResponse(BaseModel):
+    """The ``policy`` section: ignored widening attempts, served-flagged counts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ignored: PolicyIgnoredMetricsResponse = Field(
+        description=(
+            "Per-token counts of request values the resolved policy ignored; "
+            "the tokens are those of `ignored_policy_inputs`. Counted on served "
+            "200s only, beside the stamped field."
+        )
+    )
+    served_flagged: PolicyServedFlaggedMetricsResponse = Field(
+        description=(
+            "Flagged results served instead of withheld under a signals-only "
+            "route, one counter per route. Always 0 while every route enforces. "
+            "Added in contract 1.9.0."
+        )
+    )
+
+
+# ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
 # FastAPI validates a handler's return against its response model, and a
@@ -1134,11 +1306,11 @@ class ModelMetricsResponse(BaseModel):
 class MetricsResponse(BaseModel):
     """Response body for ``GET /metrics``.
 
-    Unauthenticated, like every Forage endpoint (``docs/configuration.md``,
-    "Deployment posture"). The counters are content-free by construction — no
-    URL, query, filename or document text reaches any of them — but they do
-    describe traffic volume and failure rates, so they are part of what network
-    placement protects.
+    Guarded by the optional bearer token (off by default), like every route but
+    ``/health`` (``docs/configuration.md``, "Deployment posture"). The counters
+    are content-free by construction — no URL, query, filename or document text
+    reaches any of them — but they do describe traffic volume and failure rates,
+    so they are part of what network placement protects.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1154,6 +1326,7 @@ class MetricsResponse(BaseModel):
     retrieve: RetrieveMetricsResponse
     cache: CacheMetricsResponse
     model: ModelMetricsResponse
+    policy: PolicyMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -1227,6 +1400,21 @@ class Pipeline422ErrorResponse(BaseModel):
     )
     request_id: str = Field(
         description="Sidecar-generated id for correlating logs with this refusal."
+    )
+
+
+class Unauthorized401Response(BaseModel):
+    """The 401 refusal of a request without the configured bearer token.
+
+    :class:`BearerAuthMiddleware` refuses before any body is read or handler
+    runs, so there is no ``request_id``. Carries ``WWW-Authenticate: Bearer``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    error: Auth401ErrorCode = Field(description="Always 'unauthorized' at this status.")
+    reason: str = Field(
+        description="Fixed, content-free message; never echoes what was presented."
     )
 
 
@@ -1372,7 +1560,15 @@ _ROUTE_LOC_ALLOWLIST: dict[str, frozenset[str]] = {
     "/search": frozenset(SearchRequest.model_fields),
     "/retrieve": frozenset(RetrieveRequest.model_fields),
     "/extract": frozenset(
-        {"file", "filename", "mime_hint", "extract_mode", "request_id", "timeout_s"}
+        {
+            "file",
+            "filename",
+            "mime_hint",
+            "extract_mode",
+            "request_id",
+            "timeout_s",
+            "require_enforcement",
+        }
     ),
 }
 _FRAMEWORK_LOC_SEGMENTS = frozenset({"body", "query", "path", "header"})
@@ -1508,6 +1704,32 @@ class RetrieveMetrics:
             state if state in _PROMPTGUARD_STATES else contract.METRICS_OTHER_BUCKET
         )
         self.promptguard_state[state_key] = self.promptguard_state.get(state_key, 0) + 1
+
+
+class PolicyMetrics:
+    """``policy.ignored`` counters, one per :data:`IGNORED_TOKENS` entry, and
+    ``policy.served_flagged``, one per route.
+
+    :meth:`record_ignored` moves at the point a route stamps
+    ``ignored_policy_inputs`` on a 200, so the counts and the field agree;
+    :meth:`record_served_flagged` moves where a waived response or kept result
+    is served.
+    """
+
+    def __init__(self) -> None:
+        self.ignored: dict[str, int] = dict.fromkeys(IGNORED_TOKENS, 0)
+        self.served_flagged: dict[str, int] = dict.fromkeys(ROUTES, 0)
+
+    def record_served_flagged(self, route: str, count: int = 1) -> None:
+        """Count flagged results a signals-only ``route`` served, never below 0."""
+        if route in self.served_flagged and count > 0:
+            self.served_flagged[route] += count
+
+    def record_ignored(self, tokens: Sequence[str]) -> None:
+        """Count one request: each distinct token once, unknown tokens never."""
+        for token in set(tokens):
+            if token in self.ignored:
+                self.ignored[token] += 1
 
 
 class ExtractionAdmissionController:
@@ -1689,6 +1911,60 @@ def _warn_if_envelope_memory_rule_unmet(
             backend,
             cache_term_bytes,
         )
+
+
+def _route_path(scope: Scope) -> str:
+    """Return the request path with ``root_path`` stripped, as routing sees it."""
+    path: str = scope["path"]
+    root_path: str = scope.get("root_path", "")
+    if not root_path or not path.startswith(root_path):
+        return path
+    if path == root_path:
+        return ""
+    if path[len(root_path)] == "/":
+        return path[len(root_path) :]
+    return path
+
+
+class BearerAuthMiddleware:
+    """Require the bearer token on everything but ``/health``, when one is set.
+
+    Added last, so it runs first: an unauthenticated upload is refused before
+    it is read, size-checked or admitted.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass an authorized (or unguarded) request on; refuse the rest."""
+        if scope["type"] == "lifespan":
+            await self._app(scope, receive, send)
+            return
+        # Without an app there is no boot verdict to read, so refuse.
+        state: State | None = getattr(scope.get("app"), "state", None)
+        if state is not None and not _resolved_auth_required(state):
+            await self._app(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        digest: bytes | None = getattr(state, "api_token_digest", None)
+        if _route_path(scope) == "/health" or (
+            digest is not None and verify_bearer(scope["headers"], digest)
+        ):
+            await self._app(scope, receive, send)
+            return
+        response = JSONResponse(
+            status_code=401,
+            content=Unauthorized401Response(
+                # A literal for the raise-site sweep, as in the 404 above.
+                error="unauthorized",
+                reason=UNAUTHORIZED_REASON,
+            ).model_dump(),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        await response(scope, receive, send)
 
 
 class DocumentSizeLimitMiddleware:
@@ -1936,6 +2212,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
     app.state.config = published_config
     app.state.promptguard_threshold_default = promptguard_threshold_from_config(config)
+    app.state.promptguard_threshold_valid = promptguard_threshold_is_valid(config)
     app.state.promptguard_settings = promptguard_settings_from_config(config)
     logger.info(
         "promptguard_threshold_resolved — value=%s",
@@ -1992,6 +2269,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             len(cast(list[object], user_agents)),
         )
     app.state.retrieve_settings = retrieve_settings
+    # The operator's policy is worked out once, here; the routes read it through
+    # `resolve`. Refuses boot on a bad
+    # `policy:` block or a ceiling below the threshold.
+    app.state.operator_policy = operator_policy_from_config(
+        config,
+        threshold=app.state.promptguard_threshold_default,
+        fail_closed_floor=retrieve_settings.promptguard_fail_closed_floor,
+        explicit_ceiling=(
+            retrieve_settings.promptguard_threshold_ceiling
+            if "promptguard_threshold_ceiling" in config
+            else None
+        ),
+        seed_blocklist=published_config["seed_blocklist"],
+        max_bytes=policy_domain_entries_max_bytes,
+    )
     app.state.search_targets = search_targets_from_config(config)
     # The spool directory is checked once here so a planted symlink, a foreign
     # owner or a group/other bit refuses the boot, under the same closed
@@ -2017,6 +2309,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     app.state.search_metrics = SearchMetrics()
     app.state.retrieve_metrics = RetrieveMetrics()
+    app.state.policy_metrics = PolicyMetrics()
     app.state.retrieve_admission = ExtractionAdmissionController.from_retrieve_settings(
         retrieve_settings,
         app.state.retrieve_metrics,
@@ -2032,6 +2325,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         CONTRACT_VERSION,
     )
     _warn_if_break_glass_advertisement_enabled()
+
+    # The runtime bearer token is read here, once. Only its SHA-256 digest is
+    # kept; the middleware and `/health` both read these two attributes, so
+    # they cannot disagree about whether auth is on.
+    api_token_digest = _resolve_api_token_digest()
+    app.state.api_token_digest = api_token_digest
+    app.state.auth_required = api_token_digest is not None
 
     # Resolved unconditionally, on the same posture as
     # `cache_settings_from_config` below: whether or not "brave" is in the
@@ -2180,22 +2480,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 # The served description. Whatever reads the contract — Swagger UI, a codegen
 # run, a consumer opening `contract/openapi.yaml` — meets the deployment
-# posture before it meets a route, because there is no authentication layer
-# further in to discover. `docs/configuration.md` is the long form.
+# posture before it meets a route, because the optional token is the only
+# authentication layer further in to discover. `docs/configuration.md` is the long form.
 _APP_DESCRIPTION = (
     "Forage fetches, sanitizes and caches web content for an AI agent: it "
-    "reports what it found and how confident it is, and its consumer owns "
-    "every trust decision.\n\n"
-    "**Forage ships no authentication.** Every endpoint below — and "
-    "`/docs`, `/redoc` and `/openapi.json` with them — is unauthenticated by "
-    "design. There is no API key, no bearer token, no allowlist and no rate "
-    "limit, so **network placement is the access control**: run Forage only "
+    "reports what it found and how confident it is. The operator sets "
+    "policy and a caller may only narrow it.\n\n"
+    "**Authentication is an optional bearer token (off by default).** When "
+    "`FORAGE_API_TOKEN` is set, every endpoint below except `/health` — and "
+    "`/docs`, `/redoc` and `/openapi.json` with them — answers 401 unless the "
+    "HTTP `authorization` header is `Bearer <token>`. There is no allowlist and "
+    "no rate limit, "
+    "so **network placement is the primary access control**: run Forage only "
     "on a private network and never publish its port to an untrusted segment. "
-    "Anyone who can reach it can make it fetch arbitrary URLs on your behalf "
-    "and can read every counter `/metrics` exposes.\n\n"
-    "Forage is not a trust boundary. A `healthy` Forage is not a promise that "
-    "the content it returned is safe. See `docs/configuration.md`, "
-    '"Deployment posture".'
+    "Without a token, anyone who can reach it can make it fetch arbitrary URLs "
+    "on your behalf and can read every counter `/metrics` exposes.\n\n"
+    "Network controls (SSRF, DNS-rebinding and domain policy) are guarantees; "
+    "content controls are detection. Injection screening quarantines or omits "
+    "what it flags by default, but it is known to miss, and a `healthy` "
+    "Forage is not a promise that the content it returned is safe. See "
+    '`docs/configuration.md`, "Deployment posture".'
 )
 
 # `version` is the wire contract's version, not the package's: consumers
@@ -2223,6 +2527,15 @@ app.state.fetch_transport_state = FetchTransportState(
 # The search handler also supports transports that never fire lifespan events.
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
+app.state.promptguard_threshold_valid = True
+# The lifespan-free fallback enforces too: the floor and ceiling come from the
+# same settings the config-free boot uses, not from `OperatorPolicy`'s bare
+# dataclass defaults.
+app.state.operator_policy = OperatorPolicy(
+    fail_closed_floor=app.state.retrieve_settings.promptguard_fail_closed_floor,
+    threshold=app.state.promptguard_threshold_default,
+    threshold_ceiling=app.state.promptguard_threshold_default,
+)
 app.state.promptguard_settings = PromptGuardSettings()
 app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
 app.state.extraction_metrics = ExtractionMetrics()
@@ -2232,6 +2545,7 @@ app.state.extraction_admission = ExtractionAdmissionController(
 )
 app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
+app.state.policy_metrics = PolicyMetrics()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.
@@ -2256,8 +2570,13 @@ app.state.classification_semaphore = asyncio.Semaphore(
 )
 app.state.cache_metrics = CacheMetrics()
 app.state.cache_signing_active = False
+# Lifespan-free fallbacks: auth off, no digest.
+app.state.api_token_digest = None
+app.state.auth_required = False
 app.add_middleware(DocumentSizeLimitMiddleware)
 app.add_middleware(ExtractionAdmissionMiddleware)
+# Last added is outermost: authentication runs before the two above.
+app.add_middleware(BearerAuthMiddleware)
 
 
 # -- Error handler --
@@ -2348,11 +2667,21 @@ async def pipeline_error_handler(
 # -- Routes --
 #
 # The ``responses=`` declarations below name exactly the route/status pairs
-# that emit an error body today, and no others. ``/health`` and ``/metrics``
-# get none: both only ever answer 200 — ``/health`` reports degradation in its
-# body by design (see :class:`HealthResponse`), and neither takes a request
-# body that could fail validation. The 404/413/429/503 declarations sit on
-# ``/extract`` alone because both middlewares gate on ``path == "/extract"``.
+# that emit an error body, and no others. ``/health`` gets none: it only ever
+# answers 200, reporting degradation in its body by design (see
+# :class:`HealthResponse`). The 401 sits on every other route, and is emitted
+# only when ``FORAGE_API_TOKEN`` is set (GOVERNANCE ruling (p)); it is
+# ``/metrics``'s only error. The 404/413/429/503 declarations sit on
+# ``/extract`` alone because those two middlewares gate on ``path == "/extract"``.
+
+_AUTH_401_RESPONSE: dict[str, Any] = {
+    "model": Unauthorized401Response,
+    "description": (
+        "FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer "
+        "<token>' in a single HTTP authorization header. Never returned when no "
+        "token is configured; /health auth_required says which."
+    ),
+}
 
 _PIPELINE_422_DESCRIPTION = (
     "Pipeline refusal (coded body) or request validation failure "
@@ -2420,6 +2749,7 @@ async def health(request: Request) -> HealthResponse:
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state
     )
+    operator_policy: OperatorPolicy = request.app.state.operator_policy
     return HealthResponse(
         status="degraded" if degraded_reasons else "healthy",
         promptguard_loaded=classifier_loaded,
@@ -2437,12 +2767,22 @@ async def health(request: Request) -> HealthResponse:
             provider.name for provider in _resolved_search_providers(request.app.state)
         ],
         degraded_reasons=degraded_reasons,
+        auth_required=_resolved_auth_required(request.app.state),
+        signals_only_routes=[
+            route
+            for route in ROUTES
+            if operator_policy.route_enforcement.get(route) == "signals_only"
+        ],
     )
 
 
-@app.get("/metrics", response_model=MetricsResponse)
+@app.get(
+    "/metrics",
+    response_model=MetricsResponse,
+    responses={401: _AUTH_401_RESPONSE},
+)
 async def metrics(request: Request) -> dict[str, Any]:
-    """Expose internal extraction, search, retrieve, cache, and model counters.
+    """Expose internal extraction, search, retrieve, cache, model and policy counters.
 
     The handler still builds the body as a dict and lets
     :class:`MetricsResponse` validate it on the way out — that ordering is the
@@ -2455,6 +2795,7 @@ async def metrics(request: Request) -> dict[str, Any]:
     retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
     cache_metrics: CacheMetrics = request.app.state.cache_metrics
     model_metrics: ModelMetrics = request.app.state.model_metrics
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
     device = _device_snapshot(getattr(request.app.state, "classifier", None))
     return {
         "contract_version": CONTRACT_VERSION,
@@ -2557,6 +2898,12 @@ async def metrics(request: Request) -> dict[str, Any]:
                 else None
             ),
         },
+        # Widening attempts the resolver ignored, one counter per
+        # `ignored_policy_inputs` token (contract 1.9.0).
+        "policy": {
+            "ignored": dict(policy_metrics.ignored),
+            "served_flagged": dict(policy_metrics.served_flagged),
+        },
     }
 
 
@@ -2582,33 +2929,24 @@ def promptguard_threshold_from_config(config: dict[str, Any]) -> float:
         return 0.85
 
 
-class _PromptGuardPolicyUpdates(TypedDict):
-    promptguard_fail_closed: bool
-    promptguard_threshold: float
+def promptguard_threshold_is_valid(config: dict[str, Any]) -> bool:
+    """Whether the raw configured threshold is a number in ``[0, 1]``.
 
-
-def _promptguard_policy_updates(
-    body: RetrieveRequest | SearchRequest,
-    settings: RetrieveSettings,
-    threshold_default: float,
-) -> _PromptGuardPolicyUpdates:
-    threshold = body.promptguard_threshold
-    if threshold is None:
-        threshold = threshold_default
-    updates: _PromptGuardPolicyUpdates = {
-        "promptguard_fail_closed": (
-            body.promptguard_fail_closed or settings.promptguard_fail_closed_floor
-        ),
-        "promptguard_threshold": min(threshold, settings.promptguard_threshold_ceiling),
-    }
-    assert updates.keys() <= type(body).model_fields.keys()
-    return updates
+    Computed once at boot. `/extract` refuses per request when it is false
+    rather than running at the 0.85 the fetch routes fall back to.
+    """
+    try:
+        threshold = float(config.get("promptguard_threshold", 0.85))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return 0.0 <= threshold <= 1.0
 
 
 @app.post(
     "/retrieve",
     response_model=RetrievedContent,
     responses={
+        401: _AUTH_401_RESPONSE,
         422: {
             "model": Pipeline422ErrorResponse | HTTPValidationError,
             "description": _PIPELINE_422_DESCRIPTION,
@@ -2624,12 +2962,14 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     chunks, per result `content_kind` — from the configured provider chain,
     every result sanitized, never cached.
 
-    Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
-    and `verified_domains`; only `/search` honours `allow_paid_fallback`,
+    Only `/retrieve` honours `cache_ttl_hours` and `extract_mode`, and accepts
+    `trusted_domains` and `verified_domains` only to compare them with operator
+    policy (they never grant trust); only `/search` honours `allow_paid_fallback`,
     `num_results` and `providers` and scans every result at trust tier `standard`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
     retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
@@ -2644,10 +2984,10 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
                 reason=POLICY_DOMAIN_LIST_TOO_LARGE,
                 request_id=uuid.uuid4().hex,
             )
-        trusted_domains, trusted_dropped = normalize_domain_entries(
+        requested_trusted, trusted_dropped = normalize_domain_entries(
             body.trusted_domains, denylist=False, budget_bytes=budget
         )
-        verified_domains, verified_dropped = normalize_domain_entries(
+        requested_verified, verified_dropped = normalize_domain_entries(
             body.verified_domains, denylist=False, budget_bytes=budget
         )
         blocked_domains, blocked_dropped = normalize_domain_entries(
@@ -2656,16 +2996,17 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
         retrieve_metrics.policy_invalid_domain_entry += (
             trusted_dropped + verified_dropped + blocked_dropped
         )
-        policy = _promptguard_policy_updates(
-            body, retrieve_settings, request.app.state.promptguard_threshold_default
-        )
-        body = body.model_copy(
-            update={
-                **policy,
-                "trusted_domains": trusted_domains,
-                "verified_domains": verified_domains,
-                "blocked_domains": blocked_domains,
-            }
+        policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                trusted_domains=requested_trusted,
+                verified_domains=requested_verified,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="retrieve",
         )
         content = await run_retrieve_pipeline(
             body,
@@ -2673,7 +3014,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
             classifier=request.app.state.classifier,
             config=request.app.state.config,
             sanitizer_revision=_resolved_sanitizer_revision(request.app.state),
-            promptguard_threshold=policy["promptguard_threshold"],
+            policy=policy,
             promptguard_settings=request.app.state.promptguard_settings,
             settings=retrieve_settings,
             retrieve_metrics=retrieve_metrics,
@@ -2687,10 +3028,16 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
             retrieve_metrics.promptguard_budget_refusals += 1
         raise
     retrieve_metrics.record_content(content)
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    if content.quarantine_waived:
+        policy_metrics.record_served_flagged("retrieve")
     return content.model_copy(
         update={
-            "effective_promptguard_fail_closed": policy["promptguard_fail_closed"],
-            "effective_promptguard_threshold": policy["promptguard_threshold"],
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
         }
     )
 
@@ -2699,6 +3046,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     "/extract",
     response_model=ExtractedContent,
     responses={
+        401: _AUTH_401_RESPONSE,
         400: {
             "model": DetailResponse,
             "description": (
@@ -2761,11 +3109,12 @@ async def extract(
     extract_mode: Annotated[Literal["summary", "full"], Form()] = "full",
     request_id: Annotated[str | None, Form()] = None,
     timeout_s: Annotated[float | None, Form(gt=0)] = None,
+    require_enforcement: Annotated[bool, Form()] = False,
 ) -> ExtractedContent | JSONResponse:
     """Extract an internal-network upload with fixed untrusted fail-closed policy.
 
-    This endpoint is unauthenticated — like every other Forage route — so
-    network placement is its only access control: keep the service on a
+    This endpoint is guarded only by the optional bearer token (off by default),
+    so network placement is its primary access control: keep the service on a
     private network and never publish port 8020 to an untrusted one (see
     ``docs/configuration.md``, "Deployment posture"). Filename and MIME hint
     are display-only metadata; downstream consumers must never use them as
@@ -2793,20 +3142,19 @@ async def extract(
             mime_hint=mime_hint,
             request_id=request_id,
         )
-        try:
-            threshold = float(
-                request.app.state.config.get("promptguard_threshold", 0.85)
-            )
-        except (TypeError, ValueError) as exc:
-            raise UnsupportedFormatError(
-                "Sidecar promptguard_threshold configuration is invalid",
-                safe_request_id,
-            ) from exc
-        if not 0.0 <= threshold <= 1.0:
+        if not request.app.state.promptguard_threshold_valid:
             raise UnsupportedFormatError(
                 "Sidecar promptguard_threshold configuration is invalid",
                 safe_request_id,
             )
+        # An upload sends no policy inputs, so this is the operator's own
+        # threshold. UNTRUSTED and fail-closed are fixed in the pipeline.
+        extract_policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(require_enforcement=require_enforcement),
+            route="extract",
+        )
+        threshold = extract_policy.threshold
         spool = await _spool_upload(file, max_bytes=settings.max_input_bytes)
         size = spool.size
         result = await run_extract_pipeline_from_file(
@@ -2826,6 +3174,7 @@ async def extract(
             ),
             settings=settings,
             classification_semaphore=request.app.state.classification_semaphore,
+            enforcement=extract_policy.enforcement,
         )
         content_type = result.content_type
         verdict = "injection_detected" if result.injection_detected else "success"
@@ -2841,7 +3190,9 @@ async def extract(
                 "duration": round(time.monotonic() - started_at, 3),
             },
         )
-        return result
+        if result.quarantine_waived:
+            request.app.state.policy_metrics.record_served_flagged("extract")
+        return result.model_copy(update={"enforcement": extract_policy.enforcement})
     except PipelineError as exc:
         request.app.state.extraction_metrics.record_verdict(exc.error)
         logger.info(
@@ -2865,6 +3216,7 @@ async def extract(
     "/search",
     response_model=SearchResponse,
     responses={
+        401: _AUTH_401_RESPONSE,
         422: {
             "model": Pipeline422ErrorResponse | HTTPValidationError,
             "description": _PIPELINE_422_DESCRIPTION,
@@ -2882,21 +3234,18 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
 
     Only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
     and scans every result at trust tier `standard`; only `/retrieve` honours
-    `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`.
-    Shared by both routes: `blocked_domains`, `promptguard_threshold` and
-    `promptguard_fail_closed`. On both routes, an omitted or null threshold
-    uses the validated `config.yaml` default (shipped as 0.85), then
+    `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
+    `verified_domains` only to compare them with operator policy (they never
+    grant trust).
+    Shared by both routes: `blocked_domains`, `promptguard_threshold`,
+    `promptguard_fail_closed` and `require_enforcement`. On both routes, an
+    omitted or null threshold uses the validated `config.yaml` default
+    (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
     search_metrics: SearchMetrics = request.app.state.search_metrics
     search_metrics.requests += 1
     search_targets: SearchTargets = request.app.state.search_targets
-    policy = _promptguard_policy_updates(
-        body,
-        request.app.state.retrieve_settings,
-        request.app.state.promptguard_threshold_default,
-    )
-    body = body.model_copy(update=policy)
     configured_chain = _resolved_search_providers(request.app.state)
     effective_chain, ignored_count = apply_request_policy(configured_chain, body)
     search_metrics.policy_unknown_provider += ignored_count
@@ -2912,6 +3261,17 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             body.blocked_domains, denylist=True, budget_bytes=None
         )
         search_metrics.policy_invalid_domain_entry += blocked_dropped
+        # `/search` has no trust lists; the operator's do not apply to it.
+        policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="search",
+        )
         # The policy 422 is raised inside the same `try` as the pipeline's
         # own, so one `except` records every `search_unavailable` from the
         # exception's typed `error` — there is no second, string-literal
@@ -2929,7 +3289,7 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             blocked_domains=blocked_domains,
             config=request.app.state.config,
             classifier=request.app.state.classifier,
-            promptguard_threshold=policy["promptguard_threshold"],
+            policy=policy,
             promptguard_settings=request.app.state.promptguard_settings,
             search_metrics=search_metrics,
             classification_semaphore=request.app.state.classification_semaphore,
@@ -2943,9 +3303,14 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
         search_metrics.record_error(exc.error)
         raise
     search_metrics.record_response(response)
+    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    policy_metrics.record_served_flagged("search", response.flagged_results)
     return response.model_copy(
         update={
-            "effective_promptguard_fail_closed": policy["promptguard_fail_closed"],
-            "effective_promptguard_threshold": policy["promptguard_threshold"],
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
         }
     )

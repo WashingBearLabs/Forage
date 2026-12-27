@@ -251,9 +251,16 @@ uv run python contract_smoke.py \
   --base-url http://127.0.0.1:8022 \
   --timeout-seconds 120 \
   --expect-transport httpx
+
+# Token run: the bearer token is enforced (handed over by name, never on argv)
+export FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"
+docker run -d --name forage-smoke-token -p 8023:8020 -e FORAGE_API_TOKEN forage:ci
+uv run python contract_smoke.py --base-url http://127.0.0.1:8023 --expect-auth
+unset FORAGE_API_TOKEN
 ```
 
-The two contract-smoke runs prove both transports boot in the candidate: the default run
+The token run proves the image enforces `FORAGE_API_TOKEN` (`--expect-auth`); the token is off by default, so the other runs set none. The first two
+contract-smoke runs prove both transports boot in the candidate: the default run
 expects `/health.fetch_transport` to be `impersonate`, the second expects `httpx`.
 
 With no `HF_TOKEN` the container must come up **degraded and honest**: `/health` returns 200
@@ -506,7 +513,7 @@ of those bytes. The same file also verifies the checker can fail (a committed
 un-regenerated twin under `tests/fixtures/contract/`), that rendering is byte-stable across
 `PYTHONHASHSEED`s, and that `/extract` is in the document even though the route is off by default.
 
-The anchor (`2736d12ac3065838485cdd275786684d70b8902e03e7f23ed29740b8cccf1252` at HEAD) is
+The anchor (`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7` at HEAD) is
 the trust root every other copy is verified against: `smoke` hashes the in-image copy
 against it, `publish` hashes the Release assets against it, and consumers verify the copy
 they vendor against the anchor *at the same tag*, never against another copy. Whether a

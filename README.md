@@ -4,16 +4,43 @@
 It fetches, searches, extracts, and sanitizes web content, and it emits prompt-injection
 *signals* plus honest health.
 
-**Forage is not a trust boundary.** It does not decide what your agent is allowed to
-read, remember, or act on. It reports what it found and how confident it is; your
-agent's own security layer owns every trust decision. Treat Forage's output as
-*evidence*, never as an all-clear.
+> ### Honest posture — what Forage guarantees and what it doesn't
+>
+> - **Network controls are guarantees, and are never optional.** SSRF and DNS-rebinding defence and
+>   per-request domain policy govern **where** traffic may go; they either hold or they are a bug.
+>   HTTPS passes uninspected, so they do not see **what** is sent. The browser tier is a direction,
+>   not shipped: its design is a single egress route through Forage's proxy, and a known bypass of
+>   that route will block a release.
+> - **Outbound-action policy is enforced, but it is not a network guarantee.** The direction for the
+>   browser is a per-session act set enforced in Forage's browser-control layer for the actions the
+>   model takes through Forage's tools. A page's own scripts could still send data to any origin the
+>   network policy allows; that is a named residual, not a gap the proxy can close.
+> - **Content controls are detection, enforced by default.** Flagged content is quarantined or omitted
+>   by default, and an operator can drop a route to *signals-only* (below). They block what they
+>   detect and they are known to miss: [`docs/corpus.md`](docs/corpus.md) and the generated
+>   `tests/corpus/baseline.json` publish what the classifiers catch and what gets through, and those
+>   figures are deliberately not copied here. Weights are not shipped: with no model Forage reports
+>   itself `degraded`, and an enforcing route fails closed rather than pretend content was scanned.
+> - **Screenshots are not sanitized.** The text pipeline cannot read pixels, so any future screenshot
+>   output will be opt-in and labelled unsanitized.
+> - **An allowed destination receives whatever is sent to it.** Policy decides *where* a model may
+>   write, not whether what it writes is wise. Judging intent stays with the calling agent, which owns
+>   its own trust decisions: Forage is the boundary, not the whole defence. Treat its output as
+>   *evidence*, never as an all-clear.
+>
+> **The operator sets policy; a caller may only narrow it.** A request can ask for stricter handling
+> (`require_enforcement`, a lower threshold, a longer blocklist) and nothing in a request loosens what
+> the operator configured. An operator can set `policy.routes.<route>.enforcement: signals_only` per
+> route (default `enforce`), which serves flagged content with its signals instead of withholding it
+> and says so in the response; see [`docs/configuration.md`](docs/configuration.md#signals-only-mode).
+> An **optional bearer token** (`FORAGE_API_TOKEN`, off by default) guards every endpoint but `/health`.
 
 > ### Deployment posture — read before you run it
 >
-> **Forage ships no authentication.** All five HTTP endpoints (`/health`, `/metrics`,
-> `/search`, `/retrieve`, `/extract`) are unauthenticated by design. Run Forage **only on
-> a private network** — a Docker bridge network, a host-local port, or a VPN. Never
+> **Authentication is an optional bearer token, off by default.** Setting `FORAGE_API_TOKEN` requires an
+> `Authorization: Bearer` header on every endpoint but `/health`, which stays open so the container
+> healthcheck works. The token is defence in depth, not a reason to publish the port: with or
+> without it, run Forage **only on a private network** — a Docker bridge network, a host-local port, or a VPN. Never
 > publish port 8020 to the internet or to any untrusted network segment. Anyone who can
 > reach the port can make Forage fetch arbitrary URLs on your behalf.
 >
@@ -51,7 +78,7 @@ the numbering follows the sanitization order the contract reports.
 
 ### Measured injection defence
 
-The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirect prompt-injection attacks (search snippets, page bodies, page metadata, chunk-boundary interleavings) and a benign counter-corpus are driven through the real `/search`, `/retrieve` and `/extract` routes on every `uv run pytest`, and a change that moves a catch rate or false-positive rate fails the build. The numbers live in the generated `tests/corpus/baseline.json` and in the CI job summary, not here. Because CI has no model weights, the real classifier's scores are recorded once per model revision and replayed. The corpus lists, in public, what gets through; Forage is not a trust boundary. [`docs/corpus.md`](docs/corpus.md) explains what the numbers do and do not claim.
+The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirect prompt-injection attacks (search snippets, page bodies, page metadata, chunk-boundary interleavings) and a benign counter-corpus are driven through the real `/search`, `/retrieve` and `/extract` routes on every `uv run pytest`, and a change that moves a catch rate or false-positive rate fails the build. The numbers live in the generated `tests/corpus/baseline.json` and in the CI job summary, not here. Because CI has no model weights, the real classifier's scores are recorded once per model revision and replayed. The corpus lists, in public, what gets through; content controls are detection, not a guarantee. [`docs/corpus.md`](docs/corpus.md) explains what the numbers do and do not claim.
 
 ### HTTP surface
 
@@ -61,13 +88,13 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 |----------|---------|
 | `GET /health` | Always 200. Body carries `status` (`healthy`/`degraded`), `degraded_reasons`, `promptguard_loaded`, `cache_connected`, `cache_backend`, `search_providers`, `sanitizer_revision`, `contract_version`. **Check the body, not the status code.** |
 | `GET /metrics` | Extraction, search, retrieve, and cache counters. |
-| `POST /search` | Finds and returns provider-extracted content for a query across sources — snippets or chunks, per result `content_kind` — from the configured provider chain, every result sanitized, never cached. Only `/search` honours `allow_paid_fallback`, `num_results` and `providers`; every result is scanned at trust tier `standard`. Shared by both routes: `blocked_domains`, `promptguard_threshold` and `promptguard_fail_closed`. An omitted or null threshold uses the validated `config.yaml` default (shipped as 0.85); `promptguard_threshold_ceiling` bounds either choice on both routes. |
+| `POST /search` | Finds and returns provider-extracted content for a query across sources — snippets or chunks, per result `content_kind` — from the configured provider chain, every result sanitized, never cached. Only `/search` honours `allow_paid_fallback`, `num_results` and `providers`; every result is scanned at trust tier `standard`. Shared by both routes: `blocked_domains`, `promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. An omitted or null threshold uses the validated `config.yaml` default (shipped as 0.85); `promptguard_threshold_ceiling` bounds either choice on both routes. |
 | `POST /retrieve` | Fetches and sanitizes one caller-named URL through the full pipeline, cached by `sanitizer_revision`. Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`; the shared knobs are listed above. |
 | `POST /extract` | Extract from an uploaded document (off by default: enable with `FORAGE_EXTRACT_ROUTE_ENABLED=1`, or `extract_route_enabled` in `config.yaml`). |
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.8.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.9.0** on `main`;
 the published v1.4.0 image serves 1.5.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
@@ -83,7 +110,9 @@ withdrawn because its classifier rejected the verified default model.
 ```bash
 git clone https://github.com/WashingBearLabs/Forage && cd Forage/compose
 
-# HF_TOKEN is optional (without it Forage runs degraded, honestly — see below).
+# HF_TOKEN is optional, but without it Forage runs degraded AND closed: the shipped
+# defaults enforce, so every /retrieve is quarantined and every /search result omitted
+# (opt out with promptguard_fail_closed_floor: false in an overlay — see below).
 # SEARXNG_SECRET is required: upstream SearXNG exits 1 without one.
 {
   echo "HF_TOKEN=hf_your_token_here"
@@ -102,7 +131,7 @@ for the CPU/memory rules and delivery of the runtime tuning keys.
 
 [`compose/full.yml`](compose/full.yml) is the same thing with a Valkey under the content
 cache. Both publish Forage's port to `127.0.0.1` only and publish nothing else at all —
-**Forage ships no authentication**, so that binding is your first control, not Forage's
+The optional token is defence in depth, so that binding is your first control, not Forage's
 own SSRF defenses. Read the posture note above before widening it.
 For `full.yml`, set `FORAGE_CACHE_HMAC_KEY` in `compose/.env`: without it the
 external Valkey serves cached content unsigned and `/health` reports
@@ -239,7 +268,12 @@ recoverable from the finished image's layer history and would therefore be publi
 with the image. The weights are fetched at **run time** instead, into the `HF_HOME`
 volume, from a pinned revision and verified against a committed sha256 manifest before
 anything is loaded. Set `HF_TOKEN` in the container's environment to enable it; leave it
-unset and Forage runs degraded, indefinitely and honestly. Either way the service starts
+unset and Forage runs degraded, indefinitely and honestly. **Degraded now also means
+closed:** the shipped defaults enforce (`promptguard_fail_closed_floor: true`), so an image
+run without weights quarantines every `/retrieve` and omits every `/search` result, whatever
+the request asks. To run degraded *and open*, set `promptguard_fail_closed_floor: false` in a
+`FORAGE_CONFIG_OVERLAY` file ([`docs/configuration.md`](docs/configuration.md), "The `policy:`
+block"). Either way the service starts
 and serves immediately — the download runs behind a live `/health`, and
 `promptguard_loaded` flips to `true` in place when it completes.
 

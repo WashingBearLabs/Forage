@@ -32,7 +32,8 @@ The properties that matter most are the ones a well-meaning edit would undo:
   reads as a Valkey you asked for and did not get;
 * **no limiter, anywhere.** Measured on the pinned digest, SearXNG's limiter
   refuses this image's only client with HTTP 429 on the first request;
-* **loopback-only publishing.** Forage ships no authentication;
+* **loopback-only publishing.** The bearer token is optional, so the port
+  binding is the first control;
 * **the duplication between the two fragments must not drift.** ``full.yml``
   deliberately repeats ``minimal.yml`` rather than extending it, so the shared
   invariants are asserted across both.
@@ -246,7 +247,7 @@ class TestTheFragmentsAreCommitted:
 
 
 class TestDeploymentPosture:
-    """Forage ships no authentication — the port binding is the first control."""
+    """The bearer token is optional — the port binding is the first control."""
 
     @pytest.mark.parametrize("name", _FRAGMENTS)
     def test_every_published_port_binds_to_loopback(
@@ -300,9 +301,18 @@ class TestDeploymentPosture:
         self, raw_fragments: dict[str, str], name: str
     ) -> None:
         prose = _comment_prose(raw_fragments[name])
-        assert "no authentication" in prose, (
+        assert "forage_api_token" in prose, (
             f"compose/{name}.yml must repeat the deployment posture. A reader "
             "who copies a compose file may never open the README."
+        )
+        assert "optional" in prose, (
+            f"compose/{name}.yml must describe the bearer token as optional"
+        )
+        assert "private network" in prose, (
+            f"compose/{name}.yml must name the private network as the primary control"
+        )
+        assert "no authentication" not in prose, (
+            f"compose/{name}.yml still says Forage has no authentication"
         )
         assert "127.0.0.1" in prose, (
             f"compose/{name}.yml must say why the binding is loopback-only, "
@@ -558,6 +568,7 @@ class TestSearchProviderPassthrough:
         "FORAGE_MODEL_REVISION",
         "FORAGE_EXTRACT_ROUTE_ENABLED",
         "FORAGE_FETCH_TRANSPORT",
+        "FORAGE_API_TOKEN",
     ],
 )
 @pytest.mark.parametrize("name", _FRAGMENTS)

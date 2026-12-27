@@ -1808,6 +1808,27 @@ class TestSmokeFailoverRuns:
         assert '--name "${SMOKE_CONTAINER}-httpx"' in run
         assert "--timeout-seconds" in run and "SMOKE_TIMEOUT_SECONDS" in run
 
+    def test_the_token_run_enforces_a_generated_token(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Token run")
+        assert 'FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"' in run
+        assert "export FORAGE_API_TOKEN" in run
+        assert "--expect-auth" in run
+        assert "-p 8023:8020" in run
+        assert '--name "${SMOKE_CONTAINER}-token"' in run
+        assert "--timeout-seconds" in run and "SMOKE_TIMEOUT_SECONDS" in run
+
+    def test_the_token_is_never_on_an_argv_or_printed(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Token run")
+        assert '-e FORAGE_API_TOKEN "${IMAGE_REF}"' in run
+        assert "${FORAGE_API_TOKEN" not in run, "an expansion lands on argv"
+        assert "$FORAGE_API_TOKEN" not in run
+        for printer in ("echo", "printf", "set -x", "xtrace", "printenv"):
+            assert printer not in run, printer
+
     def test_run_3_requires_a_nonzero_exit_within_the_budget(
         self, jobs: dict[str, Any]
     ) -> None:
@@ -1829,7 +1850,7 @@ class TestSmokeFailoverRuns:
         assert '"FORAGE_DEVICE=cuda with FORAGE_DEVICE_FALLBACK=refuse "' in source
         assert '"requires a usable GPU"' in source
 
-    def test_all_three_containers_are_dumped_and_removed(
+    def test_every_smoke_container_is_dumped_and_removed(
         self, jobs: dict[str, Any]
     ) -> None:
         for marker in ("docker logs", "docker rm"):
@@ -1840,7 +1861,7 @@ class TestSmokeFailoverRuns:
                 and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
             )
             assert "-cuda-cpu" in text and "-cuda-refuse" in text, marker
-            assert "-httpx" in text, marker
+            assert "-httpx" in text and "-token" in text, marker
 
 
 # ---------------------------------------------------------------------------

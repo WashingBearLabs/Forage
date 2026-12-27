@@ -1,17 +1,18 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: api-token
-status: active
+status: completed
 session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — one optional runtime bearer token (owner ruling 2026-12-23)"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 3
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Optional API Bearer Token
@@ -61,18 +62,18 @@ with invalid characters.
   rotation in this story.
 
 **Acceptance Criteria:**
-- [ ] Unset or blank `FORAGE_API_TOKEN` boots with `auth_required: false`
-- [ ] A valid value (printable ASCII, ≥ 32 bytes after stripping) boots with `auth_required: true`
-- [ ] A too-short or non-printable value refuses boot with a closed log token naming the variable, never
+- [x] Unset or blank `FORAGE_API_TOKEN` boots with `auth_required: false`
+- [x] A valid value (printable ASCII, ≥ 32 bytes after stripping) boots with `auth_required: true`
+- [x] A too-short or non-printable value refuses boot with a closed log token naming the variable, never
       the value
-- [ ] The variable is read exactly once, in the lifespan; only its digest is kept
-- [ ] No captured log record during boot contains the token (test); worker child environments do not
+- [x] The variable is read exactly once, in the lifespan; only its digest is kept
+- [x] No captured log record during boot contains the token (test); worker child environments do not
       contain it (test)
-- [ ] Export, anchor and held golden regenerated; `tests/test_contract_export.py` passes
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Export, anchor and held golden regenerated; `tests/test_contract_export.py` passes
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Require the token on every route except `/health`
 
@@ -122,26 +123,26 @@ malformed header and the right token.
 - `pipeline/contract.py` is hashed: record the rotation. Regenerate the export, anchor and held golden.
 
 **Acceptance Criteria:**
-- [ ] With a token set, each guarded route (`/retrieve`, `/search`, `/extract`, `/metrics`, `/docs`,
+- [x] With a token set, each guarded route (`/retrieve`, `/search`, `/extract`, `/metrics`, `/docs`,
       `/redoc`, `/openapi.json`, and an unknown path) returns 401 with `WWW-Authenticate: Bearer` for: no
       header, a wrong token, a non-Bearer scheme, an empty token, two `Authorization` headers
-- [ ] `Authorization: bearer <token>` (lower-case scheme) is accepted
-- [ ] With the right token, each route behaves as with no token configured
-- [ ] `/health` answers 200 with no header whether or not a token is set; `/health/` is not exempt
-- [ ] An unauthenticated `/extract` upload is refused before its body is read (admission counters unchanged)
-- [ ] A websocket connection attempt is closed with 1008 when auth is required
-- [ ] Auth required with a missing digest refuses every guarded request (test)
-- [ ] With no token set, no route returns 401 (test over every route)
-- [ ] The 401 body and headers never echo the presented token
-- [ ] One test boots through the real lifespan with a token set and gets a 401
-- [ ] `unauthorized` is in `ErrorCode` and the new cross-route set but not in `ExtractErrorCode`; the 401 is
+- [x] `Authorization: bearer <token>` (lower-case scheme) is accepted
+- [x] With the right token, each route behaves as with no token configured
+- [x] `/health` answers 200 with no header whether or not a token is set; `/health/` is not exempt
+- [x] An unauthenticated `/extract` upload is refused before its body is read (admission counters unchanged)
+- [x] A websocket connection attempt is closed with 1008 when auth is required
+- [x] Auth required with a missing digest refuses every guarded request (test)
+- [x] With no token set, no route returns 401 (test over every route)
+- [x] The 401 body and headers never echo the presented token
+- [x] One test boots through the real lifespan with a token set and gets a 401
+- [x] `unauthorized` is in `ErrorCode` and the new cross-route set but not in `ExtractErrorCode`; the 401 is
       declared on the four routes; export, anchor and held golden regenerated
-- [ ] `_APP_DESCRIPTION`, the `MetricsResponse` docstring and the posture table no longer say the API has no
+- [x] `_APP_DESCRIPTION`, the `MetricsResponse` docstring and the posture table no longer say the API has no
       token; the tests pinning them are updated
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Compose, smoke and operator docs
 
@@ -170,13 +171,13 @@ smoke with and without a token.
   own line), so it rotates no revision.
 
 **Acceptance Criteria:**
-- [ ] Both compose fragments carry the bare pass-through entry with no value
-- [ ] `contract_smoke.py` passes with no token, and with a token from the environment under `--expect-auth`
-- [ ] CI runs the token-on smoke with a generated token that never appears on argv or in logs
-- [ ] `docs/configuration.md` documents the variable as described
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Both compose fragments carry the bare pass-through entry with no value
+- [x] `contract_smoke.py` passes with no token, and with a token from the environment under `--expect-auth`
+- [x] CI runs the token-on smoke with a generated token that never appears on argv or in logs
+- [x] `docs/configuration.md` documents the variable as described
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
@@ -213,6 +214,21 @@ smoke with and without a token.
 - [docs/configuration.md](../../docs/configuration.md)
 
 ## Implementation Notes
+
+### US-002
+
+- `BearerAuthMiddleware` (`retrieval_app.py`) is added last, so it is outermost; the verifier is
+  `pipeline/auth.py::verify_bearer`, which T4.2 can reuse as is.
+- Existing tests updated: the error-code count/vocabulary test (now twenty),
+  `test_declared_error_statuses_match_the_emission_map` and its docstring (ruling (p)), the declaration
+  to mirror-model test, the enum-rendering test, and in `tests/test_contract_metrics.py` the served
+  description test and the posture-table test (plus a new `MetricsResponse` docstring test).
+- The `/extract` route docstring is served too and said "unauthenticated"; it was corrected with the
+  others.
+- The held golden regenerates byte-identical: the 401 model is not one of its schemas.
+- Left for feature-posture-rewrite: `SECURITY.md`, `contract/GOVERNANCE.md`'s posture prose. Left for
+  US-003: the compose comments, which still say "no authentication", and the variable's row in
+  `docs/configuration.md`.
 
 ## Refinement Notes
 

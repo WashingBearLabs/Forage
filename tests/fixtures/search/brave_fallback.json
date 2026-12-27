@@ -9,7 +9,10 @@
   "response": {
     "effective_promptguard_fail_closed": true,
     "effective_promptguard_threshold": 0.85,
+    "enforcement": "enforce",
     "fallback_fired": true,
+    "flagged_results": 0,
+    "ignored_policy_inputs": [],
     "omitted_by_reason": {},
     "omitted_results": 0,
     "promptguard_unavailable": false,
@@ -20,6 +23,7 @@
     "query": "synthetic search",
     "results": [
       {
+        "blocked_reason": null,
         "content_kind": "chunk",
         "date": "2026-01-01",
         "domain": "synthetic-1.example.invalid",
@@ -30,6 +34,7 @@
         "url": "https://synthetic-1.example.invalid/synthetic-page-1"
       },
       {
+        "blocked_reason": null,
         "content_kind": "chunk",
         "date": "2026-01-02",
         "domain": "synthetic-2.example.invalid",
@@ -40,6 +45,7 @@
         "url": "https://synthetic-2.example.invalid/synthetic-page-2"
       },
       {
+        "blocked_reason": null,
         "content_kind": "chunk",
         "date": "2026-01-03",
         "domain": "synthetic-3.example.invalid",

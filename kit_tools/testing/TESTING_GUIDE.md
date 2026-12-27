@@ -62,7 +62,7 @@ polls until `status` reads `healthy`); CI never runs it. You can run exactly wha
 
 ```bash
 docker build -t forage:ci .
-docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # loopback only -- no auth exists
+docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # loopback only -- no auth unless FORAGE_API_TOKEN is set
 uv run python contract_smoke.py --base-url http://127.0.0.1:8020
 docker rm -f forage-smoke
 ```
@@ -152,7 +152,7 @@ the story implementer did not run it.
 | `tests/test_stage1_extraction.py` | 66 | HTML extraction, `raw_text` vs `main_content`, shared config bounds including non-finite numbers and oversized integers (measured at US-005 retry) |
 | `tests/test_stage4_structuring.py` | 43 | Response assembly + composite trust score |
 | `tests/test_models.py` | 80 | Pydantic request/response models |
-| `tests/test_app.py` | 492 | FastAPI endpoints, `/health`, capability break-glass, `/metrics`, provider policy, and lifespan wiring; closed-message policy bound refusals, threshold-default warning/fallback for invalid values (including booleans, non-finite and oversized numbers), numeric strings, Unicode/surrogate threshold boot safety, once-only INFO default publication, and the unchanged `/extract` boolean divergence; SearXNG query-cap boot wiring and unconditional refusal of invalid values |
+| `tests/test_app.py` | 492 | FastAPI endpoints, `/health`, capability break-glass, `/metrics`, provider policy, and lifespan wiring; closed-message policy bound refusals, threshold-default warning/fallback for invalid values (including booleans, non-finite and oversized numbers), numeric strings, Unicode/surrogate threshold boot safety, once-only INFO default publication, and `/extract` running a YAML boolean threshold at the 0.85 fallback; SearXNG query-cap boot wiring and unconditional refusal of invalid values |
 | `tests/test_promptguard_policy.py` | 131 | Handler-side policy resolution, field-name guard, nullable bounded thresholds on both routes, default-before-ceiling classification and zero preservation, null/explicit/capped cache-key equivalence, resolved-keyword isolation, absent/contended classifier floors, trusted/VERIFIED exemptions, stamped hits (including old entries), unchanged `/extract` and policy-free 422s (recounted at hostname/config US-005) |
 | `tests/test_stage3_promptguard.py` | 169 | ML scan; mocked inference plus real pinned-config resolution |
 | `tests/test_ci_workflow.py` | 300 | Workflow shape, SHA pins/permissions, six-gate graph and both publish lanes; image/contract mapping, Release body/assets read-back against the anchor, reproducible exporters and four secret-grep patterns. Executes the actual POSIX awk docstring extractor against live and hostile inputs; whole-entry tense and uniqueness guards reject provisional publication-state clauses, with five permanent counterexamples for the frozen 1.3.0 announcement |

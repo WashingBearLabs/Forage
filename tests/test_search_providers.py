@@ -42,7 +42,7 @@ import yaml
 import pipeline.search_providers
 from pipeline import orchestrator
 from pipeline.contract import CONTENT_KINDS
-from pipeline.orchestrator import PipelineError, run_search_pipeline
+from pipeline.orchestrator import PipelineError
 from pipeline.search_providers import (
     DEFAULT_PROVIDER_NAME,
     SearchProviderConfigurationError,
@@ -83,6 +83,7 @@ from tests.fakes import (
     make_response,
     record_decoded_buffers,
     record_decompressors,
+    run_search_pipeline,
 )
 
 if TYPE_CHECKING:

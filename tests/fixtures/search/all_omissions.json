@@ -9,7 +9,10 @@
   "response": {
     "effective_promptguard_fail_closed": true,
     "effective_promptguard_threshold": 0.85,
+    "enforcement": "enforce",
     "fallback_fired": false,
+    "flagged_results": 0,
+    "ignored_policy_inputs": [],
     "omitted_by_reason": {
       "blocked_url": 1,
       "injection_detected": 1,
@@ -24,6 +27,7 @@
     "query": "synthetic search",
     "results": [
       {
+        "blocked_reason": null,
         "content_kind": "snippet",
         "date": null,
         "domain": "example.com",

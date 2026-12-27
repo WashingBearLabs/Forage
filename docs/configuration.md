@@ -15,16 +15,17 @@ safe.
 
 Read this before you configure anything else.
 
-**Forage ships no authentication.** All five HTTP endpoints are unauthenticated by
-design:
+**Authentication is one optional bearer token, off by default.** When `FORAGE_API_TOKEN`
+is set, every endpoint but `GET /health` answers 401 without
+`Authorization: Bearer <token>`:
 
 | Endpoint | Auth |
 |----------|------|
 | `GET /health` | none |
-| `GET /metrics` | none |
-| `POST /search` | none |
-| `POST /retrieve` | none |
-| `POST /extract` | none (and gated off by default — see `extract_route_enabled`) |
+| `GET /metrics` | optional bearer token (off by default) |
+| `POST /search` | optional bearer token (off by default) |
+| `POST /retrieve` | optional bearer token (off by default) |
+| `POST /extract` | optional bearer token (off by default); also gated off by default — see `extract_route_enabled` |
 
 <!-- boundary-text:start -->
 
@@ -35,8 +36,8 @@ through the full pipeline, cached by `sanitizer_revision`. Only `/retrieve` hono
 `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`; only
 `/search` honours `allow_paid_fallback`, `num_results` and `providers` and scans every
 result at trust tier `standard`. Shared by both routes: `blocked_domains`,
-`promptguard_threshold` and `promptguard_fail_closed`. On both routes an omitted or
-null threshold uses the validated `config.yaml` default (shipped as 0.85), then
+`promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. On both routes
+an omitted or null threshold uses the validated `config.yaml` default (shipped as 0.85), then
 `promptguard_threshold_ceiling` bounds the requested or default value.
 
 <!-- boundary-text:end -->
@@ -46,23 +47,23 @@ forget, because nothing in this repo declares them:
 
 | Endpoint | Auth | What it exposes |
 |----------|------|-----------------|
-| `GET /openapi.json` | none | The generated OpenAPI document: every route, every response shape, every error code, and the service's `contract_version` as `info.version`. |
-| `GET /docs` | none | Swagger UI over that document — **interactive**, so a reader can issue real `/retrieve`, `/search` and `/extract` calls from the browser. |
-| `GET /redoc` | none | ReDoc over the same document; read-only rendering. |
+| `GET /openapi.json` | optional bearer token (off by default) | The generated OpenAPI document: every route, every response shape, every error code, and the service's `contract_version` as `info.version`. |
+| `GET /docs` | optional bearer token (off by default) | Swagger UI over that document — **interactive**, so a reader can issue real `/retrieve`, `/search` and `/extract` calls from the browser. |
+| `GET /redoc` | optional bearer token (off by default) | ReDoc over the same document; read-only rendering. |
 
 Swagger UI also registers `GET /docs/oauth2-redirect`, an inert OAuth callback page —
 Forage configures no OAuth flow, so it has nothing to redirect.
 
 None of the three leaks a secret (the document is generated from the same models this
 repo publishes as `contract/openapi.yaml`, and Forage holds no user data), but `/docs` is
-a working client for an unauthenticated SSRF-capable service, and the document is a map
+a working client for an SSRF-capable service, and the document is a map
 of the attack surface. Treat all three as part of what network placement protects. If you
 want them gone on a particular deployment, FastAPI takes `docs_url=None`,
 `redoc_url=None` and `openapi_url=None` — Forage does not expose that as configuration,
 because turning the contract off is not a substitute for putting the service on a private
 network.
 
-There is no API key, no bearer token, no allowlist, and no rate limit. **Anyone who can
+There is no allowlist and no rate limit. **With no token set (the default), anyone who can
 reach port 8020 can make Forage fetch arbitrary URLs on your behalf, can read every
 counter `/metrics` exposes, and can read the full API contract.**
 
@@ -75,13 +76,17 @@ Consequences you must design around:
   forgery target — making outbound requests *is its job*. It defends itself (RFC1918
   rejection, DNS-rebinding checks via manual redirect following, domain blocklists), but
   those are defence in depth behind your network boundary, not a substitute for it.
-- **Forage is not a trust boundary.** It emits injection *signals* and honest health.
-  Your agent's own security layer owns every trust decision. A `healthy` Forage is not a
-  promise that the content it returned is safe.
-- If you need authentication, terminate it in front of Forage (reverse proxy, service
-  mesh, or the consuming service itself). Forage will not grow it: adding a half-auth
-  layer would invite exactly the "it's protected" assumption this section exists to
-  prevent.
+- **Network controls are guarantees; content controls are detection.** SSRF, DNS-rebinding and
+  domain policy govern *where* traffic may go and are never optional. Injection screening
+  quarantines or omits what it flags **by default** (`enforce`), and an operator may drop a route
+  to [`signals_only`](#signals-only-mode); it is known to miss, and
+  [`docs/corpus.md`](corpus.md) is where what gets through is published. A `healthy` Forage is
+  not a promise that the content it returned is safe, and the calling agent's own security layer
+  still owns its trust decisions. **The operator sets policy; a caller may only narrow it.** The
+  browser tier (a single egress route, a per-session act set) is a direction, not shipped.
+- The token is defence in depth, not a substitute for network placement. If you need
+  per-caller identities or scopes, terminate them in front of Forage (reverse proxy,
+  service mesh, or the consuming service itself).
 - **A configured paid key raises the stakes.** With `FORAGE_BRAVE_API_KEY` set and
   `brave` in `FORAGE_SEARCH_PROVIDERS`, anyone who can reach port 8020 can spend the
   operator's money on Brave queries — Forage enforces no budget cap. Network placement and a front-side proxy or rate limit are your
@@ -102,6 +107,7 @@ instance is private-network-only and Forage is its only client.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `VALKEY_URL` | **unset** — the content cache runs in memory | Connection string for the Valkey/Redis content cache. Standard `redis://` URL, including the database index. Setting it selects the Valkey backend; leaving it unset selects the bounded in-memory one. **May carry a password — see credential handling below. Upgrade note:** remove query options `decode_responses`, `encoding`, `encoding_errors` and `protocol` before upgrading: their presence now refuses boot with `CacheConfigurationError` and one `valkey_url_option_forbidden` WARNING naming only the option. redis-py's URL options override keyword arguments, so these options cannot safely coexist with the atomic byte-bounded read. `socket_timeout` and `socket_connect_timeout` remain operator-overridable tuning; the independent 2 s connect deadline is unchanged. |
+| `FORAGE_API_TOKEN` | unset — auth off | Optional runtime-only bearer token, read once at boot. When set, every route but `GET /health` needs it. Invalid or shorter-than-32-byte values refuse boot. See [credential handling](#credential-handling-for-forage_api_token). |
 | `FORAGE_CACHE_HMAC_KEY` | unset | Optional runtime-only cache signing secret, read once at boot. An unsigned Valkey reports `cache_unauthenticated`; memory mode needs no key and warns if one is set. Invalid or shorter-than-32-byte keys refuse boot. See [credential handling](#credential-handling-for-forage_cache_hmac_key) for validation, the CSPRNG recipe and stop-all rotation. |
 | `SEARXNG_URL` | `http://searxng:8080` | Base URL of the SearXNG instance backing `POST /search`. |
 | `FORAGE_SEARCH_PROVIDERS` | `searxng` | Ordered, comma-separated chain of search backends `POST /search` resolves at container start. Known names are `searxng` and `brave`; **any entry other than `searxng` sends the caller's query to that provider**, so add one only if you mean to. An unknown name refuses the boot (the resolved names are in the startup log); a set-but-blank value logs a WARNING and resolves to the default. Read once at start — restart to apply. |
@@ -111,7 +117,7 @@ instance is private-network-only and Forage is its only client.
 | `HF_HOME` | `/app/model-cache` (set by the image) | Hugging Face cache directory the PromptGuard weights are fetched into and read from. Override only if you mount the weights elsewhere. Mount a volume here or the weights are re-fetched on every container recreate. |
 | `HF_TOKEN` | unset | Hugging Face access token for the **gated** repository of the selected model — `meta-llama/Llama-Prompt-Guard-2-86M` by default, `meta-llama/Llama-Prompt-Guard-2-22M` if `FORAGE_MODEL_ID` selects it. Meta grants access per repository: the token needs the grant for the model you actually run. Optional — see "Weights acquisition" below. **Carries a credential**; supply it the same way as `VALKEY_URL`. |
 | `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `impersonate`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
-| `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network — there is no authentication** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
+| `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network unless `FORAGE_API_TOKEN` is set** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_CONFIG_OVERLAY` | unset | Path of a YAML file merged over the base `config.yaml` (the baked file, or a full replacement mounted at `/app/config.yaml`), so changing one key needs a file with only that key. **Recommended over copying the whole file** — see [Delivering `config.yaml` through the fragments](#delivering-configyaml-through-the-fragments). Surrounding whitespace is stripped and unset or blank means no overlay. Any defect refuses boot with `ConfigOverlayError` and one of six tokens (`overlay_missing`, `overlay_unreadable`, `overlay_not_mapping`, `overlay_unknown_key`, `overlay_null_value`, `overlay_shape_mismatch`), never echoing the path, a value or operator text. One WARNING per boot, `config_overlay_applied — keys=<dotted,keys> count=<n>`, names the keys it set. Read once at start — restart to apply. Mount the file `:ro`. |
 | `FORAGE_DEVICE` | `cpu` | Where the classifier runs: `cpu` or `cuda`, case-insensitive; blank is unset. Invalid values refuse boot with `DeviceConfigurationError`, never echoing the value. See [Device selection](#device-selection). |
 | `FORAGE_DEVICE_FALLBACK` | `cpu` | Failover policy when `FORAGE_DEVICE=cuda`: `cpu` or `refuse`. Ignored, with an INFO log, when the device is `cpu`. See [Device selection](#device-selection). |
@@ -372,7 +378,7 @@ workload, leave headroom on the card (Ollama's `OLLAMA_KEEP_ALIVE` or a smaller 
 frees VRAM when idle), expect `promptguard_cuda_batch_size` to halve under pressure, and watch
 `effective_batch_size` on `/metrics`.
 
-**The GPU is a shared, non-isolated resource.** Forage ships no authentication, and a card
+**The GPU is a shared, non-isolated resource.** Forage's authentication is off by default, and a card
 shared with other tenants offers no isolation between their workloads and this one. Do not run
 the overlay on a multi-tenant host, and keep the `127.0.0.1` binding.
 
@@ -381,6 +387,48 @@ because the CUDA context and libraries add host RSS beyond the CPU deployment's 
 figure has not been measured on a GPU host yet; the GPU validation spec measures it and adjusts
 the default. Set `FORAGE_MEM_LIMIT` to override it. Under fallback `cpu`, an OOM failover needs
 about 1.1 GB more host RAM for a second copy of the weights (see below).
+
+### Credential handling for `FORAGE_API_TOKEN`
+
+`FORAGE_API_TOKEN` is read once during startup; changing it needs a restart.
+Leading/trailing spaces, tabs and LF newlines are stripped; blank means absent, so
+auth is off. Every remaining character must be printable ASCII without whitespace or
+controls (including CR), and the value must be at least **32 UTF-8 bytes**. This is a
+length floor, **not an entropy check**, so generate the value from a CSPRNG:
+
+```bash
+# From the repository root.
+set +x
+umask 077
+touch compose/.env
+chmod 600 compose/.env
+printf 'FORAGE_API_TOKEN=%s\n' "$(head -c 32 /dev/urandom | base64)" >> compose/.env
+```
+
+Keep exactly one assignment. Both `compose/minimal.yml` and `compose/full.yml` pass it
+through to Forage; for a direct container use `docker run --env-file compose/.env ...`.
+Runtime environment only, **never a build argument**, never on a command line and never
+in a log. Docker socket access can reveal container environment values. A malformed or
+too-short value refuses boot with `ApiTokenConfigurationError`, after a WARNING
+(`api_token_invalid` or `api_token_too_short`) that names the variable, never its value.
+
+**Check that it took effect:** `/health` `auth_required` must be `true`. An image older
+than contract `1.9.0` (including the `1.4.0` tag the compose files currently pin) ignores
+the variable and stays unauthenticated.
+
+**Guarded routes.** When the token is set, `/metrics`, `/search`, `/retrieve`,
+`/extract`, `/openapi.json`, `/docs`, `/redoc` and every other path answer 401 (with
+`WWW-Authenticate: Bearer`) unless the request carries exactly one
+`Authorization: Bearer <token>` header. `GET /health` is exempt, because the container
+healthcheck sends no headers; its `auth_required` field says whether a token is in force.
+
+**Anything that polls `/metrics` must send the token** — scrapers, monitoring jobs and
+dashboards alike, or they get 401. `contract_smoke.py` reads it from `FORAGE_API_TOKEN`
+in its own environment, and `--expect-auth` checks that the service enforces it.
+
+**The private network stays the primary control.** The token is defence in depth: it is
+one shared secret with no per-caller identity, and it travels in the clear over plain
+HTTP. Setting it is no reason to publish port 8020 on an untrusted network.
 
 ### Credential handling for `FORAGE_CACHE_HMAC_KEY`
 
@@ -921,8 +969,8 @@ promptguard_contiguity_windows: 0
 promptguard_contiguity_threshold: 0.5
 extract_route_enabled: false
 seed_blocklist: []
-promptguard_fail_closed_floor: false
-promptguard_threshold_ceiling: 1.0
+promptguard_fail_closed_floor: true
+# promptguard_threshold_ceiling is absent: it equals promptguard_threshold
 promptguard_threads: 1
 search_promptguard_latency_target_ms: 1000
 search_first_token_target_ms: 5000
@@ -1001,11 +1049,11 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `promptguard_cuda_batch_size` | integer, 1–64 | `16` | `16` | Windows per forward pass when the classifier runs on `cuda`: a page's windows are tokenized in one call and scored in slices of this size. The CPU path ignores it and stays at one window per pass, byte-for-byte the previous scores. Read at boot by `promptguard_cuda_batch_size_from_config`; invalid values (including booleans) refuse boot with `PromptGuardCudaBatchSizeConfigurationError`. Set per classifier instance and reported as `effective_batch_size` in its device state. Not security-relevant and not a sanitizer-revision input; the chunk-budget refusal still fires before any inference. |
 | `news_domains` | list of strings | `[]` | 6 leading-dot wire/major outlets | Domains whose cached entries expire after **at most 1 hour**. Bare entries match only the apex; a leading dot covers the apex and every subdomain. **Upgrade note:** your bare entries stay exact; add the dot for subdomains. The six shipped entries now have it (`.bbc.co.uk` covers `www.bbc.co.uk`). |
 | `seed_blocklist` | list of strings | `[]` | `[]` | Deployment-wide denylist merged into both routes, `/retrieve` and `/search`, before caller `blocked_domains`; caller entries cannot evict it. **Upgrade note:** existing multi-label entries now cover subdomains; review apex entries before upgrading, because a multi-tenant apex removes every tenant. Single-label entries keep matching exactly as before. This list is policy, not a secret: observable through `/retrieve`'s refusal message and `/search`'s `blocked_url` counts. |
-| `promptguard_threshold` | float | `0.85` | `0.85` | Max-score rule only: a score strictly above this marks content as injected; the server-side contiguity rule can block independently. `/retrieve` and `/search` use this boot-validated default when the request omits the field or sends `null`, then apply `min(value, promptguard_threshold_ceiling)`; an explicit request value is capped too. Numeric strings remain accepted. Invalid values (including YAML booleans, non-finite or out-of-range numbers) warn once with `config_invalid_value` and fall back to `0.85`, never refusing boot for this validation; `promptguard_threshold_resolved` logs the validated default once at INFO. `/extract` instead retains its own per-request `float(raw_value)` conversion and range guard, outside the resolver and ceiling: invalid numeric strings/ranges still give its existing unsupported-format refusal, but YAML `true` becomes `1.0`, disabling max-score blocking on `/extract` only while the fetch routes warn and default to `0.85`. The WARNING explicitly says `/extract reads the raw value through its own guard`; closing that divergence is an open question. The raw configured value still feeds `sanitizer_revision`; the resolved active threshold feeds `cache_policy_fingerprint`. **Upgrade note (1.3.0):** raising this key above `0.85` to quiet `/extract` false positives now **loosens** max-score blocking on `/retrieve` and `/search` unless `promptguard_threshold_ceiling` bounds it; a value below `0.85` **tightens** both. The old per-route config knob is gone (caller overrides remain), and the content cache re-keys. |
+| `promptguard_threshold` | float | `0.85` | `0.85` | Max-score rule only: a score strictly above this marks content as injected; the server-side contiguity rule can block independently. `/retrieve` and `/search` use this boot-validated default when the request omits the field or sends `null`, then apply `min(value, promptguard_threshold_ceiling)`; an explicit request value is capped too. Numeric strings remain accepted. Invalid values (including YAML booleans, non-finite or out-of-range numbers) warn once with `config_invalid_value` and fall back to `0.85`, never refusing boot for this validation; `promptguard_threshold_resolved` logs the validated default once at INFO. `/extract` takes the same operator threshold through the resolver (it sends no request inputs, so there is no caller value to cap), so YAML `true` no longer disables max-score blocking there. A value that is not a number in `[0, 1]` (after `float()` conversion) still refuses every `/extract` request with its existing unsupported-format response, decided from a flag computed once at boot; the WARNING's wording (`/extract reads the raw value through its own guard`) is unchanged. The raw configured value still feeds `sanitizer_revision`; the resolved active threshold feeds `cache_policy_fingerprint`. **Upgrade note (1.3.0):** raising this key above `0.85` to quiet `/extract` false positives now **loosens** max-score blocking on `/retrieve` and `/search` unless `promptguard_threshold_ceiling` bounds it; a value below `0.85` **tightens** both. The old per-route config knob is gone (caller overrides remain), and the content cache re-keys. |
 | `promptguard_contiguity_windows` | integer, 0 or 2–8 | `0` | `0` | Opt-in run rule on all three routes: `0` disables it; otherwise at least this many consecutive windows must score at or above the absolute contiguity threshold. `1`, booleans, non-integers and out-of-range values refuse boot with `PromptGuardConfigurationError`. Read once by `promptguard_settings_from_config`; restart to change it. Both contiguity keys enter `sanitizer_revision`, even when disabled. No per-request override. |
 | `promptguard_contiguity_threshold` | float, 0.0–1.0 | `0.5` | `0.5` | Absolute server-side run threshold (`>=`), independent of the caller's max-score threshold. Both rules apply; raising the max threshold cannot override this one. Booleans, strings, non-finite and out-of-range values refuse boot with `PromptGuardConfigurationError`, even when the rule is off. See the opt-in recipe below. |
 | `policy_domain_entries_max_bytes` | integer | `65536` (64 KiB) | `65536` | Raw UTF-8 bytes per caller domain list, including newline separators; range **4096–1048576** (4 KiB–1 MiB). Each `/retrieve` list and `/search`'s denylist has its own budget. An over-budget denylist is refused whole with 422 `content_too_large` on `/retrieve` or `search_unavailable` on `/search`, reason `policy_domain_list_too_large`; allowlists retain the in-budget prefix and count all remaining entries as drops. Invalid configuration logs `config_invalid_value — key=policy_domain_entries_max_bytes` and falls back to 65536, never refuses boot. Read once at startup; restart after changing it. |
-| `extract_route_enabled` | boolean | `false` | `false` | Release gate for `POST /extract`. While `false` the route returns **404** `{"detail": "Not Found", "error": "route_disabled", "reason": …}` (the code since contract 1.6.0) and `/health` omits `capabilities.extract_route`. `FORAGE_EXTRACT_ROUTE_ENABLED` overrides it in either direction; a non-boolean value here refuses boot even under that override. Requires a restart to take effect. Remember there is no authentication in front of it, and opening it adds a worker to the [memory rule](#memory-rule). |
+| `extract_route_enabled` | boolean | `false` | `false` | Release gate for `POST /extract`. While `false` the route returns **404** `{"detail": "Not Found", "error": "route_disabled", "reason": …}` (the code since contract 1.6.0) and `/health` omits `capabilities.extract_route`. `FORAGE_EXTRACT_ROUTE_ENABLED` overrides it in either direction; a non-boolean value here refuses boot even under that override. Requires a restart to take effect. Remember only the optional `FORAGE_API_TOKEN` (off by default) guards it, and opening it adds a worker to the [memory rule](#memory-rule). |
 | `search_promptguard_latency_target_ms` | integer, 100–60000 | `1000` | `1000` | Observational target for the per-result sanitization loop: structural scan, PromptGuard and any semaphore wait. A strictly greater duration increments `search.promptguard_latency_target_exceeded` once per request; `search.sanitization_latency_max_ms` records the per-process maximum even below target. Scales with `num_results` (1–20); compare only at the same `num_results`. Each result's title/snippet parse and raw-markup scans run in one worker-thread hop, so the duration — and therefore `search.promptguard_latency_target_exceeded` and `search.sanitization_latency_max_ms` — **includes thread-hop time**; `search.classification_wait_timeouts` counts only expired semaphore waits, but its per-request `promptguard_wait_seconds` deadline is wall-clock from before the result loop, so hop time spends that budget too. Not a deadline or sanitizer-revision input. Validated unconditionally at boot by `search_targets_from_config`; invalid values, including booleans, raise `SearchTargetsConfigurationError`. Restart after changes. |
 | `search_first_token_target_ms` | integer, 100–120000 | `5000` | `5000` | **log-only today**: tunes the `search_promptguard_complete` log line; no counter compares it. Also appears on the overrun WARNING's `extra` dict; neither payload renders under default container logging. Not a deadline or sanitizer-revision input. The same unconditional boot reader refuses invalid values with `SearchTargetsConfigurationError`; restart after changes. |
 | `search_brave_timeout_seconds` | float | `15.0` | `15.0` | Wall-clock budget for one Brave call — connect, headers and body together; a request on an N-provider chain can take the sum of the configured budgets. Out of range (1.0 to 60.0) or wrong-typed refuses boot. The caller's timeout must exceed the sum of the configured per-provider budgets — 25 s at the shipped defaults on a `searxng,brave` chain — plus parse, sanitization and classification time. Raise this budget for a slow Brave instance; for a slow SearXNG raise `search_searxng_timeout_seconds`. Defaults are unchanged but now bound the whole interaction, not each socket operation separately. |
@@ -1016,8 +1064,9 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `cache` | mapping | `{}` (all defaults) | all three keys at their defaults | Bounds for individual values on both backends and total in-memory content-cache storage — see below. |
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
-| `promptguard_fail_closed_floor` | boolean | `false` | `false` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
-| `promptguard_threshold_ceiling` | float | `1.0` | `1.0` | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. |
+| `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
+| `promptguard_fail_closed_floor` | boolean | `true` | `true` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
+| `promptguard_threshold_ceiling` | float | `0.85` (absent) | absent | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. The shipped files carry **no** key, so the operator policy's ceiling equals `promptguard_threshold` (0.85); an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
 | `promptguard_wait_seconds` | float | `90.0` | `90.0` | Classification-permit wait budget on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 
 Domain matching is directional: denylist `evil.com` blocks `evil.com` and
@@ -1394,6 +1443,89 @@ a PEM bundle that contains the CA. Under `httpx`, nothing changes.
 caches only 2xx responses without challenge signals, so entries cached under `httpx` stay valid
 and serve until their TTL after a switch.
 
+### The `policy:` block
+
+The operator's trust lists, read once at boot by `pipeline/policy_config.py` into the
+`OperatorPolicy` that `pipeline/policy_core.resolve` narrows each request against. The
+fail-closed floor, threshold and ceiling stay the top-level keys below; this block holds only
+what is new. **A caller can never add to these lists**: a request's own `trusted_domains` /
+`verified_domains` are compared against them and an entry the operator does not grant is
+ignored and counted (the closed token `trusted_not_granted` / `verified_not_granted` in the
+response's `ignored_policy_inputs`; an entry the operator grants produces nothing). The routes
+resolve every request through it, and the shipped defaults enforce.
+
+**Precedence: the operator sets policy, a caller may only narrow it.** Fail-closed is
+`request or floor` (a caller can turn it on, never off); the threshold is
+`min(requested or default, ceiling)` (a caller can lower it, never raise it above the
+ceiling); trust tiers come only from the operator lists; a caller's `blocked_domains` add to
+the seed blocklist and never remove from it. Each ignored widening is named in
+`ignored_policy_inputs` (`fail_closed_floor`, `threshold_ceiling`, `trusted_not_granted`,
+`verified_not_granted`).
+
+**Shipped defaults enforce.** `promptguard_fail_closed_floor: true`;
+`promptguard_threshold_ceiling` is **absent**, so it equals `promptguard_threshold` (0.85);
+both trust lists are empty. Consequence: **an image run without model weights quarantines every
+`/retrieve` and omits every `/search` result**, whatever the request asks (`/health` says why:
+`promptguard_unavailable`). The opt-out is an overlay, not a request:
+
+```yaml
+# FORAGE_CONFIG_OVERLAY file
+promptguard_fail_closed_floor: false
+promptguard_threshold_ceiling: 1.0   # only if callers may raise the threshold
+```
+
+> **Warning: a wildcard entry trusts every tenant under it.** `.github.io`, `.pages.dev`,
+> `.s3.amazonaws.com` and any other shared-hosting suffix are multi-tenant: a leading-dot
+> entry in `trusted_domains` (PromptGuard skipped) or `verified_domains` (fail open when the
+> classifier is unavailable) covers *every* host under it, including ones an attacker
+> registers. Name exact hosts, or suffixes you alone control.
+
+The lists are deployment-wide: they apply to every caller of this Forage, not per request or
+per user. A single-user deployment's user is its operator and writes them into its own overlay.
+
+Entries are hostnames, normalised like a request's (`.example.com` covers subdomains). Boot is
+refused, naming the key and never the value, for a `policy` that is not a mapping, an unknown
+`policy.*` leaf, an unknown `policy.routes.<route>.enforcement` value, a leaf that is not a list, an entry that is not a valid hostname, or a list over
+`policy_domain_entries_max_bytes`. An entry the `seed_blocklist` also matches boots with a
+`policy_trusted_also_blocked` WARNING: blocked wins at runtime. The block merges leaf by leaf
+under `FORAGE_CONFIG_OVERLAY`.
+
+| Key | Default | Allowed range | Purpose |
+|-----|---------|---------------|---------|
+| `trusted_domains` | `[]` | list of hostnames | Hosts whose content skips PromptGuard (trust tier `trusted`). Security-relevant: only the operator can grant it. |
+| `verified_domains` | `[]` | list of hostnames | Hosts that fail open when the classifier is unavailable (trust tier `verified`). Security-relevant: only the operator can grant it. |
+| `routes` | `{}` | mapping of `retrieve` / `search` / `extract` | Per-route settings. An unknown route or leaf refuses boot. Replaced whole under `FORAGE_CONFIG_OVERLAY`. |
+| `routes.retrieve` | `{}` | mapping | `/retrieve`'s route settings. |
+| `routes.retrieve.enforcement` | `enforce` | `enforce` \| `signals_only` | `/retrieve`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
+| `routes.search` | `{}` | mapping | `/search`'s route settings. |
+| `routes.search.enforcement` | `enforce` | `enforce` \| `signals_only` | `/search`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
+| `routes.extract` | `{}` | mapping | `/extract`'s route settings. |
+| `routes.extract.enforcement` | `enforce` | `enforce` \| `signals_only` | `/extract`'s enforcement mode. Operator-only: a request's `require_enforcement: true` narrows `signals_only` to `enforce` and nothing widens `enforce`; the effective mode is the response's `enforcement`. Any other value refuses boot (`unknown_value`). Security-relevant. |
+
+#### Signals-only mode
+
+`policy.routes.<route>.enforcement: signals_only` is an **operator-only, per-route** choice. The
+default is `enforce` on every route, and an unknown value refuses boot. Under `signals_only` Forage
+serves what `enforce` would have withheld, and says so:
+
+- `/retrieve` and `/extract` serve a quarantined body in full with `quarantine_waived: true`,
+  `injection_detected: true` and the label quarantine would have used in `injection_spans`. A waived
+  body is never cached.
+- `/search` keeps a result enforce would omit for a content reason (`structural_blocked`,
+  `injection_detected`, `promptguard_unavailable`), marked `suspicious: true` with a `blocked_reason`,
+  and counts them in `flagged_results` (never in `omitted_results`).
+
+**Consumer warning.** `injection_detected: true` no longer means the body was withheld on a
+signals-only route. A consumer that treats it as "content-free, safe to pass on" must read
+`quarantine_waived` and `blocked_reason` first, or send `require_enforcement: true`, which narrows
+a signals-only route back to `enforce` for that request and can never widen one.
+
+**Unaffected.** Network controls (`blocked_url`, `invalid_url`, SSRF and private-address refusals,
+the blocklist) and every other refusal (size, budget, content-type, fetch errors) behave as under
+`enforce`. Operators can see the mode in `/health` `signals_only_routes` (empty by default; an
+operator choice, not a `degraded_reasons` entry) and the served volume in `/metrics`
+`policy.served_flagged.{retrieve,search,extract}`.
+
 ### Top-level PromptGuard policy keys
 
 Read at boot by `retrieve_settings_from_config`, which owns the fetch-route policy.
@@ -1410,16 +1542,17 @@ it has not landed yet.
 
 | Key | Default | Allowed range | Route | Purpose |
 |-----|---------|---------------|-------|---------|
-| `promptguard_fail_closed_floor` | `false` | `true` / `false` | `/retrieve` and `/search` | Effective flag is `request.promptguard_fail_closed or floor`: `true` blocks STANDARD/UNTRUSTED content when the classifier is absent or the classification wait expires, even if the caller requests fail-open. `false` imposes no floor. Every 200 reports `effective_promptguard_fail_closed`; trust-tier exemptions remain. Set through the deployed-container bind mount described above. |
-| `promptguard_threshold_ceiling` | `1.0` | 0.0 – 1.0 | `/retrieve` and `/search` | Effective threshold is `min(requested value or validated config default, ceiling)` where only null/omitted selects the default (zero remains zero). The default is resolved **before** capping. A lower ceiling blocks at a lower classifier score; `1.0` imposes no ceiling. Every 200 reports `effective_promptguard_threshold`, including retrieve cache hits. Set through the deployed-container bind mount described above. |
+| `promptguard_fail_closed_floor` | `true` | `true` / `false` | `/retrieve` and `/search` | Effective flag is `request.promptguard_fail_closed or floor`: `true` blocks STANDARD/UNTRUSTED content when the classifier is absent or the classification wait expires, even if the caller requests fail-open. `false` imposes no floor (the opt-out). Every 200 reports `effective_promptguard_fail_closed`; trust-tier exemptions remain. Set through the deployed-container bind mount described above. |
+| `promptguard_threshold_ceiling` | absent (= `promptguard_threshold`, 0.85) | 0.0 – 1.0 | `/retrieve` and `/search` | Effective threshold is `min(requested value or validated config default, ceiling)` where only null/omitted selects the default (zero remains zero). The default is resolved **before** capping. A lower ceiling blocks at a lower classifier score; `1.0` imposes no ceiling. Every 200 reports `effective_promptguard_threshold`, including retrieve cache hits. Set through the deployed-container bind mount described above. |
 | `promptguard_wait_seconds` | `90.0` | 0.05 – 300.0 | **both fetch routes** (`/retrieve` and `/search`) | How long a request waits for a classification slot before giving up. A float, so sub-second values are expressible. On `/search` it is one budget for the whole request, not per result. `/extract` takes the same permit but waits without a deadline. |
 
 The threshold ceiling applies to both fetch routes, including their configured default.
-`/extract` stays permanently fail-closed with its own raw-value threshold guard;
-neither bound reaches it and it carries neither effective field. These fields report
-**policy, not proof of scanning**. Neither bound overrides caller-supplied trust tiers:
-`trusted_domains` skips classification (`trusted_tier`), and `verified_domains` (VERIFIED)
-degrades open when the classifier is unavailable, even under a true floor. Read
+`/extract` stays permanently fail-closed and runs at the operator threshold; it carries no
+effective field. These fields report **policy, not proof of scanning**. Trust tiers come only
+from the operator's `policy:` lists: a request's `trusted_domains` / `verified_domains` grant
+nothing, while an operator `trusted_domains` entry skips classification (`trusted_tier`) and an
+operator `verified_domains` entry (VERIFIED) degrades open when the classifier is unavailable,
+even under a true floor. Read
 `promptguard_state` on `/retrieve` and omissions / `suspicious` /
 `promptguard_unavailable` / `unscanned_results` on `/search`. Refusal 422 bodies carry
 no policy fields. The handler resolves policy before caching and stamps after the

@@ -20,7 +20,7 @@ from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.stage1_extraction import ExtractionResult
 from pipeline.stage5_url_audit import FetchResult
 from retrieval_app import ExtractionAdmissionController, RetrieveMetrics
-from tests.fakes import make_mock_classifier
+from tests.fakes import default_policy, make_mock_classifier
 
 _URL = "https://example.com/page"
 _PAGE = b"<html><body><p>A calm article about gardening.</p></body></html>"
@@ -69,7 +69,7 @@ async def _retrieve(
         classifier=make_mock_classifier(),
         config={},
         sanitizer_revision="a" * 64,
-        promptguard_threshold=0.85,
+        policy=default_policy(),
         settings=settings,
         retrieve_metrics=metrics,
         classification_semaphore=asyncio.Semaphore(1),

@@ -64,7 +64,7 @@ def test_reading_the_results_carries_the_disclosure_reasoning() -> None:
     section = _section(_text(_CORPUS_DOC), "Reading the results")
     for needle in (
         "standard defensive practice",
-        "not a trust boundary",
+        "detection, not a guarantee",
         "gate nobody can check",
         "rejected / examined",
         "not comparable across routes",
