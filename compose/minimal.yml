@@ -51,9 +51,9 @@
 # anyone who can reach 8020 can make Forage fetch arbitrary URLs on your behalf, and Forage is
 # a good SSRF target by nature because making outbound requests is its job.
 #
-# IMAGE PINS. The searxng tag (0.1.1-rc) is published; the forage tag 1.4.0
-# carries contract 1.5.0, published 2026-10-11 and verified (docs/releases.md
-# has the index digest).
+# IMAGE PINS. The searxng tag (0.1.1-rc) is published; the forage tag 1.5.0
+# carries contract 1.9.0 and is NOT YET PUBLISHED: this pull fails with
+# `manifest unknown` until the v1.5.0 tag publishes (docs/releases.md).
 # The defective 1.2.0 was withdrawn; do not roll back to it.
 # Pin an explicit version rather than the moving `latest` pointer.
 # docs/releases.md has the tag scheme and release record;
@@ -63,9 +63,9 @@ name: forage-minimal
 
 services:
   forage:
-    # ghcr.io/washingbearlabs/forage, tag 1.4.0 — contract 1.5.0, 86M default, CPU or GPU.
+    # ghcr.io/washingbearlabs/forage, tag 1.5.0 — contract 1.9.0, 86M default, CPU or GPU.
     # See IMAGE PINS above.
-    image: ghcr.io/washingbearlabs/forage:1.4.0
+    image: ghcr.io/washingbearlabs/forage:1.5.0
     restart: unless-stopped
     # Loopback only. See the DEPLOYMENT POSTURE note above; this binding is the
     # first control, not Forage's own SSRF defenses.
@@ -98,8 +98,8 @@ services:
       # credential: set it in `compose/.env`, never inline here. Bare name:
       # genuinely unset (auth off) when not supplied. When set, every route
       # but /health needs `Authorization: Bearer <token>`.
-      # The 1.4.0 image pinned above predates the token and ignores it: it
-      # needs a release with contract 1.9.0. Check /health `auth_required`.
+      # Needs contract 1.9.0 (image 1.5.0, pinned above); /health
+      # `auth_required` says whether the boot resolved a token.
       - FORAGE_API_TOKEN
       # The /extract release gate (docs/configuration.md). Bare name: unset
       # defers to config.yaml (closed). `1` opens an upload route

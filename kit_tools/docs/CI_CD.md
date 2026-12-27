@@ -377,7 +377,7 @@ Steps, in order:
    `hf_[A-Za-z0-9]{20,}`, `FORAGE_BRAVE_API_KEY`, `FORAGE_CACHE_HMAC_KEY`), run over the published image config
    JSON for all platforms.
 8. **On `v*` tags only — Release.** `CONTRACT_VERSION` is grepped out of the *tagged tree's*
-   `pipeline/contract.py` (currently `1.4.0`; a non-semver read fails the step), and the
+   `pipeline/contract.py` (currently `1.9.0`; a non-semver read fails the step), and the
    same step copies that version's **per-version entry** — its bullet at column 0 in the
    `CONTRACT_VERSION` docstring plus the two-space-indented lines under it — into
    `${RUNNER_TEMP}/contract-entry.md` with a POSIX `awk` program; an empty file (a contract
@@ -409,7 +409,7 @@ verified against GHCR afterwards rather than assumed: `v1.0.0` (commit `f4c2b16`
 minted `latest`, `1.0` and `1.0.0` at index digest `sha256:d83639cc…`, and `v1.1.0` (commit
 `06b01b14`, 2026-09-18 UTC) moved `latest` and minted `1.1` and `1.1.0` at `sha256:e1b875cc…`.
 `docs/releases.md` § "Released versions" carries the full digests, anchors and tagged commits.
-`v1.4.0` / contract `1.5.0` is published (2026-10-11, run 38104861366) and verified (v1.3.0 was folded in, never published). The previous release, **v1.2.2 / contract 1.3.0** (a PATCH; contract
+`v1.5.0` / contract `1.9.0` is prepared and not yet published. `v1.4.0` / contract `1.5.0` is published (2026-10-11, run 38104861366) and verified (v1.3.0 was folded in, never published). The previous release, **v1.2.2 / contract 1.3.0** (a PATCH; contract
 unchanged from v1.2.1), published 2026-10-04 and verified: `latest`, `1.2` and
 `1.2.2` resolve to `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`; `corpus-86m-enablement` US-004 records the cut.
 The previous release, **v1.2.1 / contract 1.3.0**, published and passed
@@ -653,7 +653,8 @@ gh cache delete <id>                # delete each index-publish-* entry
 
 The git tag **is** the version (`pyproject.toml`'s `version` is inert packaging metadata),
 and the image tag and `contract_version` are independent semvers:
-image `v1.4.0` (published 2026-10-11) serves contract `1.5.0`; the previous, `v1.2.2`, serves `1.3.0`.
+image `v1.4.0` (published 2026-10-11) serves contract `1.5.0`; the previous, `v1.2.2`, serves `1.3.0`;
+the prepared `v1.5.0` serves `1.9.0`.
 
 `v1.2.2` is cut and published; never re-run a cut for an existing tag. For any
 later release, choose a new version and repeat all owner gates (`vX.Y.Z` below).
@@ -676,7 +677,7 @@ not a release.
 deploy stage to revert. Re-pin the previous tag in the consumer's compose file
 (`image: ghcr.io/washingbearlabs/forage:<previous>`) and `docker compose -f <file> up -d`.
 `kit_tools/docs/DEPLOYMENT.md` has the operator view, including the pull/pin/verify
-sequence. The compose fragments pin `1.4.0`, published 2026-10-11: its merge-to-publication window (PR #48 merged as `49de6cc`, tagged and published the same sitting) is closed, as is the v1.2.2 window, PR #36 merged as `c213bbf` at 2026-10-03T23:18:28Z and published 2026-10-04, is closed). A future pin that lands ahead of its tag reopens such a
+sequence. The compose fragments pin `1.5.0`, **not yet published**: its merge-to-publication window is open until the `v1.5.0` tag publishes (cut from the release-prep merge commit, or revert the pin commit). The previous pin, `1.4.0`, published 2026-10-11: its merge-to-publication window (PR #48 merged as `49de6cc`, tagged and published the same sitting) is closed, as is the v1.2.2 window, PR #36 merged as `c213bbf` at 2026-10-03T23:18:28Z and published 2026-10-04, is closed). A future pin that lands ahead of its tag reopens such a
 window: cut from the release PR's merge commit in the same sitting or revert the
 pin commit, and name it in the release PR description. The previous pin, `1.2.2`,
 remains published and verified; never restore withdrawn v1.2.0.

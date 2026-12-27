@@ -321,6 +321,9 @@ MINOR when fields are only added.
   documentation-only change to the served document, no shape moves, so it rides
   this MINOR with no separate PATCH. This entry is closed: it is the epic's last
   wire-affecting change.
+  Release note (``v1.5.0``): 1.6.0, 1.7.0, 1.8.0 and 1.9.0 were never published
+  separately. A consumer moving from 1.5.0 (image ``v1.4.0``) takes the 1.6.0,
+  1.7.0, 1.8.0 and 1.9.0 entries together: all four ship in the same image.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

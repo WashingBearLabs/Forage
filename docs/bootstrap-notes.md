@@ -3235,3 +3235,16 @@ change**: the story rewrites served descriptions (`retrieval_app.py`, not hashed
 fixture are regenerated (the held golden `tests/golden/contract_1_9_0.json` regenerates
 byte-identical) and the anchor moves `eb43437f…` → `9ed66f99…` (`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`) across the four quoted
 copies. Not replayed to Poppy.
+
+### The eighty-fourth rotation: the v1.5.0 release note on the 1.9.0 entry (release prep)
+
+`27be3c53…` → `d7509b4e…` (`d7509b4ec72d7d1dca0cb51ed844dad95d17cc5f66af24b77f201354e1859f06`).
+One hashed source moves: `pipeline/contract.py`, whose closed 1.9.0 entry gains a release note: 1.6.0
+to 1.9.0 were never published separately, so a consumer moving from 1.5.0 (image `v1.4.0`) takes all
+four entries together. This follows the 1.5.0 precedent (sixty-fourth rotation). A read-only
+whole-file reversal of `contract.py` against `HEAD`, run on a copy of the tree, is also the
+all-reverted control and reproduces `27be3c53…` under default, `config.yaml` and `bench/config.yaml`.
+With `FORAGE_DEVICE=cuda` the value is `0e6348f0…`
+(`0e6348f07d6096a255f2a2913806781bed6b723a685ee55b2616f953ac77981c`; reverted: `105fbdaf…`).
+**No sanitization-behaviour change**: docstring text only. The docstring is not in the exported
+document, so `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.

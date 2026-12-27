@@ -39,10 +39,11 @@ name: forage-full
 
 services:
   forage:
-    # ghcr.io/washingbearlabs/forage, tag 1.4.0 — contract 1.5.0, 86M default, CPU or GPU.
-    # Published 2026-10-11 and verified. docs/releases.md has the release record
-    # (index digest for pinning by @sha256). Never roll back to the withdrawn 1.2.0.
-    image: ghcr.io/washingbearlabs/forage:1.4.0
+    # ghcr.io/washingbearlabs/forage, tag 1.5.0 — contract 1.9.0, 86M default, CPU or GPU.
+    # NOT YET PUBLISHED: this pull fails with `manifest unknown` until the v1.5.0
+    # tag publishes. docs/releases.md has the release record (index digest for
+    # pinning by @sha256). Never roll back to the withdrawn 1.2.0.
+    image: ghcr.io/washingbearlabs/forage:1.5.0
     restart: unless-stopped
     # Loopback only — see the DEPLOYMENT POSTURE note above.
     ports:
@@ -69,8 +70,8 @@ services:
       # credential: set it in `compose/.env`, never inline here. Bare name:
       # genuinely unset (auth off) when not supplied. When set, every route
       # but /health needs `Authorization: Bearer <token>`.
-      # The 1.4.0 image pinned above predates the token and ignores it: it
-      # needs a release with contract 1.9.0. Check /health `auth_required`.
+      # Needs contract 1.9.0 (image 1.5.0, pinned above); /health
+      # `auth_required` says whether the boot resolved a token.
       - FORAGE_API_TOKEN
       # The /extract release gate (docs/configuration.md). Bare name: unset
       # defers to config.yaml (closed). `1` opens an upload route
