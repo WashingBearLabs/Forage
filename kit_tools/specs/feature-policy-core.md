@@ -156,23 +156,23 @@ values; no route is wired yet.
   `retrieval_app.py`).
 
 **Acceptance Criteria:**
-- [ ] `pipeline/policy_core.py` exposes `OperatorPolicy`, `RequestPolicyInputs`, `EffectivePolicy` and a
+- [x] `pipeline/policy_core.py` exposes `OperatorPolicy`, `RequestPolicyInputs`, `EffectivePolicy` and a
       pure `resolve`, with no I/O, no globals and no FastAPI imports
-- [ ] Table-driven tests cover each rule: fail-closed can be set on but not off under the floor; the
+- [x] Table-driven tests cover each rule: fail-closed can be set on but not off under the floor; the
       threshold can be lowered but never raised above the ceiling; a caller never adds a trusted or
       verified host; a caller may add blocked hosts but never remove operator ones; a caller-blocked
       operator-trusted host is blocked
-- [ ] `ignored` contains exactly the right tokens: a caller trusted entry the operator grants produces no
+- [x] `ignored` contains exactly the right tokens: a caller trusted entry the operator grants produces no
       token; one it does not grant produces `trusted_not_granted`; same for verified
-- [ ] Boot refuses (closed token naming the key, never the value): a non-list or invalid operator trust
+- [x] Boot refuses (closed token naming the key, never the value): a non-list or invalid operator trust
       entry, an oversize operator list, an explicit ceiling below the threshold, an unknown `policy.*` key
-- [ ] An operator trust entry also matched by `seed_blocklist` boots with the `policy_trusted_also_blocked`
+- [x] An operator trust entry also matched by `seed_blocklist` boots with the `policy_trusted_also_blocked`
       WARNING
-- [ ] `policy` and its leaves are accepted by `FORAGE_CONFIG_OVERLAY` and merge leaf by leaf
-- [ ] No route behaviour changes in this story
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `policy` and its leaves are accepted by `FORAGE_CONFIG_OVERLAY` and merge leaf by leaf
+- [x] No route behaviour changes in this story
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Wire `/retrieve` to the resolver and open the held contract entry
 
