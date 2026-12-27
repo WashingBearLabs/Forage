@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: posture-rewrite
-status: active
+status: completed
 session_ready: true
 depends_on: [signals-only, api-token, session-policy-schema]
 vision_ref: "T4.1 — rewrite the README / SECURITY posture to the guarantee/detection split"
@@ -11,7 +11,8 @@ epic: forage-policy-core
 epic_seq: 5
 epic_final: true
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Posture Rewrite — The Guarantee/Detection Split, Everywhere It Is Stated
