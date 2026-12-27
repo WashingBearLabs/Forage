@@ -122,26 +122,26 @@ malformed header and the right token.
 - `pipeline/contract.py` is hashed: record the rotation. Regenerate the export, anchor and held golden.
 
 **Acceptance Criteria:**
-- [ ] With a token set, each guarded route (`/retrieve`, `/search`, `/extract`, `/metrics`, `/docs`,
+- [x] With a token set, each guarded route (`/retrieve`, `/search`, `/extract`, `/metrics`, `/docs`,
       `/redoc`, `/openapi.json`, and an unknown path) returns 401 with `WWW-Authenticate: Bearer` for: no
       header, a wrong token, a non-Bearer scheme, an empty token, two `Authorization` headers
-- [ ] `Authorization: bearer <token>` (lower-case scheme) is accepted
-- [ ] With the right token, each route behaves as with no token configured
-- [ ] `/health` answers 200 with no header whether or not a token is set; `/health/` is not exempt
-- [ ] An unauthenticated `/extract` upload is refused before its body is read (admission counters unchanged)
-- [ ] A websocket connection attempt is closed with 1008 when auth is required
-- [ ] Auth required with a missing digest refuses every guarded request (test)
-- [ ] With no token set, no route returns 401 (test over every route)
-- [ ] The 401 body and headers never echo the presented token
-- [ ] One test boots through the real lifespan with a token set and gets a 401
-- [ ] `unauthorized` is in `ErrorCode` and the new cross-route set but not in `ExtractErrorCode`; the 401 is
+- [x] `Authorization: bearer <token>` (lower-case scheme) is accepted
+- [x] With the right token, each route behaves as with no token configured
+- [x] `/health` answers 200 with no header whether or not a token is set; `/health/` is not exempt
+- [x] An unauthenticated `/extract` upload is refused before its body is read (admission counters unchanged)
+- [x] A websocket connection attempt is closed with 1008 when auth is required
+- [x] Auth required with a missing digest refuses every guarded request (test)
+- [x] With no token set, no route returns 401 (test over every route)
+- [x] The 401 body and headers never echo the presented token
+- [x] One test boots through the real lifespan with a token set and gets a 401
+- [x] `unauthorized` is in `ErrorCode` and the new cross-route set but not in `ExtractErrorCode`; the 401 is
       declared on the four routes; export, anchor and held golden regenerated
-- [ ] `_APP_DESCRIPTION`, the `MetricsResponse` docstring and the posture table no longer say the API has no
+- [x] `_APP_DESCRIPTION`, the `MetricsResponse` docstring and the posture table no longer say the API has no
       token; the tests pinning them are updated
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Compose, smoke and operator docs
 
