@@ -83,18 +83,18 @@ what Forage guarantees, what it detects and how to turn on the token and signals
   to publish the port.
 
 **Acceptance Criteria:**
-- [ ] README states the five posture points (browser points as direction), the optional token, signals-only
+- [x] README states the five posture points (browser points as direction), the optional token, signals-only
       and the no-weights consequence, and keeps the private-network advice
-- [ ] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of the browser
+- [x] Root `SECURITY.md` states the guarantee/detection split and how to report a bypass of the browser
       egress route (release-blocking) or another network control
-- [ ] `docs/configuration.md`, `docs/corpus.md`, both config comments and the GOVERNANCE posture line describe
+- [x] `docs/configuration.md`, `docs/corpus.md`, both config comments and the GOVERNANCE posture line describe
       the current posture
-- [ ] Corpus figures are linked to `docs/corpus.md` / the baseline, not copied
-- [ ] The pinning tests (corpus, governance, the `test_contract_metrics.py` posture-table tests) are updated
+- [x] Corpus figures are linked to `docs/corpus.md` / the baseline, not copied
+- [x] The pinning tests (corpus, governance, the `test_contract_metrics.py` posture-table tests) are updated
       in this story, not deleted
-- [ ] The removed sentences are recorded in Implementation Notes
-- [ ] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py tests/test_contract_metrics.py` passes
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] The removed sentences are recorded in Implementation Notes
+- [x] `uv run pytest tests/test_corpus_docs.py tests/test_governance_docs.py tests/test_contract_metrics.py` passes
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-002: Served descriptions, the contract regeneration and compose comments
 
