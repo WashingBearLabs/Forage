@@ -335,13 +335,13 @@ widening request.
 - Held contract entry: continuation line naming the counters; regenerate.
 
 **Acceptance Criteria:**
-- [ ] `/metrics` exposes `policy.ignored.<token>` for the four tokens, starting at 0
-- [ ] Each counter increments exactly once per request that carries its token, on `/retrieve` (fresh and
+- [x] `/metrics` exposes `policy.ignored.<token>` for the four tokens, starting at 0
+- [x] Each counter increments exactly once per request that carries its token, on `/retrieve` (fresh and
       cache hit) and `/search`
-- [ ] `tests/test_contract_metrics.py` pins the new counters; the held entry names them
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `tests/test_contract_metrics.py` pins the new counters; the held entry names them
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
