@@ -61,18 +61,18 @@ with invalid characters.
   rotation in this story.
 
 **Acceptance Criteria:**
-- [ ] Unset or blank `FORAGE_API_TOKEN` boots with `auth_required: false`
-- [ ] A valid value (printable ASCII, ≥ 32 bytes after stripping) boots with `auth_required: true`
-- [ ] A too-short or non-printable value refuses boot with a closed log token naming the variable, never
+- [x] Unset or blank `FORAGE_API_TOKEN` boots with `auth_required: false`
+- [x] A valid value (printable ASCII, ≥ 32 bytes after stripping) boots with `auth_required: true`
+- [x] A too-short or non-printable value refuses boot with a closed log token naming the variable, never
       the value
-- [ ] The variable is read exactly once, in the lifespan; only its digest is kept
-- [ ] No captured log record during boot contains the token (test); worker child environments do not
+- [x] The variable is read exactly once, in the lifespan; only its digest is kept
+- [x] No captured log record during boot contains the token (test); worker child environments do not
       contain it (test)
-- [ ] Export, anchor and held golden regenerated; `tests/test_contract_export.py` passes
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Export, anchor and held golden regenerated; `tests/test_contract_export.py` passes
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Require the token on every route except `/health`
 
