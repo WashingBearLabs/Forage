@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypedDict, cast, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
 import yaml
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -91,6 +91,7 @@ from pipeline.orchestrator import (
 )
 from pipeline.pdf_subprocess import SpoolDirectoryError, spool_dir
 from pipeline.policy_config import operator_policy_from_config
+from pipeline.policy_core import OperatorPolicy, RequestPolicyInputs, resolve
 from pipeline.retrieve_limits import (
     FetchTransportState,
     RetrieveConfigurationError,
@@ -1996,8 +1997,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             len(cast(list[object], user_agents)),
         )
     app.state.retrieve_settings = retrieve_settings
-    # The operator's policy is worked out once, here. Nothing reads it yet: the
-    # routes are wired to `resolve` by later stories. Refuses boot on a bad
+    # The operator's policy is worked out once, here; the routes read it through
+    # `resolve`. Refuses boot on a bad
     # `policy:` block or a ceiling below the threshold.
     app.state.operator_policy = operator_policy_from_config(
         config,
@@ -2242,6 +2243,7 @@ app.state.fetch_transport_state = FetchTransportState(
 # The search handler also supports transports that never fire lifespan events.
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
+app.state.operator_policy = OperatorPolicy()
 app.state.promptguard_settings = PromptGuardSettings()
 app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
 app.state.extraction_metrics = ExtractionMetrics()
@@ -2601,29 +2603,6 @@ def promptguard_threshold_from_config(config: dict[str, Any]) -> float:
         return 0.85
 
 
-class _PromptGuardPolicyUpdates(TypedDict):
-    promptguard_fail_closed: bool
-    promptguard_threshold: float
-
-
-def _promptguard_policy_updates(
-    body: RetrieveRequest | SearchRequest,
-    settings: RetrieveSettings,
-    threshold_default: float,
-) -> _PromptGuardPolicyUpdates:
-    threshold = body.promptguard_threshold
-    if threshold is None:
-        threshold = threshold_default
-    updates: _PromptGuardPolicyUpdates = {
-        "promptguard_fail_closed": (
-            body.promptguard_fail_closed or settings.promptguard_fail_closed_floor
-        ),
-        "promptguard_threshold": min(threshold, settings.promptguard_threshold_ceiling),
-    }
-    assert updates.keys() <= type(body).model_fields.keys()
-    return updates
-
-
 @app.post(
     "/retrieve",
     response_model=RetrievedContent,
@@ -2643,8 +2622,9 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     chunks, per result `content_kind` — from the configured provider chain,
     every result sanitized, never cached.
 
-    Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
-    and `verified_domains`; only `/search` honours `allow_paid_fallback`,
+    Only `/retrieve` honours `cache_ttl_hours` and `extract_mode`, and accepts
+    `trusted_domains` and `verified_domains` only to compare them with operator
+    policy (they never grant trust); only `/search` honours `allow_paid_fallback`,
     `num_results` and `providers` and scans every result at trust tier `standard`.
     Shared by both routes: `blocked_domains`, `promptguard_threshold` and
     `promptguard_fail_closed`. On both routes, an omitted or null threshold
@@ -2663,10 +2643,10 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
                 reason=POLICY_DOMAIN_LIST_TOO_LARGE,
                 request_id=uuid.uuid4().hex,
             )
-        trusted_domains, trusted_dropped = normalize_domain_entries(
+        requested_trusted, trusted_dropped = normalize_domain_entries(
             body.trusted_domains, denylist=False, budget_bytes=budget
         )
-        verified_domains, verified_dropped = normalize_domain_entries(
+        requested_verified, verified_dropped = normalize_domain_entries(
             body.verified_domains, denylist=False, budget_bytes=budget
         )
         blocked_domains, blocked_dropped = normalize_domain_entries(
@@ -2675,16 +2655,15 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
         retrieve_metrics.policy_invalid_domain_entry += (
             trusted_dropped + verified_dropped + blocked_dropped
         )
-        policy = _promptguard_policy_updates(
-            body, retrieve_settings, request.app.state.promptguard_threshold_default
-        )
-        body = body.model_copy(
-            update={
-                **policy,
-                "trusted_domains": trusted_domains,
-                "verified_domains": verified_domains,
-                "blocked_domains": blocked_domains,
-            }
+        policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                trusted_domains=requested_trusted,
+                verified_domains=requested_verified,
+                blocked_domains=blocked_domains,
+            ),
         )
         content = await run_retrieve_pipeline(
             body,
@@ -2692,7 +2671,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
             classifier=request.app.state.classifier,
             config=request.app.state.config,
             sanitizer_revision=_resolved_sanitizer_revision(request.app.state),
-            promptguard_threshold=policy["promptguard_threshold"],
+            policy=policy,
             promptguard_settings=request.app.state.promptguard_settings,
             settings=retrieve_settings,
             retrieve_metrics=retrieve_metrics,
@@ -2708,8 +2687,9 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     retrieve_metrics.record_content(content)
     return content.model_copy(
         update={
-            "effective_promptguard_fail_closed": policy["promptguard_fail_closed"],
-            "effective_promptguard_threshold": policy["promptguard_threshold"],
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
         }
     )
 
@@ -2901,7 +2881,9 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
 
     Only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
     and scans every result at trust tier `standard`; only `/retrieve` honours
-    `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`.
+    `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
+    `verified_domains` only to compare them with operator policy (they never
+    grant trust).
     Shared by both routes: `blocked_domains`, `promptguard_threshold` and
     `promptguard_fail_closed`. On both routes, an omitted or null threshold
     uses the validated `config.yaml` default (shipped as 0.85), then
@@ -2910,12 +2892,19 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     search_metrics: SearchMetrics = request.app.state.search_metrics
     search_metrics.requests += 1
     search_targets: SearchTargets = request.app.state.search_targets
-    policy = _promptguard_policy_updates(
-        body,
-        request.app.state.retrieve_settings,
-        request.app.state.promptguard_threshold_default,
+    policy = resolve(
+        request.app.state.operator_policy,
+        RequestPolicyInputs(
+            fail_closed=body.promptguard_fail_closed,
+            threshold=body.promptguard_threshold,
+        ),
     )
-    body = body.model_copy(update=policy)
+    body = body.model_copy(
+        update={
+            "promptguard_fail_closed": policy.fail_closed,
+            "promptguard_threshold": policy.threshold,
+        }
+    )
     configured_chain = _resolved_search_providers(request.app.state)
     effective_chain, ignored_count = apply_request_policy(configured_chain, body)
     search_metrics.policy_unknown_provider += ignored_count
@@ -2948,7 +2937,7 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             blocked_domains=blocked_domains,
             config=request.app.state.config,
             classifier=request.app.state.classifier,
-            promptguard_threshold=policy["promptguard_threshold"],
+            promptguard_threshold=policy.threshold,
             promptguard_settings=request.app.state.promptguard_settings,
             search_metrics=search_metrics,
             classification_semaphore=request.app.state.classification_semaphore,
@@ -2964,7 +2953,7 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     search_metrics.record_response(response)
     return response.model_copy(
         update={
-            "effective_promptguard_fail_closed": policy["promptguard_fail_closed"],
-            "effective_promptguard_threshold": policy["promptguard_threshold"],
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
         }
     )

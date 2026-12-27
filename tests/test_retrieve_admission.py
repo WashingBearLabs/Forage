@@ -40,7 +40,12 @@ from retrieval_app import (
     SearchMetrics,
     app,
 )
-from tests.fakes import ChunkStream, FakeContentCache, make_mock_classifier
+from tests.fakes import (
+    ChunkStream,
+    FakeContentCache,
+    default_policy,
+    make_mock_classifier,
+)
 
 _URL = "https://example.com/"
 _PAGE = b"<html><body><p>A calm page about gardening.</p></body></html>"
@@ -111,7 +116,7 @@ class _Admission:
             classifier=overrides.pop("classifier", None),
             config={},
             sanitizer_revision="revision-under-test",
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=self.settings,
             retrieve_metrics=self.metrics,
             classification_semaphore=self.semaphore,
@@ -506,7 +511,7 @@ async def test_total_fetch_deadline_stops_periodic_stream_and_unblocks_queue(
             classifier=None,
             config={},
             sanitizer_revision="test",
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=depth_one.settings,
             retrieve_metrics=depth_one.metrics,
             classification_semaphore=depth_one.semaphore,

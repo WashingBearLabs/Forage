@@ -50,7 +50,7 @@ from retrieval_app import (
     app,
     lifespan,
 )
-from tests.fakes import make_mock_classifier
+from tests.fakes import default_policy, make_mock_classifier
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -487,7 +487,7 @@ async def test_fetch_url_receives_the_selected_transport(
             classifier=make_mock_classifier(),
             config={},
             sanitizer_revision="a" * 64,
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=settings,
             retrieve_metrics=metrics,
             classification_semaphore=asyncio.Semaphore(1),

@@ -36,7 +36,7 @@ from pipeline.stage1_pdf import (
     extract_pdf,
 )
 from pipeline.stage5_url_audit import FetchResult
-from tests.fakes import assert_frozen
+from tests.fakes import assert_frozen, default_policy
 
 # ---------------------------------------------------------------------------
 # Helpers -- build minimal PDFs in memory
@@ -726,7 +726,7 @@ async def test_retrieve_task_cancellation_keeps_admission_until_pdf_cleanup(
             classifier=None,
             config={},
             sanitizer_revision="a" * 64,
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=settings,
             retrieve_metrics=metrics,
             classification_semaphore=asyncio.Semaphore(1),

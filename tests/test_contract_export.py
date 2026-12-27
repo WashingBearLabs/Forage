@@ -163,20 +163,13 @@ def test_exported_domain_policy_cautions(tier: str) -> None:
         "a leading dot",
         "apex and every subdomain",
         "IP literal matches only itself",
-        "multi-tenant",
-        "registry-level",
-        ".co.uk",
-        ".github.io",
-        ".s3.amazonaws.com",
-        "policy_suffix_trusted_skip",
+        # A caller's list is compared with the operator's and never grants a tier.
+        f"operator's policy.{tier}_domains",
+        "never grants",
+        f"{tier}_not_granted",
+        "ignored_policy_inputs",
     ):
         assert text in description
-    if tier == "trusted":
-        assert "skips injection classification" in description
-    else:
-        assert "degrade open when the classifier is unavailable" in description
-        assert "promptguard_fail_closed_floor" in description
-        assert "wait timeout" in description
 
 
 @pytest.fixture

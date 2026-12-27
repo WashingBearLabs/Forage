@@ -62,6 +62,7 @@ from pipeline.pdf_subprocess import (
     extract_pdf_bytes_in_subprocess,
     extract_pdf_in_subprocess,
 )
+from pipeline.policy_core import EffectivePolicy
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import (
     FAILURE_CLASSES,
@@ -405,7 +406,7 @@ async def run_retrieve_pipeline(
     classifier: PromptGuardClassifier | None,
     config: dict[str, Any],
     sanitizer_revision: str,
-    promptguard_threshold: float,
+    policy: EffectivePolicy,
     settings: RetrieveSettings,
     retrieve_metrics: RetrieveMetricsSink,
     classification_semaphore: asyncio.Semaphore,
@@ -436,9 +437,12 @@ async def run_retrieve_pipeline(
         defaulted limits parameter would be the second, unbounded limits path
         this spec exists to prevent, exactly as
         ``run_extract_pipeline_from_file`` takes its ``ExtractionSettings``.
-    promptguard_threshold:
-        Handler-resolved threshold, shared by classification and the cache
-        fingerprint. The nullable request field is never read here.
+    policy:
+        The :class:`~pipeline.policy_core.EffectivePolicy` the handler resolved
+        from the operator's policy and the request. Trust tier, fail-closed,
+        threshold and the merged blocklist come only from here, and the same
+        values reach the cache fingerprint. The request's own trust, fail-closed
+        and threshold fields are never read for policy.
     retrieve_metrics:
         The ``/metrics`` retrieve counters this pipeline increments directly.
     classification_semaphore:
@@ -469,15 +473,15 @@ async def run_retrieve_pipeline(
     classifier_loaded = classifier is not None and classifier.loaded
     entry_device = snap.device if (snap := device_snapshot(classifier)) else None
 
-    # Operator entries precede the independently budgeted caller list.
-    seed_blocklist: list[str] = config.get("seed_blocklist", [])
-    blocked_domains = list(dict.fromkeys([*seed_blocklist, *request.blocked_domains]))
+    # Operator entries precede the independently budgeted caller list; the
+    # resolver already merged them.
+    blocked_domains = list(policy.blocked_domains)
     cache_policy = cache_policy_fingerprint(
-        trusted_domains=request.trusted_domains,
-        verified_domains=request.verified_domains,
+        trusted_domains=list(policy.trusted_domains),
+        verified_domains=list(policy.verified_domains),
         blocked_domains=blocked_domains,
-        promptguard_threshold=promptguard_threshold,
-        promptguard_fail_closed=request.promptguard_fail_closed,
+        promptguard_threshold=policy.threshold,
+        promptguard_fail_closed=policy.fail_closed,
         classifier_loaded=classifier_loaded,
         active_device=entry_device,
         sanitizer_revision=sanitizer_revision,
@@ -731,8 +735,8 @@ async def run_retrieve_pipeline(
     trust_tier = TrustTier(
         _resolve_request_trust_tier(
             domain,
-            request.trusted_domains,
-            request.verified_domains,
+            policy.trusted_domains,
+            policy.verified_domains,
             blocked_domains,
         )
     )
@@ -741,9 +745,9 @@ async def run_retrieve_pipeline(
         if isinstance(host, CanonicalHost):
             entry = matched_entry(
                 host.host,
-                request.trusted_domains
+                policy.trusted_domains
                 if trust_tier == TrustTier.TRUSTED
-                else request.verified_domains,
+                else policy.verified_domains,
             )
             if entry is not None and entry.startswith("."):
                 retrieve_metrics.policy_suffix_trusted_skip += 1
@@ -765,8 +769,8 @@ async def run_retrieve_pipeline(
             extraction=extraction,
             trust_tier=trust_tier,
             classifier=classifier,
-            promptguard_threshold=promptguard_threshold,
-            promptguard_fail_closed=request.promptguard_fail_closed,
+            promptguard_threshold=policy.threshold,
+            promptguard_fail_closed=policy.fail_closed,
             promptguard_settings=promptguard_settings,
             promptguard_metrics=retrieve_metrics,
             extract_mode=request.extract_mode,
@@ -2254,9 +2258,9 @@ async def run_search_pipeline(
 
 def _resolve_request_trust_tier(
     domain: str,
-    trusted_domains: list[str],
-    verified_domains: list[str],
-    blocked_domains: list[str],
+    trusted_domains: Sequence[str],
+    verified_domains: Sequence[str],
+    blocked_domains: Sequence[str],
 ) -> str:
     """Resolve the trust tier string for a domain from canonical request lists."""
     host = canonicalize_host(domain)

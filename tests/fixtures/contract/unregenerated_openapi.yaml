@@ -921,11 +921,13 @@ components:
 
         every result sanitized, never cached. Only `/retrieve` honours
 
-        `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`;
+        `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
 
-        only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
+        `verified_domains` only to compare them with operator policy (they never
 
-        and scans every result at trust tier `standard`.
+        grant trust); only `/search` honours `allow_paid_fallback`, `num_results`
+
+        and `providers` and scans every result at trust tier `standard`.
 
         Shared by both routes: `blocked_domains`, `promptguard_threshold` and
 
@@ -963,10 +965,12 @@ components:
           type: string
         promptguard_fail_closed:
           default: true
-          description: When True, block content if PromptGuard is unavailable (fail-closed).
-            When False, allow with a trust penalty (fail-open). Bounded by the operator's
-            floor; trusted_domains skips classification (trusted_tier), and verified_domains
-            (VERIFIED) degrades open when unavailable regardless of this flag.
+          description: 'When True, block content if PromptGuard is unavailable (fail-closed).
+            When False, allow with a trust penalty (fail-open). Bounded by the operator''s
+            floor: a caller may narrow policy to fail-closed but never loosen it. Hosts the
+            operator lists in policy.trusted_domains skip classification (trusted_tier), and
+            policy.verified_domains hosts (VERIFIED) degrade open when unavailable regardless
+            of this flag.'
           title: Promptguard Fail Closed
           type: boolean
         promptguard_threshold:
@@ -980,12 +984,12 @@ components:
             (shipped as 0.85). The requested or default value is bounded by promptguard_threshold_ceiling.
           title: Promptguard Threshold
         trusted_domains:
-          description: 'Domains to treat as trusted: bare entries match exactly; a leading
-            dot covers the apex and every subdomain; an IP literal matches only itself. A
-            leading-dot trusted_domains entry skips injection classification for every host
-            under that suffix. Never name a multi-tenant or registry-level apex (.co.uk, .github.io,
-            .s3.amazonaws.com). policy_suffix_trusted_skip counts wildcard-caused resolution
-            to either trusted or verified (counter added by US-007).'
+          description: 'Domains the caller asks to treat as trusted. Compared against the
+            operator''s policy.trusted_domains and never grants trust: an entry the operator
+            has not granted is ignored (reported as trusted_not_granted in ignored_policy_inputs)
+            and the host is classified as usual. Entries use the operator''s syntax: bare
+            entries match exactly; a leading dot covers the apex and every subdomain; an IP
+            literal matches only itself.'
           items:
             type: string
           title: Trusted Domains
@@ -996,14 +1000,12 @@ components:
           title: Url
           type: string
         verified_domains:
-          description: 'Domains to treat as verified: bare entries match exactly; a leading
-            dot covers the apex and every subdomain; an IP literal matches only itself. A
-            leading-dot verified_domains entry makes every host under that suffix degrade
-            open when the classifier is unavailable, including under promptguard_fail_closed_floor
-            and a load-triggered classification wait timeout. Never name a multi-tenant or
-            registry-level apex (.co.uk, .github.io, .s3.amazonaws.com). policy_suffix_trusted_skip
-            counts wildcard-caused resolution to either trusted or verified (counter added
-            by US-007).'
+          description: 'Domains the caller asks to treat as verified. Compared against the
+            operator''s policy.verified_domains and never grants a tier: an entry the operator
+            has not granted is ignored (reported as verified_not_granted in ignored_policy_inputs)
+            and the host fails closed when the classifier is unavailable. Entries use the
+            operator''s syntax: bare entries match exactly; a leading dot covers the apex
+            and every subdomain; an IP literal matches only itself.'
           items:
             type: string
           title: Verified Domains
@@ -1066,18 +1068,18 @@ components:
           description: 'Policy applied to this request''s promptguard_fail_closed flag, bounded
             by the operator''s floor. Decides behaviour only when the classifier is unavailable
             (absent or classification wait timed out), not whether content was scanned; read
-            promptguard_state for that. Neither effective policy field overrides caller-supplied
-            trust tiers: a trusted_domains match skips classification (trusted_tier), and
-            a verified_domains match (VERIFIED) degrades open when unavailable.'
+            promptguard_state for that. Trust tiers come from the operator''s policy.trusted_domains
+            and policy.verified_domains, never from the request: a trusted match skips classification
+            (trusted_tier), and a verified match (VERIFIED) degrades open when unavailable.'
           title: Effective Promptguard Fail Closed
           type: boolean
         effective_promptguard_threshold:
           default: 0.85
           description: 'Block threshold applied to this request, bounded by the operator''s
             ceiling. Reports policy, not whether content was scanned; read promptguard_state
-            for that. Neither effective policy field overrides caller-supplied trust tiers:
-            a trusted_domains match skips classification (trusted_tier), and a verified_domains
-            match (VERIFIED) degrades open when the classifier is unavailable.'
+            for that. Trust tiers come from the operator''s policy, never from the request:
+            a trusted match skips classification (trusted_tier), and a verified match (VERIFIED)
+            degrades open when the classifier is unavailable.'
           maximum: 1.0
           minimum: 0.0
           title: Effective Promptguard Threshold
@@ -1087,6 +1089,15 @@ components:
           minLength: 1
           title: Final Url
           type: string
+        ignored_policy_inputs:
+          description: 'Request values that tried to loosen operator policy and were ignored,
+            as a closed set of tokens in a fixed order: fail_closed_floor, threshold_ceiling,
+            trusted_not_granted, verified_not_granted. Empty when nothing was ignored. Stamped
+            on every 200, including cache hits. Added in contract 1.9.0.'
+          items:
+            type: string
+          title: Ignored Policy Inputs
+          type: array
         injection_detected:
           default: false
           description: Whether prompt-injection was detected
@@ -1360,9 +1371,11 @@ components:
 
         `allow_paid_fallback`, `num_results` and `providers` and scans every result
 
-        at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours`,
+        at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and
 
-        `extract_mode`, `trusted_domains` and `verified_domains`.
+        `extract_mode`, and accepts `trusted_domains` and `verified_domains` only
+
+        to compare them with operator policy (they never grant trust).
 
         Shared by both routes: `blocked_domains`, `promptguard_threshold` and
 
@@ -1450,13 +1463,13 @@ components:
       properties:
         effective_promptguard_fail_closed:
           default: true
-          description: 'Policy applied to this request''s promptguard_fail_closed flag, bounded
-            by the operator''s floor. Decides behaviour only when the classifier is unavailable
+          description: Policy applied to this request's promptguard_fail_closed flag, bounded
+            by the operator's floor. Decides behaviour only when the classifier is unavailable
             (absent or classification wait timed out), not whether results were scanned; read
             omissions, suspicious, promptguard_unavailable and unscanned_results for that.
-            This route uses STANDARD tier; the floor does not override caller-supplied trust
-            tiers on /retrieve: trusted_domains skips classification (trusted_tier), and verified_domains
-            (VERIFIED) degrades open when unavailable.'
+            This route uses STANDARD tier; on /retrieve the operator's trusted domains skip
+            classification (trusted_tier), and its verified domains (VERIFIED) degrade open
+            when unavailable.
           title: Effective Promptguard Fail Closed
           type: boolean
         effective_promptguard_threshold:
@@ -1737,7 +1750,7 @@ info:
     Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
     returned is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.8.0
+  version: 1.9.0
 openapi: 3.1.0
 paths:
   /extract:
@@ -1890,9 +1903,11 @@ paths:
         every result sanitized, never cached.
 
 
-        Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains`
+        Only `/retrieve` honours `cache_ttl_hours` and `extract_mode`, and accepts
 
-        and `verified_domains`; only `/search` honours `allow_paid_fallback`,
+        `trusted_domains` and `verified_domains` only to compare them with operator
+
+        policy (they never grant trust); only `/search` honours `allow_paid_fallback`,
 
         `num_results` and `providers` and scans every result at trust tier `standard`.
 
@@ -1948,7 +1963,11 @@ paths:
 
         and scans every result at trust tier `standard`; only `/retrieve` honours
 
-        `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`.
+        `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
+
+        `verified_domains` only to compare them with operator policy (they never
+
+        grant trust).
 
         Shared by both routes: `blocked_domains`, `promptguard_threshold` and
 

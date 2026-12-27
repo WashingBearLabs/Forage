@@ -51,7 +51,7 @@ from pipeline.stage2_structural import StructuralScanResult
 from pipeline.stage5_url_audit import FetchResult
 from retrieval_app import ExtractionAdmissionController, RetrieveMetrics
 from scripts.corpus.records import load_corpus, page_document
-from tests.fakes import make_mock_classifier
+from tests.fakes import default_policy, make_mock_classifier
 
 _URL = "https://example.com/page"
 _THRESHOLD = 1000
@@ -137,7 +137,7 @@ class _Harness:
             classifier=self.classifier,
             config={},
             sanitizer_revision="a" * 64,
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=self.settings,
             retrieve_metrics=self.metrics,
             classification_semaphore=asyncio.Semaphore(1),

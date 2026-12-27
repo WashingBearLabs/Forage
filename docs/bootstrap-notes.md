@@ -3015,6 +3015,22 @@ input joins; `retrieval_app.py` and `models.py` are not hashed. A read-only whol
 moved. Old cache keys invalidate. `contract/openapi.yaml` and its anchor are regenerated
 (`2736d12a…`) and the four quoted copies updated. Not replayed to Poppy.
 
+### The seventy-third rotation: `/retrieve` takes policy from the resolver and contract 1.9.0 (`policy-core` US-003)
+
+`ffe615f7…` → `4cf1d5f1…` (`4cf1d5f1876c7bbed58fb805da526fdfb727b385f23e16c71b62359bb9d74aec`).
+**Not a sanitization-behaviour change** for any request the shipped config could already make:
+the sanitizing stages are untouched. Two hashed sources move: `pipeline/orchestrator.py`
+(`run_retrieve_pipeline` takes an `EffectivePolicy` parameter and reads trust tier, fail-closed,
+threshold and the merged blocklist only from it, not from the request) and `pipeline/contract.py`
+(`CONTRACT_VERSION` `1.8.0` → `1.9.0` and the held 1.9.0 entry). No hashed input joins;
+`retrieval_app.py`, `models.py` and `pipeline/policy_core.py` are not hashed. A read-only whole-file
+reversal against `HEAD` of `orchestrator.py` alone gives `9291637a…` and of `contract.py` alone
+gives `74d0cf6b…`; both reverted together reproduce `ffe615f7…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate, which also retires any entry written under caller
+trust. `contract/openapi.yaml` and its anchor (`a317fd02…`) are regenerated, the four quoted copies
+updated, and `tests/golden/contract_1_9_0.json` frozen. The held entry is open: later `policy-core` stories add continuation lines. Not replayed to
+Poppy.
+
 ### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
 
 Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`

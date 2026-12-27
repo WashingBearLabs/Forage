@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.8.0"
+CONTRACT_VERSION = "1.9.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -251,6 +251,19 @@ MINOR when fields are only added.
   lifespan-free app). Publishing the version is a deliberate disclosure,
   following ``promptguard_model`` and ``sanitizer_revision``. Both additions
   are additive; a consumer comparing MAJOR keeps working untouched.
+* ``1.9.0`` — ``policy-core`` (held: later stories of the epic add continuation
+  lines here). ``POST /retrieve``'s ``RetrievedContent`` gains
+  ``ignored_policy_inputs``, a list drawn from the closed tokens
+  ``fail_closed_floor``, ``threshold_ceiling``, ``trusted_not_granted`` and
+  ``verified_not_granted`` (empty by default), stamped on every 200 beside
+  ``effective_promptguard_fail_closed`` and ``effective_promptguard_threshold``,
+  cache hits included. The operator is the only author of trust: a request's
+  ``trusted_domains`` and ``verified_domains`` are compared with the operator's
+  ``policy`` lists and never grant a tier, so a host the operator has not
+  granted is classified and fails closed like any other. The request fields
+  stay accepted and validate as before; their descriptions, and the
+  ``RetrieveRequest`` / ``SearchRequest`` docstrings and route descriptions,
+  now say so (governance ruling (n)). Additive; no field is removed or retyped.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

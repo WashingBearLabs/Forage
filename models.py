@@ -126,9 +126,10 @@ class RetrievedContent(BaseModel):
             "bounded by the operator's floor. Decides behaviour only when the "
             "classifier is unavailable (absent or classification wait timed out), "
             "not whether content was scanned; read promptguard_state for that. "
-            "Neither effective policy field overrides caller-supplied trust tiers: "
-            "a trusted_domains match skips classification (trusted_tier), and a "
-            "verified_domains match (VERIFIED) degrades open when unavailable."
+            "Trust tiers come from the operator's policy.trusted_domains and "
+            "policy.verified_domains, never from the request: a trusted match "
+            "skips classification (trusted_tier), and a verified match "
+            "(VERIFIED) degrades open when unavailable."
         ),
     )
     effective_promptguard_threshold: float = Field(
@@ -138,10 +139,20 @@ class RetrievedContent(BaseModel):
         description=(
             "Block threshold applied to this request, bounded by the operator's "
             "ceiling. Reports policy, not whether content was scanned; read "
-            "promptguard_state for that. Neither effective policy field overrides "
-            "caller-supplied trust tiers: a trusted_domains match skips "
-            "classification (trusted_tier), and a verified_domains match "
+            "promptguard_state for that. Trust tiers come from the operator's "
+            "policy, never from the request: a trusted match skips "
+            "classification (trusted_tier), and a verified match "
             "(VERIFIED) degrades open when the classifier is unavailable."
+        ),
+    )
+    ignored_policy_inputs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Request values that tried to loosen operator policy and were "
+            "ignored, as a closed set of tokens in a fixed order: "
+            "fail_closed_floor, threshold_ceiling, trusted_not_granted, "
+            "verified_not_granted. Empty when nothing was ignored. Stamped on "
+            "every 200, including cache hits. Added in contract 1.9.0."
         ),
     )
 
@@ -278,9 +289,10 @@ class RetrieveRequest(BaseModel):
     provider-extracted content for a query across sources — snippets or
     chunks, per result `content_kind` — from the configured provider chain,
     every result sanitized, never cached. Only `/retrieve` honours
-    `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`;
-    only `/search` honours `allow_paid_fallback`, `num_results` and `providers`
-    and scans every result at trust tier `standard`.
+    `cache_ttl_hours` and `extract_mode`, and accepts `trusted_domains` and
+    `verified_domains` only to compare them with operator policy (they never
+    grant trust); only `/search` honours `allow_paid_fallback`, `num_results`
+    and `providers` and scans every result at trust tier `standard`.
     Shared by both routes: `blocked_domains`, `promptguard_threshold` and
     `promptguard_fail_closed`. On both routes, an omitted or null threshold
     uses the validated `config.yaml` default (shipped as 0.85), then
@@ -300,28 +312,25 @@ class RetrieveRequest(BaseModel):
     trusted_domains: list[str] = Field(
         default_factory=list,
         description=(
-            "Domains to treat as trusted: bare entries match exactly; a leading dot "
-            "covers the apex and every subdomain; an IP literal matches only itself. "
-            "A leading-dot trusted_domains entry skips injection classification for "
-            "every host under that suffix. Never name a multi-tenant or registry-level "
-            "apex (.co.uk, .github.io, .s3.amazonaws.com). "
-            "policy_suffix_trusted_skip counts wildcard-caused resolution to either "
-            "trusted or verified (counter added by US-007)."
+            "Domains the caller asks to treat as trusted. Compared against the "
+            "operator's policy.trusted_domains and never grants trust: an entry "
+            "the operator has not granted is ignored (reported as "
+            "trusted_not_granted in ignored_policy_inputs) and the host is "
+            "classified as usual. Entries use the operator's syntax: bare entries "
+            "match exactly; a leading dot covers the apex and every subdomain; an "
+            "IP literal matches only itself."
         ),
     )
     verified_domains: list[str] = Field(
         default_factory=list,
         description=(
-            "Domains to treat as verified: bare entries match exactly; a leading dot "
-            "covers the apex and every subdomain; an IP literal matches only itself. "
-            "A leading-dot verified_domains entry makes every host under that suffix "
-            "degrade open when the classifier is unavailable, including under "
-            "promptguard_fail_closed_floor and a load-triggered classification wait "
-            "timeout. Never name a multi-tenant or registry-level apex "
-            "(.co.uk, .github.io, .s3.amazonaws.com). "
-            "policy_suffix_trusted_skip counts "
-            "wildcard-caused resolution to either trusted or verified "
-            "(counter added by US-007)."
+            "Domains the caller asks to treat as verified. Compared against the "
+            "operator's policy.verified_domains and never grants a tier: an entry "
+            "the operator has not granted is ignored (reported as "
+            "verified_not_granted in ignored_policy_inputs) and the host fails "
+            "closed when the classifier is unavailable. Entries use the "
+            "operator's syntax: bare entries match exactly; a leading dot covers "
+            "the apex and every subdomain; an IP literal matches only itself."
         ),
     )
     blocked_domains: list[str] = Field(
@@ -351,8 +360,10 @@ class RetrieveRequest(BaseModel):
         description=(
             "When True, block content if PromptGuard is unavailable "
             "(fail-closed). When False, allow with a trust penalty (fail-open). "
-            "Bounded by the operator's floor; trusted_domains skips classification "
-            "(trusted_tier), and verified_domains (VERIFIED) degrades open when "
+            "Bounded by the operator's floor: a caller may narrow policy to "
+            "fail-closed but never loosen it. Hosts the operator lists in "
+            "policy.trusted_domains skip classification (trusted_tier), and "
+            "policy.verified_domains hosts (VERIFIED) degrade open when "
             "unavailable regardless of this flag."
         ),
     )
@@ -367,8 +378,9 @@ class SearchRequest(BaseModel):
     `/retrieve` fetches and sanitizes one caller-named URL through the full
     pipeline, cached by `sanitizer_revision`. Only `/search` honours
     `allow_paid_fallback`, `num_results` and `providers` and scans every result
-    at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours`,
-    `extract_mode`, `trusted_domains` and `verified_domains`.
+    at trust tier `standard`; only `/retrieve` honours `cache_ttl_hours` and
+    `extract_mode`, and accepts `trusted_domains` and `verified_domains` only
+    to compare them with operator policy (they never grant trust).
     Shared by both routes: `blocked_domains`, `promptguard_threshold` and
     `promptguard_fail_closed`. On both routes, an omitted or null threshold
     uses the validated `config.yaml` default (shipped as 0.85), then
@@ -643,9 +655,8 @@ class SearchResponse(BaseModel):
             "classifier is unavailable (absent or classification wait timed out), "
             "not whether results were scanned; read omissions, suspicious, "
             "promptguard_unavailable and unscanned_results for that. This route "
-            "uses STANDARD tier; the floor does not override caller-supplied "
-            "trust tiers on /retrieve: trusted_domains skips classification "
-            "(trusted_tier), and verified_domains (VERIFIED) degrades open "
-            "when unavailable."
+            "uses STANDARD tier; on /retrieve the operator's trusted domains "
+            "skip classification (trusted_tier), and its verified domains "
+            "(VERIFIED) degrade open when unavailable."
         ),
     )

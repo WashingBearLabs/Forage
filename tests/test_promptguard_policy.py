@@ -12,6 +12,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+import url_validator
 from cache import ContentCache, cache_policy_fingerprint
 from models import (
     ExtractedContent,
@@ -24,6 +25,7 @@ from models import (
 from pipeline import orchestrator
 from pipeline.extraction_limits import extraction_settings_from_config
 from pipeline.orchestrator import PipelineError
+from pipeline.policy_core import EffectivePolicy, OperatorPolicy
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import ProviderSearchResult
 from pipeline.stage3_promptguard import PromptGuardSettings
@@ -33,7 +35,6 @@ from retrieval_app import (
     ExtractionMetrics,
     RetrieveMetrics,
     SearchMetrics,
-    _promptguard_policy_updates,
     app,
 )
 from tests.fakes import FakeSearchProvider, FakeStorage, make_mock_classifier
@@ -59,6 +60,9 @@ async def client(
     state: dict[str, object] = {
         "config": config,
         "promptguard_threshold_default": 0.95,
+        "operator_policy": OperatorPolicy(
+            fail_closed_floor=True, threshold=0.5, threshold_ceiling=0.5
+        ),
         "promptguard_settings": PromptGuardSettings(),
         "retrieve_settings": settings,
         "policy_domain_entries_max_bytes": 65536,
@@ -119,51 +123,22 @@ def _classifier(score: float) -> MagicMock:
     return make_mock_classifier(score=score)
 
 
-@pytest.mark.parametrize("floor", [False, True])
-@pytest.mark.parametrize("flag", [False, True])
-@pytest.mark.parametrize("ceiling", [0.0, 0.5, 1.0])
-@pytest.mark.parametrize("threshold", [None, 0.0, 0.25, 0.85, 1.0])
-def test_policy_copies_only_declared_fields_without_mutating_the_caller(
-    floor: bool, flag: bool, ceiling: float, threshold: float | None
+def _operate(
+    *,
+    floor: bool = False,
+    threshold: float = 0.85,
+    ceiling: float = 1.0,
+    trusted: tuple[str, ...] = (),
+    verified: tuple[str, ...] = (),
 ) -> None:
-    settings = RetrieveSettings(
-        promptguard_fail_closed_floor=floor,
-        promptguard_threshold_ceiling=ceiling,
+    """Set the operator policy the routes resolve against (restored by the fixture)."""
+    app.state.operator_policy = OperatorPolicy(
+        trusted_domains=trusted,
+        verified_domains=verified,
+        fail_closed_floor=floor,
+        threshold=threshold,
+        threshold_ceiling=ceiling,
     )
-    retrieve = RetrieveRequest(
-        url=_URL, promptguard_fail_closed=flag, promptguard_threshold=threshold
-    )
-    search = SearchRequest(
-        query="gardening", promptguard_fail_closed=flag, promptguard_threshold=threshold
-    )
-    for body in (retrieve, search):
-        original = body.model_dump()
-        updates = _promptguard_policy_updates(body, settings, 0.85)
-        effective = body.model_copy(update=updates)
-        expected: dict[str, bool | float] = {
-            "promptguard_fail_closed": flag or floor,
-            "promptguard_threshold": min(
-                0.85 if threshold is None else threshold, ceiling
-            ),
-        }
-        assert updates == expected
-        assert expected.keys() <= type(body).model_fields.keys()
-        assert effective.model_dump() == original | expected
-        assert body.model_dump() == original
-        assert effective is not body
-
-
-@pytest.mark.parametrize(
-    "body", [RetrieveRequest(url=_URL), SearchRequest(query="gardening")]
-)
-def test_unknown_policy_update_keys_fail_before_model_copy(
-    body: RetrieveRequest | SearchRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fields = dict(type(body).model_fields)
-    del fields["promptguard_fail_closed"]
-    monkeypatch.setattr(type(body), "model_fields", fields)
-    with pytest.raises(AssertionError):
-        _promptguard_policy_updates(body, RetrieveSettings(), 0.85)
 
 
 @pytest.mark.parametrize("tier", [TrustTier.STANDARD, TrustTier.UNTRUSTED])
@@ -228,8 +203,7 @@ async def test_search_floor_omits_unavailable_results(
 async def test_default_operator_settings_preserve_the_callers_policy(
     client: httpx.AsyncClient, route: str, flag: bool
 ) -> None:
-    app.state.retrieve_settings = RetrieveSettings()
-    app.state.promptguard_threshold_default = 0.85
+    _operate()
     request: dict[str, object] = {"promptguard_fail_closed": flag}
     request.update({"url": _URL} if route == "/retrieve" else {"query": "gardening"})
     response = await client.post(route, json=request)
@@ -259,6 +233,14 @@ async def test_default_operator_settings_preserve_the_callers_policy(
 async def test_trust_exemptions_are_not_overridden_by_the_floor(
     client: httpx.AsyncClient, trust_list: str, state: str, unavailable: str
 ) -> None:
+    granted = ("example.com",)
+    _operate(
+        floor=True,
+        threshold=0.5,
+        ceiling=0.5,
+        trusted=granted if trust_list == "trusted_domains" else (),
+        verified=granted if trust_list == "verified_domains" else (),
+    )
     classifier = _classifier(0.7)
     if unavailable == "wait-timeout":
         app.state.classifier = classifier
@@ -267,7 +249,6 @@ async def test_trust_exemptions_are_not_overridden_by_the_floor(
         "/retrieve",
         json={
             "url": _URL,
-            trust_list: ["example.com"],
             "promptguard_fail_closed": False,
         },
     )
@@ -319,7 +300,7 @@ async def test_ceiling_changes_both_fetch_routes_but_not_extract(
 async def test_extract_stays_fail_closed_without_any_policy_fields(
     client: httpx.AsyncClient, floor: bool
 ) -> None:
-    app.state.retrieve_settings = RetrieveSettings(promptguard_fail_closed_floor=floor)
+    _operate(floor=floor)
     response = await client.post(
         "/extract",
         files={"file": ("article.txt", b"A calm article.", "text/plain")},
@@ -336,7 +317,7 @@ async def test_cache_fingerprint_uses_effective_values_and_never_serves_weaker_p
 ) -> None:
     storage = FakeStorage()
     app.state.cache = ContentCache(storage=storage)
-    app.state.retrieve_settings = RetrieveSettings()
+    _operate()
     if bound == "ceiling":
         app.state.classifier = _classifier(0.7)
     request = {
@@ -353,10 +334,7 @@ async def test_cache_fingerprint_uses_effective_values_and_never_serves_weaker_p
         assert warm.json()["cache_hit"] is False
         assert warm.json()["injection_detected"] is False
         assert len(storage.entries) == 1
-        app.state.retrieve_settings = RetrieveSettings(
-            promptguard_fail_closed_floor=bound == "floor",
-            promptguard_threshold_ceiling=0.5 if bound == "ceiling" else 1.0,
-        )
+        _operate(floor=bound == "floor", ceiling=0.5 if bound == "ceiling" else 1.0)
         guarded = await client.post("/retrieve", json=request)
     assert guarded.status_code == 200
     body = guarded.json()
@@ -513,12 +491,9 @@ async def test_both_routes_classify_at_resolved_default_then_ceiling(
     default: float,
     ceiling: float,
 ) -> None:
-    app.state.promptguard_threshold_default = default
     # This intentionally disagrees: handlers must use the boot-validated state.
     app.state.config["promptguard_threshold"] = 1.0
-    app.state.retrieve_settings = RetrieveSettings(
-        promptguard_threshold_ceiling=ceiling
-    )
+    _operate(threshold=default, ceiling=ceiling)
     app.state.classifier = _classifier(0.6)
     value = requested.get("promptguard_threshold")
     expected = min(default if value is None else value, ceiling)
@@ -555,16 +530,13 @@ async def test_null_explicit_default_and_ceiling_use_expected_cache_keys(
     storage = FakeStorage()
     app.state.cache = ContentCache(storage=storage)
     app.state.classifier = _classifier(0.1)
-    app.state.promptguard_threshold_default = 0.5
-    app.state.retrieve_settings = RetrieveSettings()
+    _operate(threshold=0.5)
     fingerprints: list[str] = []
     with patch(
         "pipeline.orchestrator.cache_policy_fingerprint", wraps=cache_policy_fingerprint
     ) as fingerprint:
         for ceiling in (1.0, 0.25):
-            app.state.retrieve_settings = RetrieveSettings(
-                promptguard_threshold_ceiling=ceiling
-            )
+            _operate(threshold=0.5, ceiling=ceiling)
             effective = min(0.5, ceiling)
             for index, requested in enumerate((None, 0.5, effective)):
                 response = await client.post(
@@ -592,7 +564,13 @@ async def test_retrieve_pipeline_uses_only_the_resolved_threshold_keyword(
     ) as fingerprint:
         content = await orchestrator.run_retrieve_pipeline(
             RetrieveRequest(url=_URL, promptguard_threshold=request_threshold),
-            promptguard_threshold=0.5,
+            policy=EffectivePolicy(
+                fail_closed=True,
+                threshold=0.5,
+                trusted_domains=(),
+                verified_domains=(),
+                blocked_domains=(),
+            ),
             classifier=_classifier(0.6),
             cache=None,
             config=app.state.config,
@@ -605,3 +583,155 @@ async def test_retrieve_pipeline_uses_only_the_resolved_threshold_keyword(
         )
     assert content.injection_detected is True
     assert fingerprint.call_args.kwargs["promptguard_threshold"] == 0.5
+
+
+# -- Caller trust lists never grant a tier (policy-core US-003) ----------------
+
+
+async def test_an_ungranted_trusted_entry_is_classified_and_reported(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate()
+    classifier = _classifier(0.9)
+    app.state.classifier = classifier
+    response = await client.post(
+        "/retrieve", json={"url": _URL, "trusted_domains": ["example.com"]}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["promptguard_state"] == "scanned"
+    assert body["trust_tier"] != "trusted"
+    assert body["injection_detected"] is True
+    assert body["ignored_policy_inputs"] == ["trusted_not_granted"]
+    classifier.classify_windows.assert_called()
+
+
+async def test_an_ungranted_verified_entry_is_quarantined_when_unavailable(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate()
+    response = await client.post(
+        "/retrieve", json={"url": _URL, "verified_domains": ["example.com"]}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["promptguard_state"] == "unavailable_blocked"
+    assert body["injection_detected"] is True
+    assert "gardening" not in body["body"]
+    assert body["ignored_policy_inputs"] == ["verified_not_granted"]
+
+
+@pytest.mark.parametrize("lists", [{}, {"trusted_domains": ["other.example"]}])
+async def test_an_operator_granted_host_is_trusted_whatever_the_request_lists(
+    client: httpx.AsyncClient, lists: dict[str, list[str]]
+) -> None:
+    _operate(trusted=("example.com",))
+    classifier = _classifier(0.9)
+    app.state.classifier = classifier
+    response = await client.post("/retrieve", json={"url": _URL, **lists})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["trust_tier"] == "trusted"
+    assert body["promptguard_state"] == "skipped_trusted"
+    classifier.classify_windows.assert_not_called()
+
+
+async def test_a_caller_can_still_block_an_operator_trusted_host(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(trusted=("example.com",))
+    with (
+        patch("pipeline.orchestrator.validate_url", new=url_validator.validate_url),
+        patch("url_validator.socket.getaddrinfo") as dns,
+    ):
+        response = await client.post(
+            "/retrieve", json={"url": _URL, "blocked_domains": ["example.com"]}
+        )
+    dns.assert_not_called()
+    assert response.status_code == 422
+    assert response.json()["error"] == "blocked_domain"
+
+
+async def test_ignored_widening_values_do_not_move_the_cache_fingerprint(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, ceiling=0.5)
+    with patch(
+        "pipeline.orchestrator.cache_policy_fingerprint",
+        wraps=cache_policy_fingerprint,
+    ) as fingerprint:
+        for extra in (
+            {},
+            {"trusted_domains": ["example.com"]},
+            {"verified_domains": ["example.com"], "promptguard_fail_closed": False},
+            {"promptguard_threshold": 1.0},
+        ):
+            assert (
+                await client.post("/retrieve", json={"url": _URL, **extra})
+            ).status_code == 200
+        _operate(floor=True, ceiling=0.5, trusted=("example.com",))
+        assert (await client.post("/retrieve", json={"url": _URL})).status_code == 200
+    keys = [cache_policy_fingerprint(**c.kwargs) for c in fingerprint.call_args_list]
+    assert len(set(keys[:4])) == 1
+    assert keys[4] != keys[0]
+
+
+async def test_cache_hits_are_stamped_with_this_requests_ignored_inputs(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate()
+    app.state.cache = ContentCache(storage=FakeStorage())
+    app.state.classifier = _classifier(0.0)
+    warm = await client.post("/retrieve", json={"url": _URL})
+    assert warm.json()["ignored_policy_inputs"] == []
+    hit = await client.post(
+        "/retrieve", json={"url": _URL, "trusted_domains": ["example.com"]}
+    )
+    assert hit.json()["cache_hit"] is True
+    assert hit.json()["ignored_policy_inputs"] == ["trusted_not_granted"]
+
+
+async def test_the_orchestrator_takes_policy_from_the_parameter_not_the_request(
+    client: httpx.AsyncClient,
+) -> None:
+    classifier = _classifier(0.6)
+    # The request claims everything; the policy grants nothing and runs at 0.5.
+    request = RetrieveRequest(
+        url=_URL,
+        trusted_domains=["example.com"],
+        verified_domains=["example.com"],
+        promptguard_fail_closed=False,
+        promptguard_threshold=1.0,
+    )
+    policy = EffectivePolicy(
+        fail_closed=True,
+        threshold=0.5,
+        trusted_domains=(),
+        verified_domains=(),
+        blocked_domains=(),
+    )
+    with patch(
+        "pipeline.orchestrator.cache_policy_fingerprint",
+        wraps=cache_policy_fingerprint,
+    ) as fingerprint:
+        content = await orchestrator.run_retrieve_pipeline(
+            request,
+            policy=policy,
+            classifier=classifier,
+            cache=None,
+            config=app.state.config,
+            sanitizer_revision=app.state.sanitizer_revision,
+            settings=app.state.retrieve_settings,
+            retrieve_metrics=app.state.retrieve_metrics,
+            classification_semaphore=app.state.classification_semaphore,
+            extraction_settings=app.state.extraction_settings,
+            admission=app.state.retrieve_admission,
+        )
+    assert content.trust_tier != "trusted"
+    assert content.promptguard_state == "scanned"
+    assert content.injection_detected is True
+    kwargs = fingerprint.call_args.kwargs
+    assert kwargs["trusted_domains"] == []
+    assert kwargs["verified_domains"] == []
+    assert kwargs["promptguard_fail_closed"] is True
+    assert kwargs["promptguard_threshold"] == 0.5

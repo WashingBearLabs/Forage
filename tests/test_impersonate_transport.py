@@ -36,7 +36,7 @@ from pipeline.stage5_url_audit import (
     TooManyRedirectsError,
     fetch_url,
 )
-from tests.fakes import make_response, make_stream_cm
+from tests.fakes import default_policy, make_response, make_stream_cm
 from url_validator import BlockedDomainError, PrivateIPError
 
 if TYPE_CHECKING:
@@ -1081,7 +1081,7 @@ async def _retrieve_through(
             classifier=make_mock_classifier(),
             config={},
             sanitizer_revision="a" * 64,
-            promptguard_threshold=0.85,
+            policy=default_policy(),
             settings=settings,
             retrieve_metrics=metrics,
             classification_semaphore=asyncio.Semaphore(1),

@@ -67,10 +67,11 @@ from pipeline.orchestrator import (
     _search_result_promptguard_input,
     document_failure,
     run_extract_pipeline,
-    run_retrieve_pipeline,
     run_search_pipeline,
 )
+from pipeline.orchestrator import run_retrieve_pipeline as _run_retrieve_pipeline
 from pipeline.pdf_subprocess import PDFClassifiableTextLimitError
+from pipeline.policy_core import EffectivePolicy
 from pipeline.retrieve_limits import RetrieveSettings, retrieve_settings_from_config
 from pipeline.search_providers.base import (
     FAILURE_CLASSES,
@@ -113,6 +114,7 @@ from tests.fakes import (
     make_mock_classifier,
     make_response,
     make_stream_cm,
+    policy_for_request,
 )
 from url_validator import matched_entry, normalize_domain_entries, validate_url
 
@@ -331,7 +333,6 @@ def _retrieve_kwargs(**overrides: Any) -> dict[str, Any]:
     settings = RetrieveSettings()
     retrieve_metrics = _NullRetrieveMetrics()
     kwargs: dict[str, Any] = {
-        "promptguard_threshold": 0.85,
         "settings": settings,
         "retrieve_metrics": retrieve_metrics,
         "classification_semaphore": asyncio.Semaphore(1),
@@ -342,6 +343,25 @@ def _retrieve_kwargs(**overrides: Any) -> dict[str, Any]:
     }
     kwargs.update(overrides)
     return kwargs
+
+
+async def run_retrieve_pipeline(
+    request: RetrieveRequest, *, policy: EffectivePolicy | None = None, **kwargs: Any
+) -> Any:
+    """``orchestrator.run_retrieve_pipeline`` under an operator matching *request*.
+
+    The orchestrator reads trust, fail-closed, threshold and the blocklist only
+    from ``policy``. Unless a test passes one, this stands in for an operator
+    whose ``policy:`` block and seed blocklist equal what the test's request and
+    config list, so the many tests that drive the pipeline through request
+    fields keep exercising it unchanged.
+    """
+    if policy is None:
+        config: dict[str, Any] = kwargs["config"]
+        policy = policy_for_request(
+            request, seed_blocklist=tuple(config.get("seed_blocklist", []))
+        )
+    return await _run_retrieve_pipeline(request, policy=policy, **kwargs)
 
 
 def _make_text_pdf(text: str) -> bytes:

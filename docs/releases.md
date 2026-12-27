@@ -12,7 +12,13 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-Contract **1.8.0** (MINOR, additive; carries 1.6.0 and 1.7.0 too), awaiting the next image tag:
+Contract **1.9.0** (MINOR; carries 1.6.0 to 1.8.0 too; the `policy-core` entry is held open), awaiting the next image tag:
+
+- `POST /retrieve` responses gain `ignored_policy_inputs` (closed tokens `fail_closed_floor`,
+  `threshold_ceiling`, `trusted_not_granted`, `verified_not_granted`; empty by default). A request's
+  `trusted_domains` / `verified_domains` no longer grant a trust tier: only the operator's `policy:`
+  lists do (governance ruling (n)). Operators who relied on caller trust must set the operator lists
+  before upgrading.
 
 - `GET /health` gains `fetch_transport` (always present, an open vocabulary: `impersonate` or
   `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when the transport is

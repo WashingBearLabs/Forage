@@ -16,7 +16,6 @@ import pytest
 
 from cache import cache_policy_fingerprint
 from pipeline import orchestrator
-from pipeline.orchestrator import run_retrieve_pipeline
 from pipeline.sanitizer_revision import derive_sanitizer_revision
 from promptguard.classifier import DeviceState, PromptGuardClassifier
 from promptguard.device import DeviceSettings
@@ -27,6 +26,7 @@ from tests.test_orchestrator import (
     _make_retrieve_request,
     _retrieve_kwargs,
     _retrieve_patches,
+    run_retrieve_pipeline,
 )
 from tests.test_promptguard_oom import FakeNet, _Tokenizer
 

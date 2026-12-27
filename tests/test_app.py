@@ -74,6 +74,7 @@ from pipeline.extraction_limits import (
     resolve_extract_route,
 )
 from pipeline.orchestrator import PipelineError
+from pipeline.policy_core import OperatorPolicy, resolve
 from pipeline.retrieve_limits import (
     RetrieveConfigurationError,
     RetrieveSettings,
@@ -156,6 +157,7 @@ def client() -> httpx.AsyncClient:
     app.state.retrieve_settings = retrieve_settings_from_config(app.state.config)
     app.state.search_targets = SearchTargets()
     app.state.promptguard_threshold_default = 0.85
+    app.state.operator_policy = OperatorPolicy()
     app.state.promptguard_settings = PromptGuardSettings()
     app.state.policy_domain_entries_max_bytes = 65536
     settings = extraction_settings_from_config(app.state.config)
@@ -845,7 +847,10 @@ async def test_retrieve_repopulates_a_corrupt_cache_entry(
     app.state.cache = ContentCache(storage=storage, metrics=metrics)
     monkeypatch.setattr(app.state, "cache_metrics", metrics)
     url = "https://example.com/article"
-    request = {"url": url, "trusted_domains": ["example.com"]}
+    monkeypatch.setattr(
+        app.state, "operator_policy", OperatorPolicy(trusted_domains=("example.com",))
+    )
+    request = {"url": url}
     fetched = FetchResult(
         final_url=url,
         content_type="text/html",
@@ -919,6 +924,9 @@ async def test_retrieve_serves_oversize_cache_values_uncached(
         ),
     )
     monkeypatch.setattr(app.state, "cache_metrics", metrics)
+    monkeypatch.setattr(
+        app.state, "operator_policy", OperatorPolicy(trusted_domains=("example.com",))
+    )
     url = "https://example.com/article"
     text = "A safe article with useful information. " * 200
     fetched = FetchResult(
@@ -937,11 +945,7 @@ async def test_retrieve_serves_oversize_cache_values_uncached(
         for _ in range(2):
             response = await client.post(
                 "/retrieve",
-                json={
-                    "url": url,
-                    "trusted_domains": ["example.com"],
-                    "extract_mode": "full",
-                },
+                json={"url": url, "extract_mode": "full"},
             )
             assert response.status_code == 200
             assert not response.json()["cache_hit"]
@@ -1023,11 +1027,12 @@ async def test_metrics_retrieve_records_cache_hit_and_promptguard_state(
     ) as pipeline:
         resp = await client.post("/retrieve", json={"url": "https://example.com/a"})
     assert resp.status_code == 200
-    effective = pipeline.call_args.args[0]
-    assert isinstance(effective, RetrieveRequest)
-    assert effective.trusted_domains == []
-    assert effective.verified_domains == []
-    assert effective.blocked_domains == []
+    assert isinstance(pipeline.call_args.args[0], RetrieveRequest)
+    policy = pipeline.call_args.kwargs["policy"]
+    assert policy.trusted_domains == ()
+    assert policy.verified_domains == ()
+    assert policy.blocked_domains == ()
+    assert resp.json()["ignored_policy_inputs"] == []
 
     metrics_resp = await client.get("/metrics")
     retrieve_metrics = metrics_resp.json()["retrieve"]
@@ -1038,29 +1043,20 @@ async def test_metrics_retrieve_records_cache_hit_and_promptguard_state(
     assert retrieve_metrics["blocked_by_reason"] == {}
 
 
-def test_retrieve_copies_once_and_comparison_sites_never_normalize() -> None:
+def test_retrieve_resolves_once_and_comparison_sites_never_normalize() -> None:
     source = inspect.getsource(retrieval_app.retrieve)
     tree = ast.parse(source)
-    copies = [
-        node
+    calls = [
+        node.func.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "body"
-        and node.func.attr == "model_copy"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     ]
-    assert len(copies) == 1
-    update = copies[0].keywords[0]
-    assert update.arg == "update"
-    assert isinstance(update.value, ast.Dict)
-    assert {
-        key.value for key in update.value.keys if isinstance(key, ast.Constant)
-    } == {"trusted_domains", "verified_domains", "blocked_domains"}
-    assert (
-        "_promptguard_policy_updates( body, retrieve_settings, "
-        "request.app.state.promptguard_threshold_default )" in " ".join(source.split())
-    )
+    assert calls.count("resolve") == 1
+    # The request is never copied back with resolved values: the resolved
+    # policy is a parameter of the pipeline instead.
+    assert "model_copy" not in source.replace("content.model_copy", "")
+    assert "_promptguard_policy_updates" not in source
+    assert not hasattr(retrieval_app, "_promptguard_policy_updates")
     root = Path(__file__).resolve().parent.parent
     for filename in ("pipeline/orchestrator.py", "cache.py"):
         assert "normalize_domain_entries(" not in (root / filename).read_text()
@@ -1072,7 +1068,7 @@ def test_retrieve_copies_once_and_comparison_sites_never_normalize() -> None:
 @pytest.mark.parametrize("field", ["trusted_domains", "verified_domains"])
 @pytest.mark.parametrize("over_budget", [False, True])
 @pytest.mark.parametrize("invalid_entry", ["com", "\ud800"])
-async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
+async def test_retrieve_normalizes_each_list_once_before_resolving(
     client: httpx.AsyncClient,
     field: str,
     over_budget: bool,
@@ -1084,10 +1080,8 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
     monkeypatch.setattr(app.state, "policy_domain_entries_max_bytes", budget)
     monkeypatch.setattr(
         app.state,
-        "retrieve_settings",
-        RetrieveSettings(
-            promptguard_fail_closed_floor=True, promptguard_threshold_ceiling=0.5
-        ),
+        "operator_policy",
+        OperatorPolicy(fail_closed_floor=True, threshold=0.5, threshold_ceiling=0.5),
     )
     if over_budget:
         prefix = " .Example.COM. "
@@ -1136,6 +1130,7 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
             "retrieval_app.normalize_domain_entries",
             wraps=url_validator.normalize_domain_entries,
         ) as normalize,
+        patch("retrieval_app.resolve", wraps=resolve) as resolver,
         patch.object(
             RetrieveRequest,
             "model_copy",
@@ -1149,28 +1144,31 @@ async def test_retrieve_normalizes_each_list_once_in_the_single_policy_copy(
             headers={"content-type": "application/json"},
         )
     assert response.status_code == 200
-    effective = pipeline.call_args.args[0]
-    assert isinstance(effective, RetrieveRequest)
-    assert getattr(effective, field) == expected
-    assert getattr(effective, other_field) == [".other.example"]
-    assert effective.blocked_domains == ["evil.com", "xn--strae-oqa.de"]
-    assert effective.promptguard_threshold == 0.5
-    assert effective.promptguard_fail_closed is True
+    # The request reaches the pipeline as sent; the policy is a parameter.
+    sent = pipeline.call_args.args[0]
+    assert isinstance(sent, RetrieveRequest)
+    assert getattr(sent, field) == raw_entries
+    policy = pipeline.call_args.kwargs["policy"]
+    assert policy.blocked_domains == ("evil.com", "xn--strae-oqa.de")
+    assert policy.threshold == 0.5
+    assert policy.fail_closed is True
+    assert policy.trusted_domains == policy.verified_domains == ()
+    inputs = resolver.call_args.args[1]
+    assert list(getattr(inputs, field)) == expected
+    assert list(getattr(inputs, other_field)) == [".other.example"]
+    assert response.json()["ignored_policy_inputs"] == [
+        "fail_closed_floor",
+        "threshold_ceiling",
+        "trusted_not_granted",
+        "verified_not_granted",
+    ]
     assert normalize.call_count == 3
     assert [call.kwargs for call in normalize.call_args_list] == [
         {"denylist": False, "budget_bytes": budget},
         {"denylist": False, "budget_bytes": budget},
         {"denylist": True, "budget_bytes": None},
     ]
-    copy.assert_called_once()
-    assert getattr(copy.call_args.args[0], field) == raw_entries
-    assert set(copy.call_args.kwargs["update"]) == {
-        "trusted_domains",
-        "verified_domains",
-        "blocked_domains",
-        "promptguard_threshold",
-        "promptguard_fail_closed",
-    }
+    copy.assert_not_called()
     counters = (await client.get("/metrics")).json()
     assert counters["retrieve"]["policy_invalid_domain_entry"] == dropped + (
         1 if over_budget else 0
@@ -1242,6 +1240,11 @@ async def test_retrieve_enforces_a_denylist_at_the_exact_raw_byte_budget(
 async def test_retrieve_wildcard_resolution_reaches_served_metrics(
     client: httpx.AsyncClient, field: str, entry: str
 ) -> None:
+    app.state.operator_policy = (
+        OperatorPolicy(trusted_domains=(entry,))
+        if field == "trusted_domains"
+        else OperatorPolicy(verified_domains=(entry,))
+    )
     classifier = make_mock_classifier(loaded=field == "trusted_domains")
     app.state.classifier = classifier
     url = "https://www.example.com/"
@@ -1260,7 +1263,7 @@ async def test_retrieve_wildcard_resolution_reaches_served_metrics(
             ),
         ),
     ):
-        response = await client.post("/retrieve", json={"url": url, field: [entry]})
+        response = await client.post("/retrieve", json={"url": url})
     assert response.status_code == 200
     state = "skipped_trusted" if field == "trusted_domains" else "unavailable_allowed"
     assert response.json()["promptguard_state"] == state
