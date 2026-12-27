@@ -6,7 +6,7 @@ session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — Enforcing posture & policy core (scope of signals-only)"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 2
 epic_final: false

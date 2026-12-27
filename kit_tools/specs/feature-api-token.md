@@ -6,7 +6,7 @@ session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — one optional runtime bearer token (owner ruling 2026-12-23)"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 3
 epic_final: false

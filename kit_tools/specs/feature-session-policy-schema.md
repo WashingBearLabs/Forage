@@ -6,7 +6,7 @@ session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — read/act schema and how policy travels"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 4
 epic_final: false

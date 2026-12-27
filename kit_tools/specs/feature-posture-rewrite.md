@@ -6,7 +6,7 @@ session_ready: true
 depends_on: [signals-only, api-token, session-policy-schema]
 vision_ref: "T4.1 — rewrite the README / SECURITY posture to the guarantee/detection split"
 type: epic-child
-size: M
+size: L
 epic: forage-policy-core
 epic_seq: 5
 epic_final: true
