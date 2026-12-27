@@ -158,11 +158,9 @@ Controls and deliberate omissions in both fragments:
 - **No TLS; auth off unless `FORAGE_API_TOKEN` is set.** The `127.0.0.1` binding is the deployment-posture control.
 
 **Pins:** both fragments pin `forage:1.5.0` and `forage-searxng:0.1.1-rc`.
-`v1.5.0` / contract 1.9.0 is prepared and **not yet published**: the forage pull fails with
-`manifest unknown` until the tag publishes. The current published release is
-**v1.4.0 / contract 1.5.0** (a MINOR), published 2026-10-11 and
-verified (index `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`).
-Before it, `v1.2.2` / contract 1.3.0
+The current release is **v1.5.0 / contract 1.9.0** (a MINOR), published 2026-12-27 and
+verified (index `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`).
+Before it, **v1.4.0 / contract 1.5.0** (index `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`); before that, `v1.2.2` / contract 1.3.0
 (index `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`).
 `v1.2.1` (verified 2026-09-23) preceded it; `docs/releases.md` records the
 withdrawal of defective v1.2.0.
@@ -201,8 +199,8 @@ the post-push layer-parity gate; deletion of its GHCR package version is recorde
 "Released versions" has the digests.
 
 The git tag **is** the version. `pyproject.toml`'s `version = "0.1.0"` is inert packaging
-metadata, and the image tag (`v1.4.0`, the latest published; `v1.5.0` prepared) and `contract_version` (`1.5.0`;
-`1.9.0` on `main`) are independent semvers. **arm64 is built under QEMU but never executed in CI** — run `contract_smoke.py`
+metadata, and the image tag (`v1.5.0`, the latest published) and `contract_version` (`1.9.0`)
+are independent semvers. **arm64 is built under QEMU but never executed in CI** — run `contract_smoke.py`
 against your own arm64 container before trusting it.
 
 ### Registry access

@@ -73,7 +73,7 @@ listed below exists, and nothing is listed that doesn't.
       v1.2.1 on 2026-09-23; `epic-forage-injection-corpus` closed with spec 5 (spec 0's
       PATCH `v1.2.2`, 86M opt-in, published 2026-10-04 and verified; corpus guide `docs/corpus.md`).
       `v1.4.0` / contract `1.5.0` is published (2026-10-11) and verified (`docs/releases.md`; v1.3.0 folded in, never published);
-      `v1.5.0` / contract `1.9.0` (carries 1.6.0–1.8.0) is prepared and NOT YET PUBLISHED
+      `v1.5.0` / contract `1.9.0` (carries 1.6.0–1.8.0) is published (2026-12-27) and verified
       Read the hardening archived handoff before consumer or corpus work
 - [ ] Scan `docs/GOTCHAS.md`
 - [ ] Confirm the environment: `uv sync --extra dev --extra cpu --group spike && uv run pytest` (expect ALL green, zero

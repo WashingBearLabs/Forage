@@ -30195,10 +30195,7 @@
     }
   },
   "warnings": {
-    "cassette_versions_differ": [
-      "WARNING cassette_versions_differ transformers: cassette=5.16.1 lock=5.27.1",
-      "WARNING cassette_versions_differ transformers: cassette=5.16.1 lock=5.27.1"
-    ],
+    "cassette_versions_differ": [],
     "unmeasured_models": []
   }
 }

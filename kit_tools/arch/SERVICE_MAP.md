@@ -192,7 +192,7 @@ Operator-side vendoring of a new revision to the mirror is `scripts/vendor_weigh
 | **Runtime use** | Only the weights-mirror fallback (`oras pull`), and only when `FORAGE_MIRROR_TOKEN` is set. A GHCR outage does not affect a running container beyond that leg (`pull_failed` / `timeout` outcomes). |
 | **Publish gates** | `.github/workflows/ci.yml` `publish` job needs `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke`; the pushed amd64 image is verified layer-for-layer against the smoke-tested artifact; on `v*` tags a Release is created carrying `contract/openapi.yaml` and `openapi.yaml.sha256`, read back and checked against the committed anchor. |
 | **Tag scheme** | `v1.2.3` publishes `1.2.3`, `1.2`, `latest`; any tag containing `-` (e.g. `v0.9.3-rc`) publishes the exact tag only; push to `main` publishes `sha-<short>`. The git tag is the version; `pyproject.toml`'s `version` is inert. Reference: `docs/releases.md`. |
-| **Current state** | `v1.5.0` / contract `1.9.0` (MINOR, carries 1.6.0–1.8.0) is prepared and not yet published. Published: `v1.4.0` / contract `1.5.0` (MINOR: CPU and GPU from one image, 86M default; folds in the never-published v1.3.0) is published (2026-10-11) and verified (index `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`); before it, `v1.2.2` / contract `1.3.0` (PATCH, 86M opt-in) was published 2026-10-04 and verified (index `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`). `compose/*.yml` pin `forage:1.5.0` (not yet published) and the published `forage-searxng:0.1.1-rc`. `v1.2.1` / contract `1.3.0` was published and verified 2026-09-23. `docs/releases.md` and the archived release spec record the digest, alias equality, healthy runtime and v1.2.0 withdrawal. `v0.9.2-rc` was withdrawn after failing the parity gate (its unrelated package-version deletion remains pending). |
+| **Current state** | `v1.5.0` / contract `1.9.0` (MINOR, carries 1.6.0–1.8.0) is published (2026-12-27) and verified (index `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`). Before it, `v1.4.0` / contract `1.5.0` (MINOR: CPU and GPU from one image, 86M default; folds in the never-published v1.3.0) is published (2026-10-11) and verified (index `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`); before it, `v1.2.2` / contract `1.3.0` (PATCH, 86M opt-in) was published 2026-10-04 and verified (index `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`). `compose/*.yml` pin `forage:1.5.0` (published) and the published `forage-searxng:0.1.1-rc`. `v1.2.1` / contract `1.3.0` was published and verified 2026-09-23. `docs/releases.md` and the archived release spec record the digest, alias equality, healthy runtime and v1.2.0 withdrawal. `v0.9.2-rc` was withdrawn after failing the parity gate (its unrelated package-version deletion remains pending). |
 
 ---
 
@@ -396,8 +396,8 @@ binding, service names, volume literal, absent limiter, required secret) are ass
 
 **Pin sequencing:** both fragments pin `ghcr.io/washingbearlabs/forage:1.5.0` and
 `ghcr.io/washingbearlabs/forage-searxng:0.1.1-rc`. The companion is published; `1.5.0`
-is pinned ahead of the cut and **not yet published**, so its merge-to-publication window is
-open until the `v1.5.0` tag publishes (`1.4.0`, published 2026-10-11 and verified, preceded it). `docs/releases.md` carries the record. Do not deploy withdrawn v1.2.0.
+was published 2026-12-27 and verified, so its merge-to-publication window (pin commit `9145f01`,
+merged via PR #68, tagged at `5b74487`) is closed (`1.4.0`, published 2026-10-11, preceded it). `docs/releases.md` carries the record. Do not deploy withdrawn v1.2.0.
 The companion stays a pre-release because no non-pre-release `searxng-v*` tag exists.
 
 **Egress from the `forage` container:** `searxng:8080` and `valkey:6379` on the compose
