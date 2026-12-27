@@ -6927,3 +6927,18 @@ def test_the_api_token_environment_has_one_read_site_and_one_boot_resolution() -
 def test_a_lifespan_free_app_defaults_to_auth_off() -> None:
     state = retrieval_app.State()
     assert retrieval_app._resolved_auth_required(state) is False
+
+
+@pytest.mark.usefixtures("auth_state_restored")
+async def test_a_token_set_at_boot_is_enforced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV_VAR, _API_TOKEN_SENTINEL)
+    async with _started_with_valkey_url(monkeypatch, valkey_url=None) as client:
+        refused = await client.get("/metrics")
+        allowed = await client.get(
+            "/metrics", headers={"Authorization": f"Bearer {_API_TOKEN_SENTINEL}"}
+        )
+
+    assert refused.status_code == 401
+    assert allowed.status_code == 200

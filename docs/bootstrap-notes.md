@@ -3206,3 +3206,17 @@ resolves `FORAGE_API_TOKEN` once at boot (`retrieval_app.py`, not hashed) and ad
 `contract/openapi.yaml` and `tests/golden/contract_1_9_0.json` are regenerated and the anchor moves
 `53cf77c3…` → `a97f515b…` (`a97f515be241e99853b338be7d1a848ef135d20ed2d0c62ffb2dcc5d3f606ccb`) across
 the four quoted copies. Not replayed to Poppy.
+
+### The eighty-second rotation: the bearer-token 401 (`api-token` US-002)
+
+`bee95f6e…` → `d8006a35…` (`d8006a35f7dd56fcef518c070019be978687e0a5facbf01449d317a37abffdf5`).
+One hashed source moves: `pipeline/contract.py` (`Auth401ErrorCode`, `CrossRouteErrorCode`,
+`UNAUTHORIZED_REASON`, `unauthorized` in `ErrorCode`, and a 1.9.0 held-entry continuation). The new
+`pipeline/auth.py` is not a hashed source and no hashed input changed. A read-only whole-file reversal
+of `contract.py` against `HEAD`, run on a copy of the tree and agreeing under default, `config.yaml`
+and `bench/config.yaml`, is also the all-reverted control and reproduces `bee95f6e…`.
+**No sanitization-behaviour change**: the story adds a middleware in `retrieval_app.py` (not hashed)
+that answers 401 before a request is read, only when `FORAGE_API_TOKEN` is set.
+`contract/openapi.yaml` is regenerated (the held golden regenerates byte-identical) and the anchor
+moves `a97f515b…` → `eb43437f…` (`eb43437f8d4ec75e9574f6e8058ec9ade2001b13cc3742e121014ed36c96aeda`) across the four quoted
+copies. Not replayed to Poppy.

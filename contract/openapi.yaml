@@ -647,15 +647,15 @@ components:
       description: 'Response body for ``GET /metrics``.
 
 
-        Unauthenticated, like every Forage endpoint (``docs/configuration.md``,
+        Guarded by the optional bearer token (off by default), like every route but
 
-        "Deployment posture"). The counters are content-free by construction — no
+        ``/health`` (``docs/configuration.md``, "Deployment posture"). The counters
 
-        URL, query, filename or document text reaches any of them — but they do
+        are content-free by construction — no URL, query, filename or document text
 
-        describe traffic volume and failure rates, so they are part of what network
+        reaches any of them — but they do describe traffic volume and failure rates,
 
-        placement protects.'
+        so they are part of what network placement protects.'
       properties:
         cache:
           $ref: '#/components/schemas/CacheMetricsResponse'
@@ -1884,6 +1884,29 @@ components:
       - blocked
       title: TrustTier
       type: string
+    Unauthorized401Response:
+      additionalProperties: false
+      description: 'The 401 refusal of a request without the configured bearer token.
+
+
+        :class:`BearerAuthMiddleware` refuses before any body is read or handler
+
+        runs, so there is no ``request_id``. Carries ``WWW-Authenticate: Bearer``.'
+      properties:
+        error:
+          const: unauthorized
+          description: Always 'unauthorized' at this status.
+          title: Error
+          type: string
+        reason:
+          description: Fixed, content-free message; never echoes what was presented.
+          title: Reason
+          type: string
+      required:
+      - error
+      - reason
+      title: Unauthorized401Response
+      type: object
     UploadProvenance:
       description: 'Display-only metadata for an untrusted uploaded document.
 
@@ -1951,12 +1974,13 @@ info:
     what it found and how confident it is, and its consumer owns every trust decision.
 
 
-    **Forage ships no authentication.** Every endpoint below — and `/docs`, `/redoc` and `/openapi.json`
-    with them — is unauthenticated by design. There is no API key, no bearer token, no allowlist
-    and no rate limit, so **network placement is the access control**: run Forage only on
-    a private network and never publish its port to an untrusted segment. Anyone who can reach
-    it can make it fetch arbitrary URLs on your behalf and can read every counter `/metrics`
-    exposes.
+    **Authentication is an optional bearer token (off by default).** When `FORAGE_API_TOKEN`
+    is set, every endpoint below except `/health` — and `/docs`, `/redoc` and `/openapi.json`
+    with them — answers 401 unless the HTTP `authorization` header is `Bearer <token>`. There
+    is no allowlist and no rate limit, so **network placement is the primary access control**:
+    run Forage only on a private network and never publish its port to an untrusted segment.
+    Without a token, anyone who can reach it can make it fetch arbitrary URLs on your behalf
+    and can read every counter `/metrics` exposes.
 
 
     Forage is not a trust boundary. A `healthy` Forage is not a promise that the content it
@@ -1970,9 +1994,9 @@ paths:
       description: 'Extract an internal-network upload with fixed untrusted fail-closed policy.
 
 
-        This endpoint is unauthenticated — like every other Forage route — so
+        This endpoint is guarded only by the optional bearer token (off by default),
 
-        network placement is its only access control: keep the service on a
+        so network placement is its primary access control: keep the service on a
 
         private network and never publish port 8020 to an untrusted one (see
 
@@ -2014,6 +2038,14 @@ paths:
             parsing the body'' — and it is also what an over-sized upload actually receives
             today: the guard catches the streaming size refusal below before it can become
             a 413. Measured on the pinned FastAPI; see kit_tools/docs/GOTCHAS.md.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '404':
           content:
             application/json:
@@ -2099,6 +2131,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/MetricsResponse'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
       summary: Metrics
   /retrieve:
     post:
@@ -2147,6 +2187,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/RetrievedContent'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '422':
           content:
             application/json:
@@ -2207,6 +2255,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/SearchResponse'
           description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unauthorized401Response'
+          description: FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer
+            <token>' in a single HTTP authorization header. Never returned when no token is
+            configured; /health auth_required says which.
         '422':
           content:
             application/json:

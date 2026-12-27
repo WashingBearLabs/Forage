@@ -15,16 +15,17 @@ safe.
 
 Read this before you configure anything else.
 
-**Forage ships no authentication.** All five HTTP endpoints are unauthenticated by
-design:
+**Authentication is one optional bearer token, off by default.** When `FORAGE_API_TOKEN`
+is set, every endpoint but `GET /health` answers 401 without
+`Authorization: Bearer <token>`:
 
 | Endpoint | Auth |
 |----------|------|
 | `GET /health` | none |
-| `GET /metrics` | none |
-| `POST /search` | none |
-| `POST /retrieve` | none |
-| `POST /extract` | none (and gated off by default — see `extract_route_enabled`) |
+| `GET /metrics` | optional bearer token (off by default) |
+| `POST /search` | optional bearer token (off by default) |
+| `POST /retrieve` | optional bearer token (off by default) |
+| `POST /extract` | optional bearer token (off by default); also gated off by default — see `extract_route_enabled` |
 
 <!-- boundary-text:start -->
 
@@ -46,23 +47,23 @@ forget, because nothing in this repo declares them:
 
 | Endpoint | Auth | What it exposes |
 |----------|------|-----------------|
-| `GET /openapi.json` | none | The generated OpenAPI document: every route, every response shape, every error code, and the service's `contract_version` as `info.version`. |
-| `GET /docs` | none | Swagger UI over that document — **interactive**, so a reader can issue real `/retrieve`, `/search` and `/extract` calls from the browser. |
-| `GET /redoc` | none | ReDoc over the same document; read-only rendering. |
+| `GET /openapi.json` | optional bearer token (off by default) | The generated OpenAPI document: every route, every response shape, every error code, and the service's `contract_version` as `info.version`. |
+| `GET /docs` | optional bearer token (off by default) | Swagger UI over that document — **interactive**, so a reader can issue real `/retrieve`, `/search` and `/extract` calls from the browser. |
+| `GET /redoc` | optional bearer token (off by default) | ReDoc over the same document; read-only rendering. |
 
 Swagger UI also registers `GET /docs/oauth2-redirect`, an inert OAuth callback page —
 Forage configures no OAuth flow, so it has nothing to redirect.
 
 None of the three leaks a secret (the document is generated from the same models this
 repo publishes as `contract/openapi.yaml`, and Forage holds no user data), but `/docs` is
-a working client for an unauthenticated SSRF-capable service, and the document is a map
+a working client for an SSRF-capable service, and the document is a map
 of the attack surface. Treat all three as part of what network placement protects. If you
 want them gone on a particular deployment, FastAPI takes `docs_url=None`,
 `redoc_url=None` and `openapi_url=None` — Forage does not expose that as configuration,
 because turning the contract off is not a substitute for putting the service on a private
 network.
 
-There is no API key, no bearer token, no allowlist, and no rate limit. **Anyone who can
+There is no allowlist and no rate limit. **With no token set, anyone who can
 reach port 8020 can make Forage fetch arbitrary URLs on your behalf, can read every
 counter `/metrics` exposes, and can read the full API contract.**
 
@@ -78,10 +79,9 @@ Consequences you must design around:
 - **Forage is not a trust boundary.** It emits injection *signals* and honest health.
   Your agent's own security layer owns every trust decision. A `healthy` Forage is not a
   promise that the content it returned is safe.
-- If you need authentication, terminate it in front of Forage (reverse proxy, service
-  mesh, or the consuming service itself). Forage will not grow it: adding a half-auth
-  layer would invite exactly the "it's protected" assumption this section exists to
-  prevent.
+- The token is defence in depth, not a substitute for network placement. If you need
+  per-caller identities or scopes, terminate them in front of Forage (reverse proxy,
+  service mesh, or the consuming service itself).
 - **A configured paid key raises the stakes.** With `FORAGE_BRAVE_API_KEY` set and
   `brave` in `FORAGE_SEARCH_PROVIDERS`, anyone who can reach port 8020 can spend the
   operator's money on Brave queries — Forage enforces no budget cap. Network placement and a front-side proxy or rate limit are your
@@ -111,7 +111,7 @@ instance is private-network-only and Forage is its only client.
 | `HF_HOME` | `/app/model-cache` (set by the image) | Hugging Face cache directory the PromptGuard weights are fetched into and read from. Override only if you mount the weights elsewhere. Mount a volume here or the weights are re-fetched on every container recreate. |
 | `HF_TOKEN` | unset | Hugging Face access token for the **gated** repository of the selected model — `meta-llama/Llama-Prompt-Guard-2-86M` by default, `meta-llama/Llama-Prompt-Guard-2-22M` if `FORAGE_MODEL_ID` selects it. Meta grants access per repository: the token needs the grant for the model you actually run. Optional — see "Weights acquisition" below. **Carries a credential**; supply it the same way as `VALKEY_URL`. |
 | `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `impersonate`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
-| `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network — there is no authentication** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
+| `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network unless `FORAGE_API_TOKEN` is set** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_CONFIG_OVERLAY` | unset | Path of a YAML file merged over the base `config.yaml` (the baked file, or a full replacement mounted at `/app/config.yaml`), so changing one key needs a file with only that key. **Recommended over copying the whole file** — see [Delivering `config.yaml` through the fragments](#delivering-configyaml-through-the-fragments). Surrounding whitespace is stripped and unset or blank means no overlay. Any defect refuses boot with `ConfigOverlayError` and one of six tokens (`overlay_missing`, `overlay_unreadable`, `overlay_not_mapping`, `overlay_unknown_key`, `overlay_null_value`, `overlay_shape_mismatch`), never echoing the path, a value or operator text. One WARNING per boot, `config_overlay_applied — keys=<dotted,keys> count=<n>`, names the keys it set. Read once at start — restart to apply. Mount the file `:ro`. |
 | `FORAGE_DEVICE` | `cpu` | Where the classifier runs: `cpu` or `cuda`, case-insensitive; blank is unset. Invalid values refuse boot with `DeviceConfigurationError`, never echoing the value. See [Device selection](#device-selection). |
 | `FORAGE_DEVICE_FALLBACK` | `cpu` | Failover policy when `FORAGE_DEVICE=cuda`: `cpu` or `refuse`. Ignored, with an INFO log, when the device is `cpu`. See [Device selection](#device-selection). |
@@ -372,7 +372,7 @@ workload, leave headroom on the card (Ollama's `OLLAMA_KEEP_ALIVE` or a smaller 
 frees VRAM when idle), expect `promptguard_cuda_batch_size` to halve under pressure, and watch
 `effective_batch_size` on `/metrics`.
 
-**The GPU is a shared, non-isolated resource.** Forage ships no authentication, and a card
+**The GPU is a shared, non-isolated resource.** Forage's authentication is off by default, and a card
 shared with other tenants offers no isolation between their workloads and this one. Do not run
 the overlay on a multi-tenant host, and keep the `127.0.0.1` binding.
 
@@ -1005,7 +1005,7 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `promptguard_contiguity_windows` | integer, 0 or 2–8 | `0` | `0` | Opt-in run rule on all three routes: `0` disables it; otherwise at least this many consecutive windows must score at or above the absolute contiguity threshold. `1`, booleans, non-integers and out-of-range values refuse boot with `PromptGuardConfigurationError`. Read once by `promptguard_settings_from_config`; restart to change it. Both contiguity keys enter `sanitizer_revision`, even when disabled. No per-request override. |
 | `promptguard_contiguity_threshold` | float, 0.0–1.0 | `0.5` | `0.5` | Absolute server-side run threshold (`>=`), independent of the caller's max-score threshold. Both rules apply; raising the max threshold cannot override this one. Booleans, strings, non-finite and out-of-range values refuse boot with `PromptGuardConfigurationError`, even when the rule is off. See the opt-in recipe below. |
 | `policy_domain_entries_max_bytes` | integer | `65536` (64 KiB) | `65536` | Raw UTF-8 bytes per caller domain list, including newline separators; range **4096–1048576** (4 KiB–1 MiB). Each `/retrieve` list and `/search`'s denylist has its own budget. An over-budget denylist is refused whole with 422 `content_too_large` on `/retrieve` or `search_unavailable` on `/search`, reason `policy_domain_list_too_large`; allowlists retain the in-budget prefix and count all remaining entries as drops. Invalid configuration logs `config_invalid_value — key=policy_domain_entries_max_bytes` and falls back to 65536, never refuses boot. Read once at startup; restart after changing it. |
-| `extract_route_enabled` | boolean | `false` | `false` | Release gate for `POST /extract`. While `false` the route returns **404** `{"detail": "Not Found", "error": "route_disabled", "reason": …}` (the code since contract 1.6.0) and `/health` omits `capabilities.extract_route`. `FORAGE_EXTRACT_ROUTE_ENABLED` overrides it in either direction; a non-boolean value here refuses boot even under that override. Requires a restart to take effect. Remember there is no authentication in front of it, and opening it adds a worker to the [memory rule](#memory-rule). |
+| `extract_route_enabled` | boolean | `false` | `false` | Release gate for `POST /extract`. While `false` the route returns **404** `{"detail": "Not Found", "error": "route_disabled", "reason": …}` (the code since contract 1.6.0) and `/health` omits `capabilities.extract_route`. `FORAGE_EXTRACT_ROUTE_ENABLED` overrides it in either direction; a non-boolean value here refuses boot even under that override. Requires a restart to take effect. Remember only the optional `FORAGE_API_TOKEN` (off by default) guards it, and opening it adds a worker to the [memory rule](#memory-rule). |
 | `search_promptguard_latency_target_ms` | integer, 100–60000 | `1000` | `1000` | Observational target for the per-result sanitization loop: structural scan, PromptGuard and any semaphore wait. A strictly greater duration increments `search.promptguard_latency_target_exceeded` once per request; `search.sanitization_latency_max_ms` records the per-process maximum even below target. Scales with `num_results` (1–20); compare only at the same `num_results`. Each result's title/snippet parse and raw-markup scans run in one worker-thread hop, so the duration — and therefore `search.promptguard_latency_target_exceeded` and `search.sanitization_latency_max_ms` — **includes thread-hop time**; `search.classification_wait_timeouts` counts only expired semaphore waits, but its per-request `promptguard_wait_seconds` deadline is wall-clock from before the result loop, so hop time spends that budget too. Not a deadline or sanitizer-revision input. Validated unconditionally at boot by `search_targets_from_config`; invalid values, including booleans, raise `SearchTargetsConfigurationError`. Restart after changes. |
 | `search_first_token_target_ms` | integer, 100–120000 | `5000` | `5000` | **log-only today**: tunes the `search_promptguard_complete` log line; no counter compares it. Also appears on the overrun WARNING's `extra` dict; neither payload renders under default container logging. Not a deadline or sanitizer-revision input. The same unconditional boot reader refuses invalid values with `SearchTargetsConfigurationError`; restart after changes. |
 | `search_brave_timeout_seconds` | float | `15.0` | `15.0` | Wall-clock budget for one Brave call — connect, headers and body together; a request on an N-provider chain can take the sum of the configured budgets. Out of range (1.0 to 60.0) or wrong-typed refuses boot. The caller's timeout must exceed the sum of the configured per-provider budgets — 25 s at the shipped defaults on a `searxng,brave` chain — plus parse, sanitization and classification time. Raise this budget for a slow Brave instance; for a slow SearXNG raise `search_searxng_timeout_seconds`. Defaults are unchanged but now bound the whole interaction, not each socket operation separately. |

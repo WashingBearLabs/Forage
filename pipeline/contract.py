@@ -306,6 +306,12 @@ MINOR when fields are only added.
   false when ``FORAGE_API_TOKEN`` is unset or blank, true when the boot resolved
   a runtime bearer token). Decided once at boot from the token's presence; the
   token and its digest are never published. Additive.
+  Continuation: with a token set, every route but ``GET /health`` answers **401**
+  ``{error, reason}`` (``error`` ``unauthorized``, header
+  ``WWW-Authenticate: Bearer``) without it. ``unauthorized`` joins ``ErrorCode``
+  (not the ``/extract`` vocabulary), and the 401 is declared on ``/retrieve``,
+  ``/search``, ``/extract`` and ``/metrics``; it is unreachable while the token
+  is unset (governance ruling (p)). Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
@@ -527,6 +533,21 @@ The same literal is also a ``/retrieve`` 422 code (``RetrieveErrorCode``):
 together, never by code alone.
 """
 
+Auth401ErrorCode = Literal["unauthorized"]
+"""The single code of the 401 refusal, on every route but ``/health``.
+
+Emitted by ``retrieval_app.BearerAuthMiddleware`` only when the boot resolved a
+``FORAGE_API_TOKEN``. It belongs to no one route, so it is deliberately not in
+``ExtractErrorCode``, which mirrors a consumer's pinned list.
+"""
+
+UNAUTHORIZED_REASON = "A valid bearer token is required."
+
+CrossRouteErrorCode = Literal[Auth401ErrorCode]
+"""Codes that any guarded route can answer, whatever its own vocabulary."""
+
+CROSS_ROUTE_ERROR_CODES = frozenset(get_args(CrossRouteErrorCode))
+
 ExtractErrorCode = Literal[
     Extract422ErrorCode,
     RouteDisabled404ErrorCode,
@@ -629,12 +650,14 @@ PIPELINE_422_ERROR_CODES = frozenset(get_args(Pipeline422ErrorCode))
 ErrorCode = Literal[
     ExtractErrorCode,
     Pipeline422ErrorCode,
+    CrossRouteErrorCode,
 ]
-"""Every error code the service can put on the wire — nineteen, deduplicated.
+"""Every error code the service can put on the wire — twenty, deduplicated.
 
 Eleven ``/extract`` codes (``route_disabled`` joined in contract ``1.6.0``),
 plus the five ``/retrieve``-only refusals (``content_too_large``, ``busy`` and
-``extraction_failed`` are shared), plus the three ``/search`` codes.
+``extraction_failed`` are shared), plus the three ``/search`` codes, plus the
+cross-route ``unauthorized``.
 """
 
 ERROR_CODES = frozenset(get_args(ErrorCode))

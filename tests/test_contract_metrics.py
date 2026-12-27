@@ -940,10 +940,12 @@ async def test_health_and_the_document_report_one_contract_version(
 async def test_served_description_states_the_deployment_posture(
     client: httpx.AsyncClient,
 ) -> None:
-    """A reader meets the no-auth/private-network precondition before a route."""
+    """A reader meets the auth/private-network precondition before a route."""
     description: str = (await client.get("/openapi.json")).json()["info"]["description"]
 
-    assert "no authentication" in description.lower()
+    assert "optional bearer token (off by default)" in description.lower()
+    assert "no authentication" not in description.lower()
+    assert "no bearer token" not in description.lower()
     assert "private network" in description.lower()
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert path in description
@@ -977,7 +979,7 @@ def _posture_section() -> str:
     return match.group(1)
 
 
-def test_posture_doc_states_the_docs_endpoints_are_unauthenticated() -> None:
+def test_posture_doc_states_the_docs_endpoints_take_the_optional_token() -> None:
     """The AC in prose: each documentation endpoint is named, with its auth."""
     section = _posture_section()
 
@@ -991,7 +993,13 @@ def test_posture_doc_states_the_docs_endpoints_are_unauthenticated() -> None:
             None,
         )
         assert row is not None, f"{path} has no row in the posture table"
-        assert "| none |" in row
+        assert "| optional bearer token (off by default) |" in row
+
+
+def test_served_metrics_description_names_the_optional_token() -> None:
+    doc = MetricsResponse.__doc__ or ""
+    assert "optional bearer token (off by default)" in doc
+    assert "Unauthenticated" not in doc
 
 
 def test_config_registry_equals_documented_keys() -> None:

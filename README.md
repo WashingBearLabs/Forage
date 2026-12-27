@@ -11,8 +11,8 @@ agent's own security layer owns every trust decision. Treat Forage's output as
 
 > ### Deployment posture — read before you run it
 >
-> **Forage ships no authentication.** All five HTTP endpoints (`/health`, `/metrics`,
-> `/search`, `/retrieve`, `/extract`) are unauthenticated by design. Run Forage **only on
+> **Authentication is off by default.** Setting `FORAGE_API_TOKEN` requires an
+> `Authorization: Bearer` header on every endpoint but `/health`. Either way, run Forage **only on
 > a private network** — a Docker bridge network, a host-local port, or a VPN. Never
 > publish port 8020 to the internet or to any untrusted network segment. Anyone who can
 > reach the port can make Forage fetch arbitrary URLs on your behalf.
@@ -104,7 +104,7 @@ for the CPU/memory rules and delivery of the runtime tuning keys.
 
 [`compose/full.yml`](compose/full.yml) is the same thing with a Valkey under the content
 cache. Both publish Forage's port to `127.0.0.1` only and publish nothing else at all —
-**Forage ships no authentication**, so that binding is your first control, not Forage's
+Authentication is off by default, so that binding is your first control, not Forage's
 own SSRF defenses. Read the posture note above before widening it.
 For `full.yml`, set `FORAGE_CACHE_HMAC_KEY` in `compose/.env`: without it the
 external Valkey serves cached content unsigned and `/health` reports

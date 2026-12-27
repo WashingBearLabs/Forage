@@ -48,6 +48,7 @@ from models import (
     SearchResponse,
 )
 from pipeline import contract
+from pipeline.auth import verify_bearer
 from pipeline.config_bounds import bounded_float, bounded_int
 from pipeline.config_overlay import merge_config_overlay, read_overlay_file
 from pipeline.contract import (
@@ -60,7 +61,9 @@ from pipeline.contract import (
     POLICY_DOMAIN_LIST_TOO_LARGE,
     POLICY_EXCLUDED_ALL_PROVIDERS,
     ROUTE_DISABLED_REASON,
+    UNAUTHORIZED_REASON,
     Admission413ErrorCode,
+    Auth401ErrorCode,
     DegradedReason,
     Extract422ErrorCode,
     Pipeline422ErrorCode,
@@ -1303,11 +1306,11 @@ class PolicyMetricsResponse(BaseModel):
 class MetricsResponse(BaseModel):
     """Response body for ``GET /metrics``.
 
-    Unauthenticated, like every Forage endpoint (``docs/configuration.md``,
-    "Deployment posture"). The counters are content-free by construction — no
-    URL, query, filename or document text reaches any of them — but they do
-    describe traffic volume and failure rates, so they are part of what network
-    placement protects.
+    Guarded by the optional bearer token (off by default), like every route but
+    ``/health`` (``docs/configuration.md``, "Deployment posture"). The counters
+    are content-free by construction — no URL, query, filename or document text
+    reaches any of them — but they do describe traffic volume and failure rates,
+    so they are part of what network placement protects.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1397,6 +1400,21 @@ class Pipeline422ErrorResponse(BaseModel):
     )
     request_id: str = Field(
         description="Sidecar-generated id for correlating logs with this refusal."
+    )
+
+
+class Unauthorized401Response(BaseModel):
+    """The 401 refusal of a request without the configured bearer token.
+
+    :class:`BearerAuthMiddleware` refuses before any body is read or handler
+    runs, so there is no ``request_id``. Carries ``WWW-Authenticate: Bearer``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    error: Auth401ErrorCode = Field(description="Always 'unauthorized' at this status.")
+    reason: str = Field(
+        description="Fixed, content-free message; never echoes what was presented."
     )
 
 
@@ -1893,6 +1911,60 @@ def _warn_if_envelope_memory_rule_unmet(
             backend,
             cache_term_bytes,
         )
+
+
+def _route_path(scope: Scope) -> str:
+    """Return the request path with ``root_path`` stripped, as routing sees it."""
+    path: str = scope["path"]
+    root_path: str = scope.get("root_path", "")
+    if not root_path or not path.startswith(root_path):
+        return path
+    if path == root_path:
+        return ""
+    if path[len(root_path)] == "/":
+        return path[len(root_path) :]
+    return path
+
+
+class BearerAuthMiddleware:
+    """Require the bearer token on everything but ``/health``, when one is set.
+
+    Added last, so it runs first: an unauthenticated upload is refused before
+    it is read, size-checked or admitted.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass an authorized (or unguarded) request on; refuse the rest."""
+        if scope["type"] == "lifespan":
+            await self._app(scope, receive, send)
+            return
+        # Without an app there is no boot verdict to read, so refuse.
+        state: State | None = getattr(scope.get("app"), "state", None)
+        if state is not None and not _resolved_auth_required(state):
+            await self._app(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        digest: bytes | None = getattr(state, "api_token_digest", None)
+        if _route_path(scope) == "/health" or (
+            digest is not None and verify_bearer(scope["headers"], digest)
+        ):
+            await self._app(scope, receive, send)
+            return
+        response = JSONResponse(
+            status_code=401,
+            content=Unauthorized401Response(
+                # A literal for the raise-site sweep, as in the 404 above.
+                error="unauthorized",
+                reason=UNAUTHORIZED_REASON,
+            ).model_dump(),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        await response(scope, receive, send)
 
 
 class DocumentSizeLimitMiddleware:
@@ -2414,13 +2486,15 @@ _APP_DESCRIPTION = (
     "Forage fetches, sanitizes and caches web content for an AI agent: it "
     "reports what it found and how confident it is, and its consumer owns "
     "every trust decision.\n\n"
-    "**Forage ships no authentication.** Every endpoint below — and "
-    "`/docs`, `/redoc` and `/openapi.json` with them — is unauthenticated by "
-    "design. There is no API key, no bearer token, no allowlist and no rate "
-    "limit, so **network placement is the access control**: run Forage only "
+    "**Authentication is an optional bearer token (off by default).** When "
+    "`FORAGE_API_TOKEN` is set, every endpoint below except `/health` — and "
+    "`/docs`, `/redoc` and `/openapi.json` with them — answers 401 unless the "
+    "HTTP `authorization` header is `Bearer <token>`. There is no allowlist and "
+    "no rate limit, "
+    "so **network placement is the primary access control**: run Forage only "
     "on a private network and never publish its port to an untrusted segment. "
-    "Anyone who can reach it can make it fetch arbitrary URLs on your behalf "
-    "and can read every counter `/metrics` exposes.\n\n"
+    "Without a token, anyone who can reach it can make it fetch arbitrary URLs "
+    "on your behalf and can read every counter `/metrics` exposes.\n\n"
     "Forage is not a trust boundary. A `healthy` Forage is not a promise that "
     "the content it returned is safe. See `docs/configuration.md`, "
     '"Deployment posture".'
@@ -2499,6 +2573,8 @@ app.state.api_token_digest = None
 app.state.auth_required = False
 app.add_middleware(DocumentSizeLimitMiddleware)
 app.add_middleware(ExtractionAdmissionMiddleware)
+# Last added is outermost: authentication runs before the two above.
+app.add_middleware(BearerAuthMiddleware)
 
 
 # -- Error handler --
@@ -2589,11 +2665,21 @@ async def pipeline_error_handler(
 # -- Routes --
 #
 # The ``responses=`` declarations below name exactly the route/status pairs
-# that emit an error body today, and no others. ``/health`` and ``/metrics``
-# get none: both only ever answer 200 — ``/health`` reports degradation in its
-# body by design (see :class:`HealthResponse`), and neither takes a request
-# body that could fail validation. The 404/413/429/503 declarations sit on
-# ``/extract`` alone because both middlewares gate on ``path == "/extract"``.
+# that emit an error body, and no others. ``/health`` gets none: it only ever
+# answers 200, reporting degradation in its body by design (see
+# :class:`HealthResponse`). The 401 sits on every other route, and is emitted
+# only when ``FORAGE_API_TOKEN`` is set (GOVERNANCE ruling (p)); it is
+# ``/metrics``'s only error. The 404/413/429/503 declarations sit on
+# ``/extract`` alone because those two middlewares gate on ``path == "/extract"``.
+
+_AUTH_401_RESPONSE: dict[str, Any] = {
+    "model": Unauthorized401Response,
+    "description": (
+        "FORAGE_API_TOKEN is set and the request did not carry it as 'Bearer "
+        "<token>' in a single HTTP authorization header. Never returned when no "
+        "token is configured; /health auth_required says which."
+    ),
+}
 
 _PIPELINE_422_DESCRIPTION = (
     "Pipeline refusal (coded body) or request validation failure "
@@ -2688,7 +2774,11 @@ async def health(request: Request) -> HealthResponse:
     )
 
 
-@app.get("/metrics", response_model=MetricsResponse)
+@app.get(
+    "/metrics",
+    response_model=MetricsResponse,
+    responses={401: _AUTH_401_RESPONSE},
+)
 async def metrics(request: Request) -> dict[str, Any]:
     """Expose internal extraction, search, retrieve, cache, model and policy counters.
 
@@ -2854,6 +2944,7 @@ def promptguard_threshold_is_valid(config: dict[str, Any]) -> bool:
     "/retrieve",
     response_model=RetrievedContent,
     responses={
+        401: _AUTH_401_RESPONSE,
         422: {
             "model": Pipeline422ErrorResponse | HTTPValidationError,
             "description": _PIPELINE_422_DESCRIPTION,
@@ -2953,6 +3044,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     "/extract",
     response_model=ExtractedContent,
     responses={
+        401: _AUTH_401_RESPONSE,
         400: {
             "model": DetailResponse,
             "description": (
@@ -3019,8 +3111,8 @@ async def extract(
 ) -> ExtractedContent | JSONResponse:
     """Extract an internal-network upload with fixed untrusted fail-closed policy.
 
-    This endpoint is unauthenticated — like every other Forage route — so
-    network placement is its only access control: keep the service on a
+    This endpoint is guarded only by the optional bearer token (off by default),
+    so network placement is its primary access control: keep the service on a
     private network and never publish port 8020 to an untrusted one (see
     ``docs/configuration.md``, "Deployment posture"). Filename and MIME hint
     are display-only metadata; downstream consumers must never use them as
@@ -3122,6 +3214,7 @@ async def extract(
     "/search",
     response_model=SearchResponse,
     responses={
+        401: _AUTH_401_RESPONSE,
         422: {
             "model": Pipeline422ErrorResponse | HTTPValidationError,
             "description": _PIPELINE_422_DESCRIPTION,

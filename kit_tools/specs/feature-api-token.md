@@ -214,6 +214,21 @@ smoke with and without a token.
 
 ## Implementation Notes
 
+### US-002
+
+- `BearerAuthMiddleware` (`retrieval_app.py`) is added last, so it is outermost; the verifier is
+  `pipeline/auth.py::verify_bearer`, which T4.2 can reuse as is.
+- Existing tests updated: the error-code count/vocabulary test (now twenty),
+  `test_declared_error_statuses_match_the_emission_map` and its docstring (ruling (p)), the declaration
+  to mirror-model test, the enum-rendering test, and in `tests/test_contract_metrics.py` the served
+  description test and the posture-table test (plus a new `MetricsResponse` docstring test).
+- The `/extract` route docstring is served too and said "unauthenticated"; it was corrected with the
+  others.
+- The held golden regenerates byte-identical: the 401 model is not one of its schemas.
+- Left for feature-posture-rewrite: `SECURITY.md`, `contract/GOVERNANCE.md`'s posture prose. Left for
+  US-003: the compose comments, which still say "no authentication", and the variable's row in
+  `docs/configuration.md`.
+
 ## Refinement Notes
 
 ### Research Findings
