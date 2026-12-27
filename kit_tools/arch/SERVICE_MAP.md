@@ -18,15 +18,15 @@
 
 Forage is one Python 3.12 FastAPI process in one container, with exactly four outbound
 dependencies and one consumer. There is no database, no message queue, no cloud provider,
-and no authentication on any route: the `127.0.0.1:8020` port binding in `compose/*.yml`
-is the only access control. Two of the four dependencies (Valkey, the PromptGuard weights)
+and no authentication unless the optional `FORAGE_API_TOKEN` is set (off by default): the
+`127.0.0.1:8020` port binding in `compose/*.yml` is the primary access control. Two of the four dependencies (Valkey, the PromptGuard weights)
 are optional and their absence is *honest degradation*; the other two (SearXNG, the target
 web site) are needed per request and fail per request. Module-level detail lives in
 `kit_tools/arch/CODE_ARCH.md`; this document only covers the edges.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ Docker host — private network only; no auth exists on any Forage route     │
+│ Docker host — private network only; auth off unless FORAGE_API_TOKEN set   │
 │                                                                            │
 │   Poppy (consumer; compares contract_version, never sanitizer_revision)    │
 │      │  HTTP to the host loopback                                          │
@@ -378,8 +378,8 @@ failure is reported through `/health` and `/metrics`.
 
 ## Network Boundaries
 
-Private network only. Forage has no auth, so anything that can reach `:8020` can drive
-SSRF-capable fetches; the compose fragments therefore publish the port on the host
+Private network only. With `FORAGE_API_TOKEN` unset (the default) there is no auth, so anything that can reach `:8020` can drive
+SSRF-capable fetches (a set token guards every route but `/health`, as defence in depth); the compose fragments therefore publish the port on the host
 loopback and publish nothing for the companions. Invariants across both files (loopback
 binding, service names, volume literal, absent limiter, required secret) are asserted by
 `tests/test_compose_fragments.py`.
@@ -408,7 +408,7 @@ with weights on the volume and `VALKEY_URL` unset makes no egress at all until i
 `/retrieve` or `/search`.
 
 **Inbound to `forage`:** any host-local client on `127.0.0.1:8020` — in practice Poppy.
-FastAPI's `/docs`, `/redoc` and `/openapi.json` are served on the same port, unauthenticated.
+FastAPI's `/docs`, `/redoc` and `/openapi.json` are served on the same port, open unless `FORAGE_API_TOKEN` is set.
 
 Related: `kit_tools/arch/INFRA_ARCH.md` (container and CI shape),
 `kit_tools/docs/DEPLOYMENT.md`, `kit_tools/docs/LOCAL_DEV.md` (running the companions

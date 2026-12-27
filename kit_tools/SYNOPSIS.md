@@ -11,11 +11,14 @@
 Forage is a headless HTTP **extraction and telemetry service for safe web access by LLM
 agents**. It fetches, searches, extracts, and sanitizes web content, emits
 prompt-injection *signals* and a honest health report, and returns a versioned response
-contract. It is **not a trust boundary** — the calling agent's own security layer owns
-every trust decision; Forage's output is evidence, not an all-clear.
+contract. Its posture is a guarantee/detection split: network controls are guarantees, content
+controls are detection enforced by default, and the operator sets policy while a caller
+may only narrow it. The calling agent's own security layer still owns its own trust
+decisions; Forage's output is evidence, not an all-clear.
 
-Forage ships **no authentication** on any of its five endpoints and must run on a private
-network only. See `README.md` for the full framing and posture note.
+Authentication is **one optional bearer token, off by default** (`FORAGE_API_TOKEN`); with
+it unset, none of the five endpoints is authenticated. Forage must run on a private
+network only either way. See `README.md` for the full framing and posture note.
 
 **Direction (vision revised 2026-12-23, `PRODUCT_VISION.md`, DECISIONS 2026-12-23):** Forage is becoming an
 **LLM web proxy with a security control layer** — an enforcing gateway with an optional sandboxed headless browser

@@ -136,9 +136,9 @@ listed below exists, and nothing is listed that doesn't.
   `url_validator.py` or `pipeline/stage5_url_audit.py` (RFC1918 rejection, DNS-rebinding
   checks, manual redirect following with per-hop revalidation and IP pinning) are security
   changes — treat them as such. `arch/SECURITY.md` maps each control to its tests.
-- **No authentication exists, by design.** Do not add half-measures that read as auth
-  without being it. Network placement is the control; the README says so on its first
-  screen.
+- **Authentication is one optional bearer token, off by default.** Do not add
+  half-measures that read as auth without being it. Network placement is the primary
+  control; the README says so on its first screen.
 - **No secret enters the image build.** The Dockerfile declares zero `ARG`s and
   `tests/test_dockerfile.py` asserts the absolute. Secrets arrive at runtime only.
 
@@ -250,7 +250,7 @@ guide changes in the same commit.
 
 Templates this project deliberately does not carry: `arch/DATA_MODEL.md` (no database; the
 Valkey/in-memory cache key scheme is in `arch/SERVICE_MAP.md`), `docs/UI_STYLE_GUIDE.md`
-(headless), `arch/patterns/AUTH.md` (no authentication, by design). Add one only when there
+(headless), `arch/patterns/AUTH.md` (one optional bearer token; see the token section of `docs/configuration.md`). Add one only when there
 is real content for it.
 
 ---

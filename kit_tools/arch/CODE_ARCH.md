@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # CODE_ARCH.md
 
-> Last updated: 2026-12-25
-> Updated by: Claude (structural-closeout US-002)
+> Last updated: 2026-12-27
+> Updated by: Claude (posture-rewrite US-003: policy_core, session_policy, auth)
 
 ---
 
@@ -118,6 +118,9 @@ file in the repo. |
 | `model_fetcher.py` | 1995 | Per-model weight acquisition. `_manifest_entry(path, model_id)` memoises both entries and failures; `resolve_revision(model_id)` is total (shaped override, selected pin, default-only fallback, otherwise `unpinned`). `acquire_and_load` refuses an unusable/unknown entry or unpinned revision before any snapshot lookup, then verifies cache → **Hugging Face → GHCR mirror**. All legs verify the requested pair against `weights_manifest.json.models`, exact-set and safetensors-only, with symlink containment and one-generation quarantine. The mirror extracts with `filter="data"` into bounded staging, verifies there and installs by rename. `_load_verified` independently re-derives requested and manifest snapshot paths, requiring equality and existence before loading from `$HF_HOME/hub` offline. `WeightAcquisition(model_id=...)` forwards identity through its single-flight, 30 s→10 min jittered retry loop. Six runtime environment variables since US-006: `resolve_model_id()` returns `(id, allowed)` for `FORAGE_MODEL_ID`; only the lifespan raises `ModelConfigurationError`, keeping revision fallbacks total. The allowlist is 22M and 86M; `DEFAULT_MODEL_ID` is the 86M since the 2026-10-06 owner ruling, and `DEFAULT_MODEL_REVISION` is its pin `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. |
 | `pipeline/stage1_pdf.py` | 156 | PDF branch of stage 1. |
 | `pipeline/stage3_promptguard.py` | 282 | ML injection scan: strict max-score rule OR opt-in consecutive-window contiguity rule; trusted domains skip both. Frozen `PromptGuardSettings`, `PromptGuardConfigurationError` and the once-at-boot `promptguard_settings_from_config` builder live beside the rule. Windows `0` ships disabled, otherwise 2–8; threshold defaults to an absolute server-side 0.5. Flags union window indices in document order; stage 4 remains unchanged and publishes diagnostic labels only. |
+| `pipeline/policy_core.py` | 167 | The one pure place a request is resolved against operator policy: precedence operator, then request, then session; the operator owns trust and a caller may only narrow (no `promptguard_fail_closed` off, no threshold at the ceiling, no self-exemption through `trusted_domains` or `verified_domains`). Carries the per-route `enforce` / `signals_only` setting, which only the operator can set. Not a `_REVISION_SOURCES` member. |
+| `pipeline/session_policy.py` | 571 | The read/act origin-set schema (act ⊆ read, fixed at creation) and the per-session policy snapshot the egress proxy (T4.3) and interactive sessions (T4.5) carry: `derive` narrows only, `is_within` checks it against live policy, `serialise` / `parse` are its ASCII-JSON wire form. No enforcement mode, trust tier or credential in it; refusals are closed tokens that never echo the input. Internal interface, not part of `contract/openapi.yaml`. |
+| `pipeline/auth.py` | 34 | `verify_bearer`: the one header check behind the optional `FORAGE_API_TOKEN` (off by default; `/health` exempt). Exactly one `Authorization` header, `Bearer`, SHA-256 digests compared in constant time; never logs. |
 | `pipeline/contract.py` | 358 | The versioned response contract (`contract_version`, currently **1.6.0**), the 19-code error vocabulary, and the `ContentKind` Literal. |
 | `contract_smoke.py` | 759 | CI's published-image smoke: polls a running container's `/health`, validates it against the same `HealthResponse` model the golden test pins, and reads every wire value from `pipeline/contract.py` at run time. Two modes via `--expect-status`: `degraded` (the default, CI's weights-free image) and `healthy` (a container started with weights — the three PromptGuard-coupled checks invert, every other check is identical); the wait polls until `/health` answers 200 with the expected `status`, not merely the first 200. With `--image` (US-004) it also `cat`s `/app/contract/openapi.yaml` out of the candidate image, hashes it against the `--anchor` file (default the committed anchor) and compares its `info.version` with the version the container serves. Ships in no image. |
 | `searxng_smoke.py` | 779 | CI's companion-image smoke: creates an egress-free Docker network, runs SearXNG beside a Valkey and probes it from a third container. Docker goes through an injected runner and every judgement is a pure function, so `tests/test_searxng_smoke.py` covers the failure branches without a daemon. Ships in no image. |
@@ -652,8 +655,9 @@ it there in the same change.
 ## Deliberate Non-Structure
 
 - **No `forage/` package directory.** Flat by decision (see Overview).
-- **No auth layer.** Deployment posture is "private network only", stated in the README's
-  first screen. Do not add half-measures that read as authentication without being it.
+- **No auth layer beyond one optional token.** Deployment posture is "private network only",
+  stated in the README's first screen; `FORAGE_API_TOKEN` (off by default, `pipeline/auth.py`)
+  is defence in depth. Do not add half-measures that read as authentication without being it.
 - **No vault/OpenBao client.** Removed at extraction; the entrypoint is `exec "$@"`. A
   `VAULT_` grep should hit only `docs/bootstrap-scan.txt` and history.
 - **No database.** State is the content cache; it is allowed to be absent.

@@ -62,7 +62,7 @@ polls until `status` reads `healthy`); CI never runs it. You can run exactly wha
 
 ```bash
 docker build -t forage:ci .
-docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # loopback only -- no auth exists
+docker run -d --name forage-smoke -p 127.0.0.1:8020:8020 forage:ci   # loopback only -- no auth unless FORAGE_API_TOKEN is set
 uv run python contract_smoke.py --base-url http://127.0.0.1:8020
 docker rm -f forage-smoke
 ```

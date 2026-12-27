@@ -8,8 +8,8 @@
 
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
-> Last updated: 2026-12-25
-> Updated by: Claude (2026-12-25: fetch transport and TLS impersonation entries)
+> Last updated: 2026-12-27
+> Updated by: Claude (2026-12-27: policy core entry, forward pointers)
 
 This file records significant architectural and technical decisions.
 
@@ -392,6 +392,10 @@ the image until named in a `COPY` line; renaming any `_REVISION_SOURCES` file ro
 
 **Status:** Accepted; superseded in part by "2026-12-23: Forage becomes an LLM web proxy" (an
 optional runtime bearer token; network placement stays the primary control)
+
+**Superseded further by:** "2026-12-27: The policy core — the operator owns trust, a caller only
+narrows" (the optional token shipped; "Forage is not a trust boundary" is replaced by the
+guarantee/detection split).
 
 **Context:**
 All five endpoints, plus FastAPI's `/docs`, `/redoc` and `/openapi.json`, are unauthenticated.
@@ -1396,6 +1400,10 @@ entry itself.
 **Source:** owner rulings in the 2026-12-23 session (create-vision); `kit_tools/PRODUCT_VISION.md`
 (revised 2026-12-23), Tiers 4–5, the posture box and Build Order.
 
+**Carried out by:** "2026-12-27: The policy core — the operator owns trust, a caller only narrows"
+(T4.1: the resolved policy, the signals-only setting, the optional token and the posture rewrite
+this entry said were pending).
+
 ### 2026-12-24: Browser control model and packaging
 
 **Status:** Accepted 2026-12-25 (owner ruling: Q1–Q4 as recommended). Proposed 2026-12-24 by the spike. Items 1–4 bind the T4.1, T4.3, T4.4 and T4.6 epics; the Docker Engine minimum and the unmeasured items under Consequences stay open for those epics to settle.
@@ -1482,3 +1490,47 @@ works. It stays as defence in depth, asserted on the fake session.
 with the smoked candidate.
 
 **Source:** `kit_tools/specs/epic-forage-tls-impersonation.md`.
+
+### 2026-12-27: The policy core — the operator owns trust, a caller only narrows
+
+**Status:** Accepted (T4.1, `forage-policy-core`; owner rulings 2026-12-23). Supersedes the
+caller-trust behaviour described below, which had no entry of its own, and the "not a trust
+boundary" wording of "2026-09-07: No authentication, by design" (see the pointers on that entry and
+on "2026-12-23: Forage becomes an LLM web proxy").
+
+**Context:** Policy was resolved in several places, and a caller could loosen it four ways: turn
+`promptguard_fail_closed` off, raise the threshold to the ceiling (which shipped at 1.0), exempt its
+own target through `trusted_domains` (PromptGuard skipped) or through `verified_domains` (fail open
+when the classifier is unavailable). The two operator bounds that existed shipped at values that
+imposed nothing. That caller-trust behaviour is **superseded**.
+
+**Decision:**
+1. **The operator owns trust; a caller may only narrow.** `pipeline/policy_core.py` resolves every
+   request in one pure function, with precedence operator, then request, then session. A request
+   value that would loosen policy is ignored and named in `ignored_policy_inputs` (closed tokens).
+   Shipped defaults are enforcing. Contract 1.9.0.
+2. **Signals-only is an operator setting, per route, and nothing else.** No request field can select
+   it. A route set to `signals_only` reports signals and does not quarantine or omit.
+3. **One optional runtime bearer token**, `FORAGE_API_TOKEN` (`pipeline/auth.py`), off by default.
+   Set, it guards every route but `/health`; unset keeps the private-network-only behaviour. It is
+   defence in depth, never logged, never in the image, and the docs never call a tokened deployment
+   "protected".
+4. **The session snapshot is T4.3's payload.** `pipeline/session_policy.py` defines the read/act
+   origin sets (act ⊆ read, fixed at creation) and the per-session snapshot that the egress proxy
+   (T4.3) and interactive sessions (T4.5) carry. It is derived by narrowing only, serialised as
+   canonical ASCII JSON, and holds no enforcement mode, no trust tier and no credential. It is an
+   internal interface, not part of `contract/openapi.yaml`.
+5. **Proxy and browser control have different responsibilities.** The egress proxy is the network
+   guarantee: it governs *where* traffic may go and passes HTTPS uninspected. The browser-control
+   layer enforces the act set for the actions the model takes through Forage's tools, which is
+   **not** a network guarantee: a page's own scripts remain a named residual. Content controls stay
+   detection. The browser tier is a direction, not shipped.
+
+**Consequences:** The README, `SECURITY.md`, `docs/configuration.md`, the served OpenAPI description
+and the internal architecture docs now state the guarantee/detection split; wording that said
+"not a trust boundary" or "no authentication" unconditionally is removed and pinned out by
+`tests/test_posture_wording.py` (historical records are allowlisted). Behaviour changed in the
+earlier stories of this epic, not in this entry.
+
+**Source:** `kit_tools/specs/epic-forage-policy-core.md`; `kit_tools/PRODUCT_VISION.md` T4.1 and
+"Honest posture"; `pipeline/policy_core.py`, `pipeline/session_policy.py`, `pipeline/auth.py`.

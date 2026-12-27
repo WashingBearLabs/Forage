@@ -30,7 +30,7 @@ anchor. The arm64 leg is built under qemu but never executed by CI. `docs/releas
 the authoritative account of the tag scheme and what a green publish proves; how the image
 is built and gated lives in `kit_tools/docs/CI_CD.md`.
 
-What the operator owns: network placement (Forage has no authentication on any endpoint),
+What the operator owns: network placement (authentication is off unless `FORAGE_API_TOKEN` is set, and then guards every endpoint but `/health`),
 secrets injected at runtime, the `forage-model-cache` volume, and the companions (SearXNG
 for `/search`, optionally Valkey for the content cache). See `kit_tools/arch/INFRA_ARCH.md`
 for the shape of the deployment and `kit_tools/arch/SECURITY.md` for the posture.

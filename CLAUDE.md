@@ -151,7 +151,7 @@ Container:
 
 ```bash
 docker build -t forage .                      # works with no HF token (degraded runtime)
-docker run --rm -p 127.0.0.1:8020:8020 forage # private network only — no auth exists
+docker run --rm -p 127.0.0.1:8020:8020 forage # private network only — no auth unless FORAGE_API_TOKEN is set
 ```
 
 ---

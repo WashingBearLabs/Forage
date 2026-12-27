@@ -155,7 +155,7 @@ Controls and deliberate omissions in both fragments:
   surfaces as `degraded: cache_unavailable` in `/health` (see `kit_tools/arch/SERVICE_MAP.md`).
 - **Configurable CPU quota** via `cpus: ${FORAGE_CPUS:-0}` (unset/0 omits the cap),
   plus the memory limit; `pids_limit` is still absent.
-- **No TLS, no auth.** The `127.0.0.1` binding is the deployment-posture control.
+- **No TLS; auth off unless `FORAGE_API_TOKEN` is set.** The `127.0.0.1` binding is the deployment-posture control.
 
 **Pins:** both fragments pin `forage:1.4.0` and `forage-searxng:0.1.1-rc`.
 The current release is **v1.4.0 / contract 1.5.0** (a MINOR), published 2026-10-11 and
@@ -237,9 +237,9 @@ terminal ERROR is logged on every retry. Full details: `docs/weights.md` and
 
 ## Networking and Exposure
 
-Forage ships **no authentication on any route** (`/health`, `/metrics`, `/search`,
-`/retrieve`, `/extract`, and FastAPI's `/docs`, `/redoc`, `/openapi.json`) and **no TLS
-termination**. Network placement is the only access control: the compose fragments bind the
+Forage ships **one optional bearer token, off by default** (`FORAGE_API_TOKEN`; set, it guards every route but `/health`) and **no TLS
+termination**. With it unset the routes (`/health`, `/metrics`, `/search`,
+`/retrieve`, `/extract`, and FastAPI's `/docs`, `/redoc`, `/openapi.json`) are open. Network placement is the primary access control: the compose fragments bind the
 single published port to `127.0.0.1`, SearXNG and Valkey publish nothing, and README's
 deployment posture is "private network only". Anything that puts Forage on a routable
 address is the operator's own reverse proxy and auth, outside this repo.
@@ -349,7 +349,7 @@ what a green publish proves: `docs/releases.md`; local builds: `kit_tools/docs/L
 
 See `kit_tools/arch/SECURITY.md` for the full posture. The infrastructure-level facts:
 
-- **No auth, no TLS in-repo** — the service is safe only on a private network; the compose
+- **No TLS in-repo, auth off by default** (one optional token) — the service is safe only on a private network; the compose
   loopback binding is the control, and it must not be loosened without adding a proxy.
 - **Secrets are runtime-only** — zero build `ARG`s, guarded mechanically in the Dockerfile
   tests and in CI's layer-history and published-config greps.

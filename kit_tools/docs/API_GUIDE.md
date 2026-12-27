@@ -29,9 +29,11 @@ the full shape.
 (`compose/minimal.yml`, `compose/full.yml`) publish it as `127.0.0.1:8020` only. Examples
 below use `http://127.0.0.1:8020`. There is no path prefix and no versioned path.
 
-**No authentication, by design.** Every route, including `/docs`, `/redoc` and
-`/openapi.json`, is unauthenticated: no API key, no bearer token, no allowlist, no CORS
-configuration. Network placement is the access control. Anyone who can reach the port can
+**One optional bearer token, off by default.** With `FORAGE_API_TOKEN` unset (the default)
+every route, including `/docs`, `/redoc` and `/openapi.json`, is open: no API key, no
+allowlist, no CORS configuration. Set it and every route except `GET /health` needs one
+`Authorization: Bearer <token>` header, or answers 401. Network placement stays the primary
+control. Anyone who can reach the port (and holds the token, if one is set) can
 make Forage fetch arbitrary URLs and read every `/metrics` counter, so run it on a private
 network only. `kit_tools/arch/SECURITY.md` "Authentication and Authorization" explains the
 reasoning; `docs/configuration.md` "Deployment posture" is the operator statement.
@@ -58,8 +60,8 @@ activate on a mismatch; a MINOR difference is additive and safe. `/health` also 
 | POST | `/search` | Finds and returns provider-extracted content for a query across sources, sanitised, never cached | `SearchRequest` (JSON) | `SearchResponse` | `num_results` 1..20; configured per-provider wall-clock HTTP budgets, plus parse/sanitization/classification time | at least one provider of the configured chain (`/health` `search_providers`) reachable |
 | POST | `/extract` | Sanitise an uploaded PDF or UTF-8 text document | multipart form | `ExtractedContent` | 50 MiB upload, 500 PDF pages, admission queue depth 1 | `config.yaml` `extract_route_enabled` (shipped `false`; route answers 404) |
 
-Also present and unauthenticated: `GET /openapi.json`, `GET /docs`, `GET /redoc`. They
-cannot be disabled by configuration.
+Also present: `GET /openapi.json`, `GET /docs`, `GET /redoc`, open unless `FORAGE_API_TOKEN`
+is set. They cannot be disabled by configuration.
 
 ---
 
@@ -409,7 +411,7 @@ Status codes on this route, in the order a request meets them:
 
 ## Reading a response safely
 
-Forage reports evidence; the consumer owns every trust decision. A `healthy` Forage and a
+Forage reports evidence, and the operator (not the caller) sets enforcement policy; the consumer still owns its own trust decisions. A `healthy` Forage and a
 200 response are not a promise that the content is safe, and a 200 with a quarantined body
 is not an error. Before using `body` from `/retrieve` or `/extract`:
 

@@ -259,7 +259,7 @@ uv run python contract_smoke.py --base-url http://127.0.0.1:8023 --expect-auth
 unset FORAGE_API_TOKEN
 ```
 
-The token run proves the image enforces `FORAGE_API_TOKEN` (`--expect-auth`). The first two
+The token run proves the image enforces `FORAGE_API_TOKEN` (`--expect-auth`); the token is off by default, so the other runs set none. The first two
 contract-smoke runs prove both transports boot in the candidate: the default run
 expects `/health.fetch_transport` to be `impersonate`, the second expects `httpx`.
 
