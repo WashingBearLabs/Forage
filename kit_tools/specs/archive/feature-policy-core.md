@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: policy-core
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T4.1 — Enforcing posture & policy core"
@@ -11,7 +11,8 @@ epic: forage-policy-core
 epic_seq: 1
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Policy Core — Operator Policy, Narrow-Only Resolution, Enforcing Defaults
