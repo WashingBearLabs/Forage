@@ -158,16 +158,16 @@ unavailable classifier.
 - The kept result carries the normalised wire form the route already produces.
 
 **Acceptance Criteria:**
-- [ ] On a signals-only `/search`, each content-reason result is kept with `blocked_reason` set to the token
+- [x] On a signals-only `/search`, each content-reason result is kept with `blocked_reason` set to the token
       it would have been omitted under and `suspicious=true`
-- [ ] `blocked_url` results are still omitted in signals-only
-- [ ] `flagged_results` equals the number of kept-and-marked results; `omitted_by_reason` no longer counts them
-- [ ] Kept stage-2-blocked results are counted in `unscanned_results`
-- [ ] On an `enforce` `/search` the response is unchanged apart from the new fields at their enforce values
-- [ ] Export, anchor and held golden regenerated; any rotation recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `blocked_url` results are still omitted in signals-only
+- [x] `flagged_results` equals the number of kept-and-marked results; `omitted_by_reason` no longer counts them
+- [x] Kept stage-2-blocked results are counted in `unscanned_results`
+- [x] On an `enforce` `/search` the response is unchanged apart from the new fields at their enforce values
+- [x] Export, anchor and held golden regenerated; any rotation recorded
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Contract continuation, metrics, health and operator docs
 
