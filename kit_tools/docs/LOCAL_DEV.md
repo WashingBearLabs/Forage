@@ -248,8 +248,8 @@ curl -s localhost:8020/health | jq
 
 Two caveats. First, **the fragments pull published images; they do not build your
 working tree.** Both pin `ghcr.io/washingbearlabs/forage:1.5.0` and
-`ghcr.io/washingbearlabs/forage-searxng:0.1.1-rc`; the companion is published, and `1.5.0` is
-not yet published (`manifest unknown` until the `v1.5.0` tag publishes; `docs/releases.md`). Defective v1.2.0 is withdrawn.
+`ghcr.io/washingbearlabs/forage-searxng:0.1.1-rc`; the companion is published, and `1.5.0` was
+published 2026-12-27 (`docs/releases.md`). Defective v1.2.0 is withdrawn.
 To run the image you just built, use the `docker run` form
 above. Second, the image has no `HEALTHCHECK` instruction; both compose fragments declare a liveness probe.
 Its `curl -fsS -o /dev/null` discards `/health`'s body: a Docker-healthy container

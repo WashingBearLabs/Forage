@@ -979,11 +979,10 @@ connected`, cache hits) is INFO and therefore invisible.
 an older image than expected.
 
 **Cause:** `compose/minimal.yml` and `compose/full.yml` pin
-`ghcr.io/washingbearlabs/forage:1.5.0` and `forage-searxng:0.1.1-rc`. Until the `v1.5.0`
-tag publishes, `1.5.0` does not exist yet and a `manifest unknown` on the forage pin **is** the
-release gap: pin `1.4.0` meanwhile. Once it is published, the error means a registry
-reachability or image-name problem. The v1.4.0 and v1.2.2
-merge-to-publication windows are closed (pin commit `c933673`). A future pin that lands ahead of its
+`ghcr.io/washingbearlabs/forage:1.5.0` and `forage-searxng:0.1.1-rc`; both are
+published (`1.5.0` on 2026-12-27), so a `manifest unknown` on the forage pin means a
+registry reachability or image-name problem, not a release gap. The v1.5.0, v1.4.0 and v1.2.2
+merge-to-publication windows are closed (v1.5.0 pin commit `9145f01`). A future pin that lands ahead of its
 tag reopens such a window until the cut or a revert of its pin commit. A
 withdrawn or never-published tag also pulls nothing: v1.2.0 was withdrawn
 after its real-model failure.

@@ -21,28 +21,79 @@ Every non-pre-release tag, newest first. The `contract:`, `anchor:`, `index dige
 into `kit_tools/specs/feature-search-release.md`'s Implementation Notes — that table is what
 the Poppy `epic-search-policy` session reads to pin a digest; nothing here pushes to Poppy.
 
-### v1.5.0 — `<publication date>` (NOT YET PUBLISHED)
+### v1.5.0 — 2026-12-27
 
-NOT YET PUBLISHED. Prepared on `release/v1.5.0-prep`; the owner cut fills in the placeholders
-below. Contracts 1.6.0, 1.7.0 and 1.8.0 were never published separately, so a consumer on
+Contracts 1.6.0, 1.7.0 and 1.8.0 were never published separately, so a consumer on
 `v1.4.0` (contract 1.5.0) moves straight to 1.9.0 and takes the 1.6.0 to 1.9.0 entries in
 `pipeline/contract.py` at once (the Release body carries the 1.9.0 entry, which says so).
 
 - contract: 1.9.0
 - anchor: `9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`
-- index digest: `<index digest>`
-- tagged commit: `<tagged commit>`
+- index digest: `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`
+- tagged commit: `5b744879034b933c2b1a8a6cb0e584afa1fb52a8`
 - sanitizer_revision: `d7509b4ec72d7d1dca0cb51ed844dad95d17cc5f66af24b77f201354e1859f06`
   (default model, `FORAGE_DEVICE` unset or `cpu`; `0e6348f07d6096a255f2a2913806781bed6b723a685ee55b2616f953ac77981c`
   with `FORAGE_DEVICE=cuda`)
 
-Compose is pinned ahead of the cut; the tag lands with `v1.5.0`. Until then a compose pull of
-`1.5.0` fails with `manifest unknown`. If the cut stalls, `git revert <v1.5.0 pin commit>` before
-leaving that window open.
+Compose pins the verified `v1.5.0` (pin commit `9145f01`, merged via PR #68 at `7643950`). The
+tag went on `5b74487`, the merge of PR #69, in the same sitting. The recorded index digest is
+the **pinnable form** (`ghcr.io/washingbearlabs/forage@sha256:…`) for deployments that need
+immutability. The full-semver tag pin remains the quickstart default. The merge-to-publication
+window is closed.
 
-**Real-weights candidate smoke** on the exact commit to be tagged, on the lab host (86M at
-`1536m` on CPU, and on a GPU via `compose/gpu.yml`), including a cold weights download under
-huggingface-hub v2: `<candidate smoke record>`.
+Published 2026-12-27 through [run 52166245085](https://github.com/WashingBearLabs/Forage/actions/runs/52166245085)
+(lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64 and publish green; the
+`searxng-*` jobs skipped on a service tag). Checked anonymously, with an anonymous registry
+token and no credentials:
+- `latest`, `1.5` and `1.5.0` resolve to the recorded index;
+- the index carries `linux/amd64` (`sha256:20b7841f0cea…`) and `linux/arm64`
+  (`sha256:2292d46ca192…`);
+- an anonymous `docker pull` of `1.5.0` on the lab host, from an empty Docker config,
+  succeeded at the recorded digest.
+
+The GitHub Release is a full release (not a pre-release) carrying `openapi.yaml` and
+`openapi.yaml.sha256`. The downloaded document hashes to the anchor, as do its asset and the
+anchor committed at the tag.
+
+**Real-weights candidate smoke: first attempt failed and caught a blocker.** The first
+candidate, built from `7643950` on the lab host, downloaded the 86M on a cold volume and then
+refused it: `weights_verification_failed — … symlink_escape:model.safetensors,
+symlink_escape:tokenizer.json`. It quarantined the weights and retried forever, while `/health`
+honestly reported `degraded` / `promptguard_unavailable`. The cause was huggingface-hub v2's
+cache-wide shared blob store, which places Xet blobs outside the model directory the verifier
+contains. CI cannot see this because it has no weights. PR #69 turns the store off for the
+download (GOTCHAS: "huggingface_hub 2.x's shared blob store fails weight verification"). A
+warm cache in the v1 layout was never affected.
+
+**Real-weights candidate smoke on the exact tagged commit** (`5b74487`, the same tree as the
+validated branch head `6a8554c`), before the tag was pushed, on the lab host with a fresh
+volume and a cold download:
+- **CPU:** the default 86M at `1536m` (`--cpus 4`) passed `contract_smoke.py --expect-status
+  healthy --expect-device cpu --expect-requested-device cpu`. The in-image contract equals the
+  anchor and `sanitizer_revision` was `d7509b4ec72d…`. Right after the download the cgroup
+  reported 1.61 GB of 1.5 GiB in use; that is reclaimable page cache from the download, and the
+  container stayed healthy.
+- **GPU** (RTX 4070 Ti, `--gpus device=0`, `FORAGE_DEVICE=cuda`, `FORAGE_DEVICE_FALLBACK=refuse`,
+  `1536m`): passed `--expect-device cuda --expect-requested-device cuda`.
+
+**Published image:** `1.5.0`, pulled anonymously, booted on the same GPU (`FORAGE_DEVICE=cuda`,
+`3072m`, `/extract` gate open) with a cold download on a fresh volume. It passed
+`contract_smoke.py` against the anchor committed at the `v1.5.0` tag: healthy on `cuda`, contract
+1.9.0, `sanitizer_revision` `0e6348f07d60…` (the cuda value), `effective_batch_size` 16, 0
+failovers or OOM refusals, 1.16 GiB in use, and `capabilities.extract_route: 1`. `/extract`
+returned 200, `promptguard_state: scanned`, `enforcement: enforce`.
+
+**Corpus cassettes re-recorded** on the lab host from the release source (`6a8554c`) under
+transformers 5.27.1 / torch 2.14.0+cpu, for both models (760 records, 585 texts, 0 unscanned).
+Against the 5.16.1 cassettes, the median per-window score delta is 0. Eleven (22M) and eight
+(86M) windows moved by more than 0.001, and no window crossed the 0.85 threshold or changed its
+window count. `cassette_versions_differ` is cleared and the baseline moved no per-record
+outcome.
+
+**Production attestation** on the lab host: 22 containers, none restarted during the session,
+`poppy-forage` still on the v1.4.0 index `d305bbbe223e`. The scratch area, its uv cache, the
+Hugging Face token file, the candidate and pulled images, and the volume were removed
+afterwards. The shared BuildKit cache was left in place.
 
 **Upgrade notes — read before moving from v1.4.0:**
 
@@ -629,7 +680,7 @@ never starts.
 **The contract 1.3.0 window is closed and v1.2.1 is published and verified;**
 **v1.2.2 (PATCH, contract 1.3.0 unchanged) is published (2026-10-04) and verified;**
 **v1.3.0 was never published (folded into v1.4.0); v1.4.0 (MINOR, contract 1.5.0) is published (2026-10-11) and verified.**
-**v1.5.0 (MINOR, contract 1.9.0) is prepared and NOT YET PUBLISHED.**
+**v1.5.0 (MINOR, contract 1.9.0) is published (2026-12-27) and verified.**
 `hardening-release` US-002 froze the six-model
 `tests/golden/contract_1_3_0.json` and `_EXPECTED_ONE_THREE_ZERO_DIFF`.
 The exact-additions sweep and the release-entry completeness/tense guards run
