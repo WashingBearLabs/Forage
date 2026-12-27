@@ -1,4 +1,4 @@
-"""Origins and read/act origin sets, compared one way everywhere.
+"""Origin sets and the per-session policy snapshot, compared one way everywhere.
 
 A session's read set and act set (act ⊆ read, fixed at creation) are built from
 :class:`Origin` values, so the controller, the proxy (T4.3) and the browser
@@ -13,18 +13,56 @@ The parser is deliberately not ``urllib.parse.urlsplit``, which accepts an empty
 
 Refusals carry a closed token and never the input: an origin string can hold a
 credential in its userinfo, path or query.
+
+:class:`SessionPolicy` is what a session carries to the controller and the proxy.
+:func:`derive` builds it from the resolved policy by narrowing only,
+:func:`is_within` checks it against a live policy, and :func:`serialise` /
+:func:`parse` are its wire form. It is an internal interface, not part of
+``contract/openapi.yaml``. It has no enforcement mode (a browser session is not a
+content route), no trust tier (sessions are untrusted) and no credentials, tokens
+or session handles.
+
+The serialised form is ASCII JSON with sorted keys and no whitespace::
+
+    {"denied_hosts": [host, ...],
+     "fail_closed": bool,
+     "ignored": [token, ...],
+     "origin_sets": {"act": [origin, ...], "read": [origin, ...]},
+     "schema_version": 1,
+     "threshold": number}
+
+where ``origin`` is ``{"host": str, "port": int, "scheme": str}`` in the
+canonical form :class:`Origin` stores, and host and origin arrays are sorted.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final, Literal, NoReturn, cast
 
-from url_validator import HostRejection, canonicalize_host
+from pipeline.policy_core import EffectivePolicy
+from url_validator import (
+    HostRejection,
+    canonicalize_host,
+    hostname_matches,
+    is_blocklisted_hostname,
+    normalize_domain_entries,
+    private_address_class,
+)
 
 MAX_ORIGINS_PER_SET: Final = 64
+MAX_SESSION_DENIED: Final = 256
+"""Most extra denied hosts one session may add, counted before deduplication."""
+MAX_SNAPSHOT_BYTES: Final = 1024 * 1024
+"""Largest serialised snapshot. A fixed cap: the seed blocklist has no byte budget."""
+SCHEMA_VERSION: Final = 1
+
+IGNORED_THRESHOLD_NOT_LOWERED: Final = "threshold_not_lowered"
+IGNORED_SESSION_TOKENS: Final[tuple[str, ...]] = (IGNORED_THRESHOLD_NOT_LOWERED,)
 
 Scheme = Literal["http", "https"]
 
@@ -49,6 +87,24 @@ SessionPolicyReason = Literal[
     "empty_read_set",
     "act_not_in_read",
     "too_many_origins",
+    "too_many_denied_hosts",
+    "invalid_denied_host",
+    "denied_origin",
+    "private_origin",
+    "invalid_threshold",
+    "invalid_fail_closed",
+    "invalid_ignored",
+    "snapshot_oversize",
+    "invalid_encoding",
+    "invalid_json",
+    "duplicate_key",
+    "non_finite_number",
+    "invalid_shape",
+    "missing_key",
+    "unknown_key",
+    "missing_schema_version",
+    "invalid_schema_version",
+    "unknown_schema_version",
 ]
 """Closed, content-free vocabulary for every refusal this module makes."""
 
@@ -58,7 +114,7 @@ _ASCII_DIGITS: Final = frozenset("0123456789")
 
 
 class SessionPolicyError(ValueError):
-    """A refused origin or origin set. The message is the token and only that."""
+    """A refused origin, set or snapshot. The message is the token and only that."""
 
     def __init__(self, reason: SessionPolicyReason) -> None:
         super().__init__(reason)
@@ -220,3 +276,296 @@ class OriginSets:
             raise SessionPolicyError("too_many_origins")
         if self.act - self.read:
             raise SessionPolicyError("act_not_in_read")
+
+
+def _threshold(value: object) -> float:
+    """*value* if it is a finite, non-negative number; never a boolean."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not 0 <= value < float("inf")
+    ):
+        raise SessionPolicyError("invalid_threshold")
+    return value
+
+
+def _denylist(entries: Collection[str]) -> list[str] | None:
+    """*entries* in denylist form, or ``None`` if any of them has none."""
+    normalized, dropped = normalize_domain_entries(
+        list(entries), denylist=True, budget_bytes=None
+    )
+    # A dropped entry would be a host silently no longer denied.
+    if dropped or not all(entry.isascii() for entry in normalized):
+        return None
+    return normalized
+
+
+def _is_private(host: str) -> bool:
+    """Whether *host* is private by its spelling alone; no DNS is consulted."""
+    if is_blocklisted_hostname(host):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return private_address_class(address) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionNarrowing:
+    """What a session asks for on top of the resolved policy. It can only tighten."""
+
+    denied_hosts: tuple[str, ...] = ()
+    threshold: float | None = None
+    # ``False`` is not expressible: a session cannot turn fail-closed off.
+    fail_closed: Literal[True] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "denied_hosts", tuple(self.denied_hosts))
+        if len(self.denied_hosts) > MAX_SESSION_DENIED:
+            raise SessionPolicyError("too_many_denied_hosts")
+        if self.threshold is not None:
+            _threshold(self.threshold)
+        if self.fail_closed is not None and self.fail_closed is not True:
+            raise SessionPolicyError("invalid_fail_closed")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPolicy:
+    """The policy one session runs under, valid by construction.
+
+    Every origin is outside ``denied_hosts`` and is not private, reserved or
+    localhost by its spelling. A name that only *resolves* to a private address
+    is refused by the proxy at connect time.
+    """
+
+    schema_version: int
+    origin_sets: OriginSets
+    denied_hosts: frozenset[str]
+    fail_closed: bool
+    threshold: float
+    ignored: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if type(self.schema_version) is not int:
+            raise SessionPolicyError("invalid_schema_version")
+        if self.schema_version != SCHEMA_VERSION:
+            raise SessionPolicyError("unknown_schema_version")
+        if type(self.fail_closed) is not bool:
+            raise SessionPolicyError("invalid_fail_closed")
+        threshold = _threshold(self.threshold)
+        if threshold > 1:
+            raise SessionPolicyError("invalid_threshold")
+        # Adding 0.0 folds -0.0, so equal snapshots serialise to equal bytes.
+        object.__setattr__(self, "threshold", float(threshold) + 0.0)
+        object.__setattr__(self, "ignored", tuple(self.ignored))
+        if len(set(self.ignored)) != len(self.ignored) or any(
+            token not in IGNORED_SESSION_TOKENS for token in self.ignored
+        ):
+            raise SessionPolicyError("invalid_ignored")
+        denied = frozenset(self.denied_hosts)
+        if any(type(entry) is not str for entry in denied):
+            raise SessionPolicyError("invalid_denied_host")
+        object.__setattr__(self, "denied_hosts", denied)
+        # Before the per-entry work below, which grows with the list.
+        if len(serialise(self)) > MAX_SNAPSHOT_BYTES:
+            raise SessionPolicyError("snapshot_oversize")
+        normalized = _denylist(denied)
+        if normalized is None or frozenset(normalized) != denied:
+            raise SessionPolicyError("invalid_denied_host")
+        # ``act`` is within ``read``, so ``read`` is every origin.
+        for origin in self.origin_sets.read:
+            host = origin.bare_host
+            if _is_private(host):
+                raise SessionPolicyError("private_origin")
+            if any(
+                hostname_matches(host, entry, allow_suffix=True) for entry in denied
+            ):
+                raise SessionPolicyError("denied_origin")
+
+
+def derive(
+    effective: EffectivePolicy, sets: OriginSets, narrowing: SessionNarrowing
+) -> SessionPolicy:
+    """The snapshot for a session: *effective*, tightened by *narrowing*."""
+    denied = _denylist([*effective.blocked_domains, *narrowing.denied_hosts])
+    if denied is None:
+        raise SessionPolicyError("invalid_denied_host")
+    threshold = effective.threshold
+    ignored: tuple[str, ...] = ()
+    if narrowing.threshold is not None:
+        if narrowing.threshold > effective.threshold:
+            ignored = (IGNORED_THRESHOLD_NOT_LOWERED,)
+        else:
+            threshold = narrowing.threshold
+    return SessionPolicy(
+        schema_version=SCHEMA_VERSION,
+        origin_sets=sets,
+        denied_hosts=frozenset(denied),
+        fail_closed=effective.fail_closed or narrowing.fail_closed is True,
+        threshold=threshold,
+        ignored=ignored,
+    )
+
+
+def is_within(snapshot: SessionPolicy, effective: EffectivePolicy) -> bool:
+    """Whether *snapshot* is at least as strict as *effective*.
+
+    :func:`parse` cannot know the operator's policy, so whoever accepts a
+    snapshot calls this against the live one.
+    """
+    required = _denylist(effective.blocked_domains)
+    return (
+        required is not None
+        and snapshot.threshold <= effective.threshold
+        and snapshot.fail_closed >= effective.fail_closed
+        and snapshot.denied_hosts.issuperset(required)
+    )
+
+
+def _origin_documents(origins: frozenset[Origin]) -> list[dict[str, str | int]]:
+    ordered = sorted(origins, key=lambda o: (o.scheme, o.host, o.port))
+    return [{"scheme": o.scheme, "host": o.host, "port": o.port} for o in ordered]
+
+
+def serialise(snapshot: SessionPolicy) -> bytes:
+    """The deterministic wire form of *snapshot* (see the module docstring)."""
+    document: dict[str, object] = {
+        "schema_version": snapshot.schema_version,
+        "origin_sets": {
+            "read": _origin_documents(snapshot.origin_sets.read),
+            "act": _origin_documents(snapshot.origin_sets.act),
+        },
+        "denied_hosts": sorted(snapshot.denied_hosts),
+        "fail_closed": snapshot.fail_closed,
+        "threshold": snapshot.threshold,
+        "ignored": list(snapshot.ignored),
+    }
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return text.encode("ascii")
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise SessionPolicyError("duplicate_key")
+    return document
+
+
+def _refuse_constant(_: str) -> NoReturn:
+    raise SessionPolicyError("non_finite_number")
+
+
+def _load(data: bytes) -> object:
+    """Decode and load *data* strictly."""
+    reason: SessionPolicyReason
+    # Raised after the handlers: a decoder's exception holds the whole input,
+    # and would be chained into any traceback.
+    try:
+        return json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_unique_keys,
+            parse_constant=_refuse_constant,
+        )
+    except SessionPolicyError as error:
+        reason = error.reason
+    except UnicodeDecodeError:
+        reason = "invalid_encoding"
+    except (ValueError, RecursionError):
+        reason = "invalid_json"
+    raise SessionPolicyError(reason)
+
+
+def _object(value: object, keys: frozenset[str]) -> dict[str, object]:
+    """*value* as a JSON object holding exactly *keys*."""
+    if not isinstance(value, dict):
+        raise SessionPolicyError("invalid_shape")
+    document = cast(dict[str, object], value)
+    if document.keys() - keys:
+        raise SessionPolicyError("unknown_key")
+    if keys - document.keys():
+        raise SessionPolicyError("missing_key")
+    return document
+
+
+def _array(value: object) -> list[object]:
+    if not isinstance(value, list):
+        raise SessionPolicyError("invalid_shape")
+    return cast(list[object], value)
+
+
+def _strings(value: object) -> list[str]:
+    """*value* as a JSON array of distinct strings."""
+    items = _array(value)
+    if not all(isinstance(item, str) for item in items):
+        raise SessionPolicyError("invalid_shape")
+    strings = cast(list[str], items)
+    if len(set(strings)) != len(strings):
+        raise SessionPolicyError("invalid_shape")
+    return strings
+
+
+def _parsed_origin(value: object) -> Origin:
+    document = _object(value, _ORIGIN_KEYS)
+    scheme, host, port = document["scheme"], document["host"], document["port"]
+    if not isinstance(scheme, str) or not isinstance(host, str):
+        raise SessionPolicyError("invalid_shape")
+    if type(port) is not int:
+        raise SessionPolicyError("invalid_port")
+    # The constructor, not `Origin.parse`: it refuses a second spelling.
+    return Origin(_scheme(scheme), host, port)
+
+
+def _parsed_origins(value: object) -> frozenset[Origin]:
+    items = _array(value)
+    origins = frozenset(_parsed_origin(item) for item in items)
+    if len(origins) != len(items):
+        raise SessionPolicyError("invalid_shape")
+    return origins
+
+
+_SNAPSHOT_KEYS: Final = frozenset(
+    {
+        "schema_version",
+        "origin_sets",
+        "denied_hosts",
+        "fail_closed",
+        "threshold",
+        "ignored",
+    }
+)
+_ORIGIN_SET_KEYS: Final = frozenset({"read", "act"})
+_ORIGIN_KEYS: Final = frozenset({"scheme", "host", "port"})
+
+
+def parse(data: bytes) -> SessionPolicy:
+    """Read a serialised snapshot, raising :class:`SessionPolicyError`."""
+    if len(data) > MAX_SNAPSHOT_BYTES:
+        raise SessionPolicyError("snapshot_oversize")
+    loaded = _load(data)
+    if not isinstance(loaded, dict):
+        raise SessionPolicyError("invalid_shape")
+    # The version first: a newer schema is never partially read.
+    versioned = cast(dict[str, object], loaded)
+    if "schema_version" not in versioned:
+        raise SessionPolicyError("missing_schema_version")
+    version = versioned["schema_version"]
+    if type(version) is not int:
+        raise SessionPolicyError("invalid_schema_version")
+    if version != SCHEMA_VERSION:
+        raise SessionPolicyError("unknown_schema_version")
+    document = _object(versioned, _SNAPSHOT_KEYS)
+    sets = _object(document["origin_sets"], _ORIGIN_SET_KEYS)
+    fail_closed = document["fail_closed"]
+    if not isinstance(fail_closed, bool):
+        raise SessionPolicyError("invalid_fail_closed")
+    return SessionPolicy(
+        schema_version=version,
+        origin_sets=OriginSets(
+            read=_parsed_origins(sets["read"]), act=_parsed_origins(sets["act"])
+        ),
+        denied_hosts=frozenset(_strings(document["denied_hosts"])),
+        fail_closed=fail_closed,
+        threshold=_threshold(document["threshold"]),
+        ignored=tuple(_strings(document["ignored"])),
+    )
