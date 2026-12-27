@@ -1,7 +1,7 @@
 <!-- Template Version: 2.8.0 -->
 ---
 feature: signals-only
-status: active
+status: completed
 session_ready: true
 depends_on: [policy-core]
 vision_ref: "T4.1 — Enforcing posture & policy core (scope of signals-only)"
@@ -11,7 +11,8 @@ epic: forage-policy-core
 epic_seq: 2
 epic_final: false
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Feature Spec: Signals-Only — An Operator Per-Route Mode That Serves Flagged Content With Its Verdict
