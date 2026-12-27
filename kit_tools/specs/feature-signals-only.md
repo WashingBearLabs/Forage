@@ -191,16 +191,16 @@ unavailable classifier.
   handles `quarantine_waived`.
 
 **Acceptance Criteria:**
-- [ ] The held entry names every field and token this spec adds and the `injection_detected` caveat
-- [ ] `/metrics` counts served-flagged results per route
-- [ ] `/health` lists signals-only routes (empty list by default)
-- [ ] `docs/configuration.md` documents the mode, its default, what is served, the consumer warning, and
+- [x] The held entry names every field and token this spec adds and the `injection_detected` caveat
+- [x] `/metrics` counts served-flagged results per route
+- [x] `/health` lists signals-only routes (empty list by default)
+- [x] `docs/configuration.md` documents the mode, its default, what is served, the consumer warning, and
       that network controls and other refusals are unaffected
-- [ ] The Poppy handoff note exists
-- [ ] Export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The Poppy handoff note exists
+- [x] Export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
