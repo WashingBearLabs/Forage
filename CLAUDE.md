@@ -182,8 +182,8 @@ side must be replayed onto the other, with the Poppy source commit recorded in
 `docs/bootstrap-notes.md`'s pin record.
 
 One thing has diverged deliberately: `derive_sanitizer_revision()`. It rotates whenever a
-hashed source or hashed input moves, and has rotated seventy-three times here; the live value is
-`4cf1d5f1…` (contract 1.9.0). **Do not assume Poppy↔Forage revision parity** — compare
+hashed source or hashed input moves, and has rotated seventy-four times here; the live value is
+`cf665eb2…` (contract 1.9.0). **Do not assume Poppy↔Forage revision parity** — compare
 contracts, not revisions.
 
 The full record of every rotation lives in `docs/bootstrap-notes.md` (one heading per

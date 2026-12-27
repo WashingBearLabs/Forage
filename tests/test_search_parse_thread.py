@@ -24,7 +24,11 @@ from pipeline.search_providers.base import ProviderSearchResult
 from pipeline.stage1_extraction import ExtractionResult
 from pipeline.stage2_structural import StructuralScanResult
 from pipeline.stage3_promptguard import PromptGuardResult
-from tests.fakes import FakeSearchProvider, RecordingSearchMetrics
+from tests.fakes import (
+    FakeSearchProvider,
+    RecordingSearchMetrics,
+    run_search_pipeline,
+)
 
 _SAFE = PromptGuardResult(verdict=Stage3Verdict.SAFE, score=0.1)
 
@@ -48,7 +52,7 @@ def _provider(count: int) -> FakeSearchProvider:
 
 
 async def _run(count: int, **kwargs: Any) -> Any:
-    return await orchestrator.run_search_pipeline(
+    return await run_search_pipeline(
         SearchRequest(query="synthetic search", num_results=count),
         providers=[_provider(count)],
         config={},
@@ -130,7 +134,7 @@ async def test_zero_results_make_no_thread_hop() -> None:
         _wrapping(orchestrator.extract_html, parses),
     ):
         provider = _provider(0)
-        response = await orchestrator.run_search_pipeline(
+        response = await run_search_pipeline(
             SearchRequest(query="synthetic search", num_results=3),
             providers=[provider],
             config={},

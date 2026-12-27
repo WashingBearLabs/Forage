@@ -41,7 +41,6 @@ from pipeline import contract
 from pipeline.orchestrator import (
     _MAX_SEARCH_SNIPPET_LENGTH,
     _scan_forms_for_search_text,
-    run_search_pipeline,
 )
 from pipeline.search_providers import build_provider_chain
 from pipeline.search_providers.base import (
@@ -80,6 +79,7 @@ from tests.fakes import (
     make_response,
     make_stream_cm,
     record_decompressors,
+    run_search_pipeline,
 )
 
 # ---------------------------------------------------------------------------

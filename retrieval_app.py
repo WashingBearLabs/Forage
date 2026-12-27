@@ -1941,6 +1941,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
     app.state.config = published_config
     app.state.promptguard_threshold_default = promptguard_threshold_from_config(config)
+    app.state.promptguard_threshold_valid = promptguard_threshold_is_valid(config)
     app.state.promptguard_settings = promptguard_settings_from_config(config)
     logger.info(
         "promptguard_threshold_resolved — value=%s",
@@ -2243,6 +2244,7 @@ app.state.fetch_transport_state = FetchTransportState(
 # The search handler also supports transports that never fire lifespan events.
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
+app.state.promptguard_threshold_valid = True
 app.state.operator_policy = OperatorPolicy()
 app.state.promptguard_settings = PromptGuardSettings()
 app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
@@ -2603,6 +2605,19 @@ def promptguard_threshold_from_config(config: dict[str, Any]) -> float:
         return 0.85
 
 
+def promptguard_threshold_is_valid(config: dict[str, Any]) -> bool:
+    """Whether the raw configured threshold is a number in ``[0, 1]``.
+
+    Computed once at boot. `/extract` refuses per request when it is false
+    rather than running at the 0.85 the fetch routes fall back to.
+    """
+    try:
+        threshold = float(config.get("promptguard_threshold", 0.85))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return 0.0 <= threshold <= 1.0
+
+
 @app.post(
     "/retrieve",
     response_model=RetrievedContent,
@@ -2792,20 +2807,16 @@ async def extract(
             mime_hint=mime_hint,
             request_id=request_id,
         )
-        try:
-            threshold = float(
-                request.app.state.config.get("promptguard_threshold", 0.85)
-            )
-        except (TypeError, ValueError) as exc:
-            raise UnsupportedFormatError(
-                "Sidecar promptguard_threshold configuration is invalid",
-                safe_request_id,
-            ) from exc
-        if not 0.0 <= threshold <= 1.0:
+        if not request.app.state.promptguard_threshold_valid:
             raise UnsupportedFormatError(
                 "Sidecar promptguard_threshold configuration is invalid",
                 safe_request_id,
             )
+        # An upload sends no policy inputs, so this is the operator's own
+        # threshold. UNTRUSTED and fail-closed are fixed in the pipeline.
+        threshold = resolve(
+            request.app.state.operator_policy, RequestPolicyInputs()
+        ).threshold
         spool = await _spool_upload(file, max_bytes=settings.max_input_bytes)
         size = spool.size
         result = await run_extract_pipeline_from_file(
@@ -2892,19 +2903,6 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     search_metrics: SearchMetrics = request.app.state.search_metrics
     search_metrics.requests += 1
     search_targets: SearchTargets = request.app.state.search_targets
-    policy = resolve(
-        request.app.state.operator_policy,
-        RequestPolicyInputs(
-            fail_closed=body.promptguard_fail_closed,
-            threshold=body.promptguard_threshold,
-        ),
-    )
-    body = body.model_copy(
-        update={
-            "promptguard_fail_closed": policy.fail_closed,
-            "promptguard_threshold": policy.threshold,
-        }
-    )
     configured_chain = _resolved_search_providers(request.app.state)
     effective_chain, ignored_count = apply_request_policy(configured_chain, body)
     search_metrics.policy_unknown_provider += ignored_count
@@ -2920,6 +2918,15 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             body.blocked_domains, denylist=True, budget_bytes=None
         )
         search_metrics.policy_invalid_domain_entry += blocked_dropped
+        # `/search` has no trust lists; the operator's do not apply to it.
+        policy = resolve(
+            request.app.state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                blocked_domains=blocked_domains,
+            ),
+        )
         # The policy 422 is raised inside the same `try` as the pipeline's
         # own, so one `except` records every `search_unavailable` from the
         # exception's typed `error` — there is no second, string-literal
@@ -2937,7 +2944,7 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
             blocked_domains=blocked_domains,
             config=request.app.state.config,
             classifier=request.app.state.classifier,
-            promptguard_threshold=policy.threshold,
+            policy=policy,
             promptguard_settings=request.app.state.promptguard_settings,
             search_metrics=search_metrics,
             classification_semaphore=request.app.state.classification_semaphore,
@@ -2955,5 +2962,6 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
         update={
             "effective_promptguard_fail_closed": policy.fail_closed,
             "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
         }
     )

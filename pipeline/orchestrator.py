@@ -1834,8 +1834,8 @@ async def run_search_pipeline(
     blocked_domains: Sequence[str] = (),
     search_metrics: SearchMetricsSink | None = None,
     config: dict[str, Any],
+    policy: EffectivePolicy,
     classifier: Any = None,
-    promptguard_threshold: float = 0.85,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     classification_semaphore: asyncio.Semaphore | None = None,
     classification_wait_seconds: float | None = None,
@@ -1909,9 +1909,14 @@ async def run_search_pipeline(
     results. *classification_wait_seconds* is a **per-request** budget, not a
     per-result one: one deadline is computed before the result loop, and once
     it passes, that result and every remaining one take the
-    classifier-unavailable branch under the effective ``promptguard_fail_closed``
+    classifier-unavailable branch under the effective policy's ``fail_closed``
     without touching the semaphore. Both default to ``None`` — no permit, no
     deadline, today's behaviour — so no existing call site changes.
+
+    *policy* is the :class:`EffectivePolicy` the handler resolved once; this
+    function reads fail-closed and the threshold only from it, never from
+    *request*. ``/search`` scans every result at the STANDARD tier, so the
+    policy's trust lists do not apply here.
 
     This function never reads the environment.
     """
@@ -1975,7 +1980,7 @@ async def run_search_pipeline(
             metrics.classification_wait_timeouts += 1
         return unavailable_result(
             TrustTier.STANDARD.value,
-            fail_closed=request.promptguard_fail_closed,
+            fail_closed=policy.fail_closed,
         )
 
     for raw in raw_results:
@@ -2113,7 +2118,7 @@ async def run_search_pipeline(
             continue
 
         # Stage 3 always runs, including when the classifier is unavailable.
-        # run_promptguard then honors request.promptguard_fail_closed.
+        # run_promptguard then honors policy.fail_closed.
         #
         # The acquisition guard is the condition `run_promptguard` itself
         # classifies on — a classifier that is present *and* loaded. A warming
@@ -2127,11 +2132,11 @@ async def run_search_pipeline(
             pg_result = await run_promptguard(
                 _search_result_promptguard_input(title, url, snippet),
                 admitted_classifier,
-                threshold=promptguard_threshold,
+                threshold=policy.threshold,
                 contiguity_windows=promptguard_settings.contiguity_windows,
                 contiguity_threshold=promptguard_settings.contiguity_threshold,
                 trust_tier="standard",
-                fail_closed=request.promptguard_fail_closed,
+                fail_closed=policy.fail_closed,
             )
         elif wait_expired or (
             classification_deadline is not None
@@ -2151,11 +2156,11 @@ async def run_search_pipeline(
                     pg_result = await run_promptguard(
                         _search_result_promptguard_input(title, url, snippet),
                         admitted_classifier,
-                        threshold=promptguard_threshold,
+                        threshold=policy.threshold,
                         contiguity_windows=promptguard_settings.contiguity_windows,
                         contiguity_threshold=promptguard_settings.contiguity_threshold,
                         trust_tier="standard",
-                        fail_closed=request.promptguard_fail_closed,
+                        fail_closed=policy.fail_closed,
                     )
                 else:
                     pg_result = wait_timed_out()

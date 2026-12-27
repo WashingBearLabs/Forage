@@ -60,6 +60,7 @@ async def client(
     state: dict[str, object] = {
         "config": config,
         "promptguard_threshold_default": 0.95,
+        "promptguard_threshold_valid": True,
         "operator_policy": OperatorPolicy(
             fail_closed_floor=True, threshold=0.5, threshold_ceiling=0.5
         ),
@@ -266,7 +267,7 @@ async def test_trust_exemptions_are_not_overridden_by_the_floor(
     )
 
 
-async def test_ceiling_changes_both_fetch_routes_but_not_extract(
+async def test_extract_takes_the_operator_threshold_like_the_fetch_routes(
     client: httpx.AsyncClient,
 ) -> None:
     classifier = _classifier(0.7)
@@ -291,7 +292,8 @@ async def test_ceiling_changes_both_fetch_routes_but_not_extract(
         data={"filename": "article.txt"},
     )
     assert extract.status_code == 200
-    assert extract.json()["injection_detected"] is False
+    # No request inputs: the operator threshold (0.5), not the raw 0.95 config.
+    assert extract.json()["injection_detected"] is True
     assert not any(key.startswith("effective_") for key in extract.json())
     assert classifier.classify_windows.call_count == 3
 
@@ -735,3 +737,105 @@ async def test_the_orchestrator_takes_policy_from_the_parameter_not_the_request(
     assert kwargs["verified_domains"] == []
     assert kwargs["promptguard_fail_closed"] is True
     assert kwargs["promptguard_threshold"] == 0.5
+
+
+# -- US-004: /search and /extract read the same resolved policy --------------
+
+
+async def test_search_floor_overrides_a_loosening_request_and_says_so(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True)
+    response = await client.post(
+        "/search", json={"query": "gardening", "promptguard_fail_closed": False}
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["results"] == []
+    assert body["omitted_by_reason"] == {"promptguard_unavailable": 1}
+    assert body["effective_promptguard_fail_closed"] is True
+    assert body["ignored_policy_inputs"] == ["fail_closed_floor"]
+
+
+async def test_search_threshold_above_the_ceiling_is_classified_at_the_ceiling(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(threshold=0.5, ceiling=0.5)
+    app.state.classifier = _classifier(0.7)
+    response = await client.post(
+        "/search", json={"query": "gardening", "promptguard_threshold": 1.0}
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["omitted_by_reason"] == {"injection_detected": 1}
+    assert body["effective_promptguard_threshold"] == 0.5
+    assert body["ignored_policy_inputs"] == ["threshold_ceiling"]
+
+
+async def test_search_with_nothing_loosened_ignores_nothing(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate()
+    response = await client.post("/search", json={"query": "gardening"})
+    assert response.json()["ignored_policy_inputs"] == []
+
+
+async def test_run_search_pipeline_receives_the_effective_policy(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(floor=True, threshold=0.5, ceiling=0.5, trusted=("example.com",))
+    with patch(
+        "retrieval_app.run_search_pipeline", wraps=orchestrator.run_search_pipeline
+    ) as pipeline:
+        response = await client.post(
+            "/search",
+            json={
+                "query": "gardening",
+                "promptguard_fail_closed": False,
+                "promptguard_threshold": 1.0,
+            },
+        )
+    assert response.status_code == 200
+    kwargs = pipeline.call_args.kwargs
+    assert "promptguard_threshold" not in kwargs
+    policy = kwargs["policy"]
+    assert isinstance(policy, EffectivePolicy)
+    assert (policy.fail_closed, policy.threshold) == (True, 0.5)
+    assert policy.ignored == ("fail_closed_floor", "threshold_ceiling")
+
+
+async def test_extract_uses_the_operator_threshold_untrusted_and_fail_closed(
+    client: httpx.AsyncClient,
+) -> None:
+    _operate(threshold=0.6, ceiling=1.0, trusted=("example.com",))
+    classifier = _classifier(0.7)
+    app.state.classifier = classifier
+    with patch(
+        "pipeline.orchestrator.run_promptguard", wraps=orchestrator.run_promptguard
+    ) as scan:
+        response = await client.post(
+            "/extract",
+            files={"file": ("article.txt", b"A calm article.", "text/plain")},
+            data={"filename": "article.txt"},
+        )
+    assert response.status_code == 200
+    assert response.json()["injection_detected"] is True
+    assert response.json()["trust_tier"] == "untrusted"
+    assert {call.kwargs["threshold"] for call in scan.call_args_list} == {0.6}
+    assert {call.kwargs["fail_closed"] for call in scan.call_args_list} == {True}
+
+
+async def test_an_invalid_configured_threshold_still_refuses_extract_per_request(
+    client: httpx.AsyncClient,
+) -> None:
+    app.state.promptguard_threshold_valid = False
+    classifier = _classifier(0.0)
+    app.state.classifier = classifier
+    response = await client.post(
+        "/extract",
+        files={"file": ("article.txt", b"A calm article.", "text/plain")},
+        data={"filename": "article.txt"},
+    )
+    assert response.status_code != 200
+    assert response.json()["error"] == "unsupported_format"
+    classifier.classify_windows.assert_not_called()

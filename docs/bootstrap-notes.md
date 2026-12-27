@@ -3031,6 +3031,25 @@ trust. `contract/openapi.yaml` and its anchor (`a317fd02…`) are regenerated, t
 updated, and `tests/golden/contract_1_9_0.json` frozen. The held entry is open: later `policy-core` stories add continuation lines. Not replayed to
 Poppy.
 
+### The seventy-fourth rotation: `/search` and `/extract` take policy from the resolver (`policy-core` US-004)
+
+`4cf1d5f1…` → `cf665eb2…` (`cf665eb234ffbba59e6c6ef057d721c8fe575fbf61d745f049d844a64abaefc6`).
+**Not a sanitization-behaviour change** for any config the shipped defaults can reach: the
+sanitizing stages are untouched. Two hashed sources move: `pipeline/orchestrator.py`
+(`run_search_pipeline` takes a required `policy: EffectivePolicy` and reads fail-closed and the
+threshold only from it, replacing the `promptguard_threshold` parameter and the request's
+`promptguard_fail_closed`) and `pipeline/contract.py` (a continuation line on the held 1.9.0
+entry; `CONTRACT_VERSION` stays `1.9.0`). No hashed input joins; `retrieval_app.py` and `models.py`
+are not hashed. Read-only whole-file reversals against `HEAD` (copied to a temp dir, imported with
+`python -I`; the tree is never touched): `orchestrator.py` alone gives `42986736…`, `contract.py`
+alone gives `9b375282…`, both reverted reproduce `4cf1d5f1…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate. One observable `/extract` change: a YAML
+`promptguard_threshold: true` used to coerce to `1.0` there; `/extract` now runs at the operator
+threshold like the fetch routes (an unparseable or out-of-range value still refuses per request,
+from a boot-time flag). `contract/openapi.yaml` and its anchor (`ff435be4…`) are regenerated, the
+four quoted copies updated, and `tests/golden/contract_1_9_0.json` re-frozen (the held entry is
+still open). Not replayed to Poppy.
+
 ### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
 
 Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`

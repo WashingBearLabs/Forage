@@ -18,7 +18,7 @@ from starlette.requests import Request
 
 from models import SearchRequest, Stage3Verdict
 from pipeline import contract
-from pipeline.orchestrator import PipelineError, run_search_pipeline
+from pipeline.orchestrator import PipelineError
 from pipeline.search_providers.base import SearchProvider
 from pipeline.search_providers.brave import BraveApiProvider
 from pipeline.search_providers.searxng import SearxngProvider
@@ -29,6 +29,7 @@ from tests.fakes import (
     client_patch,
     make_response,
     make_stream_cm,
+    run_search_pipeline,
 )
 
 _FIXTURES = Path(__file__).parent / "fixtures"

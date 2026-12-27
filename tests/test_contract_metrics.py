@@ -50,7 +50,6 @@ from model_fetcher import ModelMetrics, WeightAcquisition
 from models import SearchRequest
 from pipeline.contract import CONTRACT_VERSION
 from pipeline.extraction_limits import extraction_settings_from_config
-from pipeline.orchestrator import run_search_pipeline
 from pipeline.search_providers.base import ProviderFailure, ProviderSearchResult
 from pipeline.search_providers.brave import BraveApiProvider, BraveSettings
 from pipeline.search_providers.searxng import SearxngProvider, SearxngSettings
@@ -74,6 +73,7 @@ from tests.fakes import (
     RecordingSearchMetrics,
     client_patch,
     make_response,
+    run_search_pipeline,
 )
 from tests.test_ci_workflow import _slice_entry
 from tests.test_fetch_transport_selection import (

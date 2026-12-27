@@ -10,6 +10,7 @@
     "effective_promptguard_fail_closed": true,
     "effective_promptguard_threshold": 0.85,
     "fallback_fired": false,
+    "ignored_policy_inputs": [],
     "omitted_by_reason": {},
     "omitted_results": 0,
     "promptguard_unavailable": false,

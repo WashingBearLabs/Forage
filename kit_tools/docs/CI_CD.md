@@ -506,7 +506,7 @@ of those bytes. The same file also verifies the checker can fail (a committed
 un-regenerated twin under `tests/fixtures/contract/`), that rendering is byte-stable across
 `PYTHONHASHSEED`s, and that `/extract` is in the document even though the route is off by default.
 
-The anchor (`a317fd0232a5d65c10ca73eca325a15351c350d21b3132fd87c285f8f10020ec` at HEAD) is
+The anchor (`ff435be48540600bc075cd9734cd59a1357b9e0798a87dfb0e709041f9d27191` at HEAD) is
 the trust root every other copy is verified against: `smoke` hashes the in-image copy
 against it, `publish` hashes the Release assets against it, and consumers verify the copy
 they vendor against the anchor *at the same tag*, never against another copy. Whether a

@@ -139,6 +139,7 @@ from tests.fakes import (
     hub_download_double,
     make_mock_classifier,
     make_response,
+    run_search_pipeline,
     weights_manifest_document,
 )
 
@@ -2753,7 +2754,7 @@ async def test_lifespan_validates_threshold_once_without_mutating_raw_config(
     assert resolved == [f"promptguard_threshold_resolved — value={expected}"]
 
 
-async def test_boolean_threshold_keeps_extracts_raw_coercion_only(
+async def test_boolean_threshold_no_longer_disables_extract_blocking(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _park_the_retry(monkeypatch)
@@ -2817,11 +2818,13 @@ async def test_boolean_threshold_keeps_extracts_raw_coercion_only(
         assert search.json()["omitted_by_reason"] == {"injection_detected": 1}
         for response in (retrieve, search):
             assert response.json()["effective_promptguard_threshold"] == 0.85
-        assert extract.json()["injection_detected"] is False
+        # One source: /extract takes the operator threshold (0.85) too, so a
+        # YAML `true` no longer coerces to 1.0 and disables max-score blocking.
+        assert extract.json()["injection_detected"] is True
         assert [call.kwargs["threshold"] for call in scan.call_args_list] == [
             0.85,
             0.85,
-            1.0,
+            0.85,
         ]
     assert [
         record.getMessage()
@@ -5698,7 +5701,7 @@ async def test_search_domain_policy_pipeline_parameter_is_the_only_channel() -> 
         blocked_domains=["a.example"],
         promptguard_fail_closed=False,
     )
-    response = await orchestrator.run_search_pipeline(
+    response = await run_search_pipeline(
         request,
         config={},
         blocked_domains=["blocked.example"],

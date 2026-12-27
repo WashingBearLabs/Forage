@@ -1492,6 +1492,15 @@ components:
             the free provider ends up serving.'
           title: Fallback Fired
           type: boolean
+        ignored_policy_inputs:
+          description: 'Request values that tried to loosen operator policy and were ignored,
+            as a closed set of tokens in a fixed order: fail_closed_floor, threshold_ceiling
+            (this route has no trust lists, so the two not_granted tokens never appear here).
+            Empty when nothing was ignored. Added in contract 1.9.0.'
+          items:
+            type: string
+          title: Ignored Policy Inputs
+          type: array
         omitted_by_reason:
           additionalProperties:
             type: integer

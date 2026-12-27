@@ -73,6 +73,24 @@ def policy_for_request(
     )
 
 
+async def run_search_pipeline(request: Any, **kwargs: Any) -> Any:
+    """``orchestrator.run_search_pipeline`` under a policy matching *request*.
+
+    The pipeline reads fail-closed and the threshold only from ``policy=``.
+    Unless a test passes one, this builds it from the request's
+    ``promptguard_fail_closed`` and the legacy ``promptguard_threshold=``
+    keyword (default 0.85), so tests keep driving it through request fields.
+    """
+    from pipeline.orchestrator import run_search_pipeline as real
+
+    threshold: float = kwargs.pop("promptguard_threshold", 0.85)
+    if "policy" not in kwargs:
+        kwargs["policy"] = default_policy(
+            fail_closed=request.promptguard_fail_closed, threshold=threshold
+        )
+    return await real(request, **kwargs)
+
+
 def make_mock_classifier(
     score: float = 0.0,
     flagged_chunks: list[str] | None = None,

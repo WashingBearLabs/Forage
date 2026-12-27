@@ -264,6 +264,10 @@ MINOR when fields are only added.
   stay accepted and validate as before; their descriptions, and the
   ``RetrieveRequest`` / ``SearchRequest`` docstrings and route descriptions,
   now say so (governance ruling (n)). Additive; no field is removed or retyped.
+  Continuation: ``POST /search``'s ``SearchResponse`` gains the same
+  ``ignored_policy_inputs`` (only ``fail_closed_floor`` and ``threshold_ceiling``
+  can appear — the route has no trust lists), and ``/search`` and ``/extract``
+  now take fail-closed and the threshold from the same resolver. Additive.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

@@ -392,17 +392,16 @@ synchronization for threaded classification; fixed `sleep(0)` iteration counts
 do not establish that a worker has started. Always release gates and drain
 tasks on assertion failure, before restoring their mocked dependencies.
 
-### A YAML boolean threshold disables blocking on `/extract` only
+### A YAML boolean threshold used to disable blocking on `/extract` only (closed by `policy-core` US-004)
 
-`promptguard_threshold: true` is invalid for the shared `/retrieve` and `/search`
-default: boot logs one `config_invalid_value` WARNING naming the key, falls back
-to 0.85 and publishes that validated default separately from the raw config.
-The WARNING explicitly says `/extract reads the raw value through its own guard`.
-That route retains `float(raw_value)` plus a range check; `float(True) == 1.0`
-passes, so no classifier score can exceed it. The operator ceiling does not
-reach `/extract`. This known divergence is pinned by
-`test_boolean_threshold_keeps_extracts_raw_coercion_only`; closing it remains an
-open question under ruling R10, not part of US-005. Use a numeric threshold.
+`promptguard_threshold: true` is invalid for the shared default: boot logs one
+`config_invalid_value` WARNING naming the key and falls back to 0.85. `/extract`
+used to re-read the raw value (`float(True) == 1.0`, so no score could exceed it);
+since US-004 it takes the operator threshold from `resolve` like the other routes,
+so it runs at 0.85. Only a value that fails `float()` or the `[0, 1]` range still
+refuses `/extract` per request, decided from the boot-time
+`app.state.promptguard_threshold_valid` flag. Pinned by
+`test_boolean_threshold_no_longer_disables_extract_blocking`.
 
 Both fetch routes now default from the configured key, then cap against the
 operator ceiling. Operators who previously raised it just for uploads now loosen
@@ -936,6 +935,7 @@ were recorded at their implementation boundaries:
 | `impersonated-transport` US-006 | `eb595614…` | Seventy-first, **not a sanitization-behaviour change**: only `orchestrator.py` moves (`_fetch_transport` maps `settings.fetch_transport` to the transport passed to `fetch_url`; the shipped value is `httpx`). A read-only whole-file reversal of it alone, which is also the all-reverted control, reproduces `d9e4be3f…` under default, `config.yaml` and `bench/config.yaml`. `retrieve.fetch_transport` is not a hashed input. Not replayed to Poppy. |
 | `fetch-transport-surface` US-001 | `ffe615f7…` | Seventy-second, **not a sanitization-behaviour change**: only `contract.py` moves (contract `1.8.0`: `/health` gains `fetch_transport` and `fetch_impersonation_version`). A read-only whole-file reversal of it alone, which is also the all-reverted control, reproduces `eb595614…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 | `policy-core` US-003 | `4cf1d5f1…` | Seventy-third, **not a sanitization-behaviour change**: `orchestrator.py` (`run_retrieve_pipeline` takes the resolved `EffectivePolicy` and no longer reads the request's trust lists, fail-closed or threshold) and `contract.py` (contract `1.9.0`, held entry) move; each reverted alone gives `9291637a…` / `74d0cf6b…`, both reverted reproduce `ffe615f7…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
+| `policy-core` US-004 | `cf665eb2…` | Seventy-fourth, **not a sanitization-behaviour change**: `orchestrator.py` (`run_search_pipeline` takes the resolved `EffectivePolicy`; fail-closed and threshold come only from it) and `contract.py` (continuation line on the held 1.9.0 entry) move; each reverted alone gives `42986736…` / `9b375282…`, both reverted reproduce `4cf1d5f1…` under default, `config.yaml` and `bench/config.yaml`. Not replayed to Poppy. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.

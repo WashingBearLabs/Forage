@@ -660,3 +660,13 @@ class SearchResponse(BaseModel):
             "(VERIFIED) degrade open when unavailable."
         ),
     )
+    ignored_policy_inputs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Request values that tried to loosen operator policy and were "
+            "ignored, as a closed set of tokens in a fixed order: "
+            "fail_closed_floor, threshold_ceiling (this route has no trust "
+            "lists, so the two not_granted tokens never appear here). Empty "
+            "when nothing was ignored. Added in contract 1.9.0."
+        ),
+    )
