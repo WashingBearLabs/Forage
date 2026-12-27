@@ -567,8 +567,10 @@ async def test_brotli_requires_exactly_one_complete_stream(shape: str) -> None:
 
 
 async def test_brotli_garbage_is_malformed() -> None:
+    # Fixed bytes, not os.urandom: a random prefix occasionally parses as the
+    # start of a valid brotli stream, which made this fail ~6% of runs.
     with pytest.raises(MalformedBody):
-        await _read_br(os.urandom(64) + b"\xff" * 64)
+        await _read_br(b"\xff" * 128)
 
 
 async def test_brotli_reaching_the_cap_with_input_pending_is_too_large() -> None:
