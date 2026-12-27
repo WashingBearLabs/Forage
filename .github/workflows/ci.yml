@@ -764,6 +764,21 @@ jobs:
             --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
             --expect-transport httpx
 
+      - name: Token run - the bearer token is enforced on the image
+        # The token is made here, lives only in this step's environment and
+        # the container's, and is handed over by bare name: it is never on an
+        # argv and never printed. The script reads it from the environment.
+        run: |
+          set -euo pipefail
+          FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"
+          export FORAGE_API_TOKEN
+          docker run -d --name "${SMOKE_CONTAINER}-token" -p 8023:8020 \
+            -e FORAGE_API_TOKEN "${IMAGE_REF}"
+          uv run python contract_smoke.py \
+            --base-url "http://127.0.0.1:8023" \
+            --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
+            --expect-auth
+
       - name: Failover run 2 - cuda requested, no GPU, fallback to cpu (default policy)
         # This runner has no GPU, so `FORAGE_DEVICE=cuda` exercises the install
         # time contract for real: the boot probe finds nothing, the service
@@ -889,7 +904,7 @@ jobs:
           docker inspect --format '{{json .State}}' "${SMOKE_CONTAINER}" || true
           echo "--- docker logs ${SMOKE_CONTAINER} ---"
           docker logs "${SMOKE_CONTAINER}" 2>&1 || true
-          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx"; do
+          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token"; do
             echo "--- docker logs ${name} ---"
             docker logs "${name}" 2>&1 || true
           done
@@ -898,7 +913,7 @@ jobs:
       - name: Remove the smoke container
         if: always()
         run: |
-          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx"; do
+          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token"; do
             docker rm -f "${name}" > /dev/null 2>&1 || true
           done
 

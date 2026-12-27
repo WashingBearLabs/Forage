@@ -26,9 +26,12 @@ from __future__ import annotations
 import ast
 import json
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import httpx
@@ -1367,3 +1370,117 @@ class TestFetchTransportChecks:
     def test_the_cli_accepts_only_the_two_known_transports(self) -> None:
         with pytest.raises(SystemExit):
             contract_smoke.main(["--expect-transport", "wreq"])
+
+
+# ---------------------------------------------------------------------------
+# The bearer token (api-token US-003)
+# ---------------------------------------------------------------------------
+
+_TOKEN = "t" * 40
+
+
+def _auth_run(anonymous: HttpResponse, **health: object) -> list[str]:
+    fetch = _EndpointFetcher(
+        _health_response(**health), HttpResponse(200, _metrics_body())
+    )
+    return run_smoke(
+        "http://host:8020",
+        expect_auth=True,
+        fetch=fetch,
+        anonymous_fetch=lambda _: anonymous,
+        sleep=lambda _: None,
+        log=lambda _: None,
+    )
+
+
+class TestExpectAuth:
+    def test_an_enforcing_service_passes(self) -> None:
+        assert _auth_run(HttpResponse(401, ""), auth_required=True) == []
+
+    def test_auth_reported_off_fails(self) -> None:
+        failures = _auth_run(HttpResponse(401, ""))
+        assert len(failures) == 1 and "auth_required" in failures[0]
+
+    def test_an_unguarded_metrics_route_fails(self) -> None:
+        failures = _auth_run(HttpResponse(200, _metrics_body()), auth_required=True)
+        assert len(failures) == 1 and "expected 401" in failures[0]
+
+    def test_no_anonymous_call_without_the_flag(self) -> None:
+        fetch = _EndpointFetcher(_health_response(), HttpResponse(200, _metrics_body()))
+
+        def _fail(url: str) -> HttpResponse:
+            raise AssertionError(url)
+
+        failures = run_smoke(
+            "http://host:8020",
+            fetch=fetch,
+            anonymous_fetch=_fail,
+            sleep=lambda _: None,
+            log=lambda _: None,
+        )
+        assert failures == []
+
+
+class TestTheTokenIsSent:
+    @pytest.mark.parametrize(
+        ("token", "expected"), [(None, None), (_TOKEN, f"Bearer {_TOKEN}")]
+    )
+    def test_http_get_sends_it_and_does_not_forward_it_on_redirect(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        token: str | None,
+        expected: str | None,
+    ) -> None:
+        seen: list[urllib.request.Request] = []
+
+        def _urlopen(request: urllib.request.Request, **_: object) -> None:
+            seen.append(request)
+            raise urllib.error.URLError("no network")
+
+        monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+        contract_smoke.http_get("http://host:8020/metrics", token=token)
+        assert seen[0].get_header("Authorization") == expected
+        assert "Authorization" not in seen[0].headers
+
+    @pytest.mark.parametrize(
+        ("value", "expected"), [(None, None), ("", None), (f" {_TOKEN}\n", _TOKEN)]
+    )
+    def test_main_reads_it_from_the_environment(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        value: str | None,
+        expected: str | None,
+    ) -> None:
+        seen: dict[str, Any] = {}
+
+        def _capture(base_url: str, **kwargs: Any) -> list[str]:
+            seen.update(kwargs)
+            return []
+
+        if value is None:
+            monkeypatch.delenv("FORAGE_API_TOKEN", raising=False)
+        else:
+            monkeypatch.setenv("FORAGE_API_TOKEN", value)
+        monkeypatch.setattr(contract_smoke, "run_smoke", _capture)
+        assert contract_smoke.main([]) == 0
+        fetch = cast("partial[HttpResponse]", seen["fetch"])
+        assert fetch.keywords == {"token": expected}
+        assert seen["expect_auth"] is False
+
+    @pytest.mark.parametrize(
+        ("value", "argv"),
+        [("", ["--expect-auth"]), (f"{_TOKEN}\r\nx", [])],
+    )
+    def test_an_unusable_environment_is_refused_without_quoting_it(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        value: str,
+        argv: list[str],
+    ) -> None:
+        monkeypatch.setenv("FORAGE_API_TOKEN", value)
+        with pytest.raises(SystemExit):
+            contract_smoke.main(argv)
+        captured = capsys.readouterr()
+        assert "FORAGE_API_TOKEN" in captured.err
+        assert _TOKEN not in captured.out + captured.err

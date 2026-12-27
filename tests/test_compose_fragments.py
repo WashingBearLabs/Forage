@@ -558,6 +558,7 @@ class TestSearchProviderPassthrough:
         "FORAGE_MODEL_REVISION",
         "FORAGE_EXTRACT_ROUTE_ENABLED",
         "FORAGE_FETCH_TRANSPORT",
+        "FORAGE_API_TOKEN",
     ],
 )
 @pytest.mark.parametrize("name", _FRAGMENTS)

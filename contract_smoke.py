@@ -108,6 +108,15 @@ credit, so it is never published on every interface (``kit_tools/arch/SECURITY.m
 pre-planted file at a predictable path is exactly the tampered anchor the
 paragraph above warns about.
 
+**The bearer token** is read from ``FORAGE_API_TOKEN`` in this process's
+environment, never from an argument, and sent on every request when set.
+``--expect-auth`` asserts that the service enforces it: ``/health``
+``auth_required`` is true and a ``/metrics`` call without the token gets 401::
+
+    export FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"
+    docker run -d -p 127.0.0.1:8020:8020 -e FORAGE_API_TOKEN forage:ci
+    uv run python contract_smoke.py --expect-auth
+
 ``--image`` is optional and needs a local Docker daemon that can see the
 reference; without it the endpoint checks run exactly as before.
 
@@ -119,12 +128,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -138,7 +149,11 @@ from pipeline.fetch_transport import (
     IMPERSONATE,
     version_at_least,
 )
-from retrieval_app import CAPABILITY_SEARCH_SANITIZATION, HealthResponse
+from retrieval_app import (
+    API_TOKEN_ENV_VAR,
+    CAPABILITY_SEARCH_SANITIZATION,
+    HealthResponse,
+)
 from scripts.export_contract import ANCHOR_PATH, render_anchor
 
 # The model the golden-schema test pins. Bound to a name here so
@@ -233,13 +248,17 @@ Logger = Callable[[str], None]
 Runner = Callable[[Sequence[str]], CommandResult]
 
 
-def http_get(url: str) -> HttpResponse:
+def http_get(url: str, *, token: str | None = None) -> HttpResponse:
     """GET *url*, returning the response even when it is an error.
+
+    *token* is sent as a bearer token, and is not forwarded on a redirect.
 
     Never raises: a smoke that dies on a connection error while the container
     is still booting would report a startup race as a contract violation.
     """
     request = urllib.request.Request(url, method="GET")
+    if token is not None:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(
             request, timeout=REQUEST_TIMEOUT_SECONDS
@@ -384,6 +403,7 @@ def evaluate_health(
     expect_requested_device: str | None = None,
     expect_device: str | None = None,
     expect_transport: str | None = None,
+    expect_auth: bool = False,
 ) -> list[str]:
     """Return every way *response* violates the ``/health`` contract.
 
@@ -397,6 +417,7 @@ def evaluate_health(
     ``"null"`` asserts that ``promptguard_device`` is JSON null.
     *expect_transport* is ``None`` when not asserted; without it only the shape
     of ``fetch_transport`` / ``fetch_impersonation_version`` is checked.
+    *expect_auth* asserts that ``auth_required`` is true.
     """
     failures: list[str] = []
     excerpt = response.body[:_BODY_EXCERPT_CHARS]
@@ -499,6 +520,11 @@ def evaluate_health(
                 f"expected {wanted!r} (--expect-device)"
             )
     failures.extend(_evaluate_fetch_transport(health, expect_transport))
+    if expect_auth and not health.auth_required:
+        failures.append(
+            "/health auth_required is false, expected true (--expect-auth) — "
+            f"the container did not get {API_TOKEN_ENV_VAR}"
+        )
     if health.contract_version != CONTRACT_VERSION:
         failures.append(
             f"/health contract_version is {health.contract_version!r}, but this "
@@ -680,6 +706,16 @@ def evaluate_metrics(response: HttpResponse) -> list[str]:
     return failures
 
 
+def evaluate_unauthenticated(response: HttpResponse) -> list[str]:
+    """Return how a tokenless ``/metrics`` call failed to be refused."""
+    if response.status == 401:
+        return []
+    return [
+        f"/metrics without a token returned HTTP {response.status}, expected 401 "
+        "(--expect-auth)"
+    ]
+
+
 def run_smoke(
     base_url: str,
     *,
@@ -687,11 +723,13 @@ def run_smoke(
     expect_requested_device: str | None = None,
     expect_device: str | None = None,
     expect_transport: str | None = None,
+    expect_auth: bool = False,
     anchor_path: Path = ANCHOR_PATH,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
     image: str | None = None,
     fetch: Fetcher = http_get,
+    anonymous_fetch: Fetcher = http_get,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     run: Runner = run_command,
@@ -702,6 +740,9 @@ def run_smoke(
     *sleep* and *clock* are forwarded to :func:`wait_for_health` together: a
     test that injects one without the other would either spin on the real
     clock or sleep for real, so the two seams travel as a pair.
+
+    *fetch* carries the token, if any; *anonymous_fetch* never does, and is
+    used only under *expect_auth*.
     """
     log(f"Expecting contract_version {CONTRACT_VERSION} (pipeline/contract.py)")
     log(f"Expecting /health status {expect_status!r} (--expect-status)")
@@ -724,12 +765,18 @@ def run_smoke(
         expect_requested_device=expect_requested_device,
         expect_device=expect_device,
         expect_transport=expect_transport,
+        expect_auth=expect_auth,
     )
 
     metrics = fetch(f"{base_url.rstrip('/')}/metrics")
     log(f"--- GET /metrics -> {metrics.status} ---")
     log(metrics.body[:_BODY_EXCERPT_CHARS])
     failures.extend(evaluate_metrics(metrics))
+
+    if expect_auth:
+        refused = anonymous_fetch(f"{base_url.rstrip('/')}/metrics")
+        log(f"--- GET /metrics without a token -> {refused.status} ---")
+        failures.extend(evaluate_unauthenticated(refused))
 
     if image is not None:
         # The --anchor file is the trust root the image is judged against, so
@@ -834,6 +881,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--expect-auth",
+        action="store_true",
+        help=(
+            "Assert that the token is enforced: /health auth_required is true "
+            "and /metrics without it gets 401. The token is read from "
+            f"{API_TOKEN_ENV_VAR} in the environment, never from an argument."
+        ),
+    )
+    parser.add_argument(
         "--anchor",
         type=Path,
         default=ANCHOR_PATH,
@@ -857,6 +913,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     expect_device: str | None = args.expect_device
     expect_transport: str | None = args.expect_transport
     anchor_path: Path = args.anchor
+    expect_auth: bool = args.expect_auth
+
+    # Stripped as the service strips it. A value the service would refuse is
+    # rejected here without being quoted: `http.client` puts an invalid header
+    # value into its exception text, which this script prints.
+    token = os.environ.get(API_TOKEN_ENV_VAR, "").strip(" \t\n")
+    if any(not "!" <= char <= "~" for char in token):
+        parser.error(f"{API_TOKEN_ENV_VAR} must be printable ASCII without spaces")
+    if expect_auth and not token:
+        parser.error(f"--expect-auth needs {API_TOKEN_ENV_VAR} in the environment")
 
     failures = run_smoke(
         base_url,
@@ -868,6 +934,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=timeout_seconds,
         poll_interval_seconds=poll_interval_seconds,
         image=image,
+        expect_auth=expect_auth,
+        fetch=partial(http_get, token=token or None),
     )
 
     if failures:

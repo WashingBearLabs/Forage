@@ -42,11 +42,13 @@
 # kit_tools/docs/GOTCHAS.md and docs/searxng.md carry the numbers and the
 # scoped opt-in for a deployment that must expose SearXNG directly.
 #
-# DEPLOYMENT POSTURE — Forage ships no authentication. The one published port
+# DEPLOYMENT POSTURE — Forage has no authentication unless you set
+# FORAGE_API_TOKEN in `compose/.env`, and the private network stays the primary
+# control either way. The one published port
 # is bound to `127.0.0.1` and SearXNG publishes nothing at all: it is reachable
 # only from the compose network, which is where its only client lives. Never
-# widen either to `0.0.0.0` on a segment you do not trust — anyone who can
-# reach 8020 can make Forage fetch arbitrary URLs on your behalf, and Forage is
+# widen either to `0.0.0.0` on a segment you do not trust — with no token,
+# anyone who can reach 8020 can make Forage fetch arbitrary URLs on your behalf, and Forage is
 # a good SSRF target by nature because making outbound requests is its job.
 #
 # IMAGE PINS. The searxng tag (0.1.1-rc) is published; the forage tag 1.4.0
@@ -92,10 +94,18 @@ services:
       # (git-ignored), never inline here and never as `NAME=value`.
       - FORAGE_SEARCH_PROVIDERS
       - FORAGE_BRAVE_API_KEY
+      # The optional runtime bearer token (docs/configuration.md). A
+      # credential: set it in `compose/.env`, never inline here. Bare name:
+      # genuinely unset (auth off) when not supplied. When set, every route
+      # but /health needs `Authorization: Bearer <token>`.
+      # The 1.4.0 image pinned above predates the token and ignores it: it
+      # needs a release with contract 1.9.0. Check /health `auth_required`.
+      - FORAGE_API_TOKEN
       # The /extract release gate (docs/configuration.md). Bare name: unset
-      # defers to config.yaml (closed). `1` opens an UNAUTHENTICATED upload
-      # route and needs a second worker's memory: raise FORAGE_MEM_LIMIT to at
-      # least 1792m with the default 86M first. Any value but 1/0 refuses boot.
+      # defers to config.yaml (closed). `1` opens an upload route
+      # (UNAUTHENTICATED without FORAGE_API_TOKEN) and needs a second worker's
+      # memory: raise FORAGE_MEM_LIMIT to at least 1792m with the default 86M
+      # first. Any value but 1/0 refuses boot.
       - FORAGE_EXTRACT_ROUTE_ENABLED
       # The fetch transport (docs/configuration.md): `httpx` or `impersonate`.
       # Bare name: unset defers to config.yaml. Any other value refuses boot.

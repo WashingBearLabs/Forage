@@ -102,6 +102,7 @@ instance is private-network-only and Forage is its only client.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `VALKEY_URL` | **unset** — the content cache runs in memory | Connection string for the Valkey/Redis content cache. Standard `redis://` URL, including the database index. Setting it selects the Valkey backend; leaving it unset selects the bounded in-memory one. **May carry a password — see credential handling below. Upgrade note:** remove query options `decode_responses`, `encoding`, `encoding_errors` and `protocol` before upgrading: their presence now refuses boot with `CacheConfigurationError` and one `valkey_url_option_forbidden` WARNING naming only the option. redis-py's URL options override keyword arguments, so these options cannot safely coexist with the atomic byte-bounded read. `socket_timeout` and `socket_connect_timeout` remain operator-overridable tuning; the independent 2 s connect deadline is unchanged. |
+| `FORAGE_API_TOKEN` | unset — auth off | Optional runtime-only bearer token, read once at boot. When set, every route but `GET /health` needs it. Invalid or shorter-than-32-byte values refuse boot. See [credential handling](#credential-handling-for-forage_api_token). |
 | `FORAGE_CACHE_HMAC_KEY` | unset | Optional runtime-only cache signing secret, read once at boot. An unsigned Valkey reports `cache_unauthenticated`; memory mode needs no key and warns if one is set. Invalid or shorter-than-32-byte keys refuse boot. See [credential handling](#credential-handling-for-forage_cache_hmac_key) for validation, the CSPRNG recipe and stop-all rotation. |
 | `SEARXNG_URL` | `http://searxng:8080` | Base URL of the SearXNG instance backing `POST /search`. |
 | `FORAGE_SEARCH_PROVIDERS` | `searxng` | Ordered, comma-separated chain of search backends `POST /search` resolves at container start. Known names are `searxng` and `brave`; **any entry other than `searxng` sends the caller's query to that provider**, so add one only if you mean to. An unknown name refuses the boot (the resolved names are in the startup log); a set-but-blank value logs a WARNING and resolves to the default. Read once at start — restart to apply. |
@@ -381,6 +382,48 @@ because the CUDA context and libraries add host RSS beyond the CPU deployment's 
 figure has not been measured on a GPU host yet; the GPU validation spec measures it and adjusts
 the default. Set `FORAGE_MEM_LIMIT` to override it. Under fallback `cpu`, an OOM failover needs
 about 1.1 GB more host RAM for a second copy of the weights (see below).
+
+### Credential handling for `FORAGE_API_TOKEN`
+
+`FORAGE_API_TOKEN` is read once during startup; changing it needs a restart.
+Leading/trailing spaces, tabs and LF newlines are stripped; blank means absent, so
+auth is off. Every remaining character must be printable ASCII without whitespace or
+controls (including CR), and the value must be at least **32 UTF-8 bytes**. This is a
+length floor, **not an entropy check**, so generate the value from a CSPRNG:
+
+```bash
+# From the repository root.
+set +x
+umask 077
+touch compose/.env
+chmod 600 compose/.env
+printf 'FORAGE_API_TOKEN=%s\n' "$(head -c 32 /dev/urandom | base64)" >> compose/.env
+```
+
+Keep exactly one assignment. Both `compose/minimal.yml` and `compose/full.yml` pass it
+through to Forage; for a direct container use `docker run --env-file compose/.env ...`.
+Runtime environment only, **never a build argument**, never on a command line and never
+in a log. Docker socket access can reveal container environment values. A malformed or
+too-short value refuses boot with `ApiTokenConfigurationError`, after a WARNING
+(`api_token_invalid` or `api_token_too_short`) that names the variable, never its value.
+
+**Check that it took effect:** `/health` `auth_required` must be `true`. An image older
+than contract `1.9.0` (including the `1.4.0` tag the compose files currently pin) ignores
+the variable and stays unauthenticated.
+
+**Guarded routes.** When the token is set, `/metrics`, `/search`, `/retrieve`,
+`/extract`, `/openapi.json`, `/docs`, `/redoc` and every other path answer 401 (with
+`WWW-Authenticate: Bearer`) unless the request carries exactly one
+`Authorization: Bearer <token>` header. `GET /health` is exempt, because the container
+healthcheck sends no headers; its `auth_required` field says whether a token is in force.
+
+**Anything that polls `/metrics` must send the token** — scrapers, monitoring jobs and
+dashboards alike, or they get 401. `contract_smoke.py` reads it from `FORAGE_API_TOKEN`
+in its own environment, and `--expect-auth` checks that the service enforces it.
+
+**The private network stays the primary control.** The token is defence in depth: it is
+one shared secret with no per-caller identity, and it travels in the clear over plain
+HTTP. Setting it is no reason to publish port 8020 on an untrusted network.
 
 ### Credential handling for `FORAGE_CACHE_HMAC_KEY`
 

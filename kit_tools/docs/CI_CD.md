@@ -251,9 +251,16 @@ uv run python contract_smoke.py \
   --base-url http://127.0.0.1:8022 \
   --timeout-seconds 120 \
   --expect-transport httpx
+
+# Token run: the bearer token is enforced (handed over by name, never on argv)
+export FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"
+docker run -d --name forage-smoke-token -p 8023:8020 -e FORAGE_API_TOKEN forage:ci
+uv run python contract_smoke.py --base-url http://127.0.0.1:8023 --expect-auth
+unset FORAGE_API_TOKEN
 ```
 
-The two contract-smoke runs prove both transports boot in the candidate: the default run
+The token run proves the image enforces `FORAGE_API_TOKEN` (`--expect-auth`). The first two
+contract-smoke runs prove both transports boot in the candidate: the default run
 expects `/health.fetch_transport` to be `impersonate`, the second expects `httpx`.
 
 With no `HF_TOKEN` the container must come up **degraded and honest**: `/health` returns 200
