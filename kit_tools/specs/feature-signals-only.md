@@ -117,20 +117,20 @@ one with the classifier unavailable, on a signals-only route.
 - `stage4_structuring.py` and `orchestrator.py` are hashed: record rotations.
 
 **Acceptance Criteria:**
-- [ ] On a signals-only route each of the three triggers serves the extracted body with
+- [x] On a signals-only route each of the three triggers serves the extracted body with
       `injection_detected=true`, `quarantine_waived=true` and the diagnostic label quarantine would have used
-- [ ] A stage-2-blocked page served waived carries `promptguard_state="structural_blocked"` (the wire field
+- [x] A stage-2-blocked page served waived carries `promptguard_state="structural_blocked"` (the wire field
       that says stage 3 did not run); no new `stage3_verdict` value is added
-- [ ] A waived body is never written to the cache, for each trigger (test with a stub storage)
-- [ ] On an `enforce` route, or with `require_enforcement: true`, all three still quarantine, and the
+- [x] A waived body is never written to the cache, for each trigger (test with a stub storage)
+- [x] On an `enforce` route, or with `require_enforcement: true`, all three still quarantine, and the
       response is unchanged apart from the new fields at their enforce values (`enforcement: "enforce"`,
       `quarantine_waived: false`)
-- [ ] The budget 422, worker/PDF 422s, fetch errors, blocklist 422 and SSRF refusals are unchanged in
+- [x] The budget 422, worker/PDF 422s, fetch errors, blocklist 422 and SSRF refusals are unchanged in
       signals-only
-- [ ] Revision rotations recorded with read-only revert controls; export, anchor and held golden regenerated
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Revision rotations recorded with read-only revert controls; export, anchor and held golden regenerated
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Keep flagged results on `/search` in signals-only
 
