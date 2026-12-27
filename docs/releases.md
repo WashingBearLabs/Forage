@@ -12,35 +12,7 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-Contract **1.9.0** (MINOR; carries 1.6.0 to 1.8.0 too; the `policy-core` entry is held open), awaiting the next image tag:
-
-- `POST /retrieve` responses gain `ignored_policy_inputs` (closed tokens `fail_closed_floor`,
-  `threshold_ceiling`, `trusted_not_granted`, `verified_not_granted`; empty by default). A request's
-  `trusted_domains` / `verified_domains` no longer grant a trust tier: only the operator's `policy:`
-  lists do (governance ruling (n)). Operators who relied on caller trust must set the operator lists
-  before upgrading.
-
-- `GET /health` gains `fetch_transport` (always present, an open vocabulary: `impersonate` or
-  `httpx` today) and `fetch_impersonation_version` (curl_cffi's version when the transport is
-  `impersonate`, else null). The shipped default transport is `impersonate`; `httpx` is the opt-out.
-
-- `POST /retrieve` responses gain `upstream_status` (the final upstream HTTP status) and
-  `challenge_signals` (closed list: `challenge_header`, `challenge_marker`), on every fetched
-  response including quarantined ones. A non-2xx status does not fail the request.
-
-- `FORAGE_CONFIG_OVERLAY=<path>` merges a small YAML file over `config.yaml`, so changing one key
-  no longer means copying the whole file. Blocks merge, lists replace, unknown names, nulls and
-  wrong shapes refuse boot with six closed `overlay_*` tokens, and one `config_overlay_applied`
-  WARNING names the keys set. No contract change and no `sanitizer_revision` rotation.
-- `FORAGE_EXTRACT_ROUTE_ENABLED=1|0` sets the `/extract` release gate without a replacement
-  `config.yaml`. It overrides `extract_route_enabled`, and any other value refuses boot.
-- A closed gate answers 404 `{"detail": "Not Found", "error": "route_disabled", "reason": …}`.
-  `route_disabled` is the nineteenth error code.
-- `/health` `capabilities.extract_route` is present while the gate is open.
-- With the gate open, the advisory memory rule counts the upload worker beside `/retrieve`'s. The
-  default 86M then needs `FORAGE_MEM_LIMIT` ≥ `1792m`.
-- `sanitizer_revision` rotates to `e61c960e…` (contract text only, not a sanitization change).
-  The consumer note is in `docs/bootstrap-notes.md`.
+Nothing yet: everything merged so far is in the v1.5.0 entry below.
 
 ## Released versions
 
@@ -48,6 +20,94 @@ Every non-pre-release tag, newest first. The `contract:`, `anchor:`, `index dige
 `tagged commit:` lines are the same fields `search-release` US-003's handoff record carries
 into `kit_tools/specs/feature-search-release.md`'s Implementation Notes — that table is what
 the Poppy `epic-search-policy` session reads to pin a digest; nothing here pushes to Poppy.
+
+### v1.5.0 — `<publication date>` (NOT YET PUBLISHED)
+
+NOT YET PUBLISHED. Prepared on `release/v1.5.0-prep`; the owner cut fills in the placeholders
+below. Contracts 1.6.0, 1.7.0 and 1.8.0 were never published separately, so a consumer on
+`v1.4.0` (contract 1.5.0) moves straight to 1.9.0 and takes the 1.6.0 to 1.9.0 entries in
+`pipeline/contract.py` at once (the Release body carries the 1.9.0 entry, which says so).
+
+- contract: 1.9.0
+- anchor: `9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`
+- index digest: `<index digest>`
+- tagged commit: `<tagged commit>`
+- sanitizer_revision: `d7509b4ec72d7d1dca0cb51ed844dad95d17cc5f66af24b77f201354e1859f06`
+  (default model, `FORAGE_DEVICE` unset or `cpu`; `0e6348f07d6096a255f2a2913806781bed6b723a685ee55b2616f953ac77981c`
+  with `FORAGE_DEVICE=cuda`)
+
+Compose is pinned ahead of the cut; the tag lands with `v1.5.0`. Until then a compose pull of
+`1.5.0` fails with `manifest unknown`. If the cut stalls, `git revert <v1.5.0 pin commit>` before
+leaving that window open.
+
+**Real-weights candidate smoke** on the exact commit to be tagged, on the lab host (86M at
+`1536m` on CPU, and on a GPU via `compose/gpu.yml`), including a cold weights download under
+huggingface-hub v2: `<candidate smoke record>`.
+
+**Upgrade notes — read before moving from v1.4.0:**
+
+- **Enforcing by default.** `promptguard_fail_closed_floor` ships `true` and the threshold
+  ceiling equals the 0.85 threshold, so an image **without model weights quarantines every
+  `/retrieve` and omits every `/search` result** instead of serving unscanned content. Provide
+  weights ([`docs/weights.md`](weights.md)) or opt out with an operator overlay.
+- **The operator owns trust.** A request's `trusted_domains` / `verified_domains` no longer grant
+  a tier, and a caller can no longer turn fail-closed off or raise the threshold. These requests
+  are accepted, ignored and counted (`ignored_policy_inputs`, `/metrics.policy.ignored`). Move
+  trust lists and the threshold into the operator `policy:` block, for example through
+  `FORAGE_CONFIG_OVERLAY` ([`docs/configuration.md`](configuration.md)).
+- **The fetch transport changed.** `/retrieve` fetches through curl_cffi with a browser TLS/HTTP2
+  fingerprint by default; `FORAGE_FETCH_TRANSPORT=httpx` restores the previous client
+  ([`docs/impersonation.md`](impersonation.md)).
+- **Opening `/extract` adds a worker:** with the gate open the default 86M needs
+  `FORAGE_MEM_LIMIT` ≥ `1792m`.
+- **The content cache re-keys** once (twenty `sanitizer_revision` rotations, the sixty-fifth to the
+  eighty-fourth in [`docs/bootstrap-notes.md`](bootstrap-notes.md), from `a9beacbc…`).
+
+What ships (draft, pending the owner cut):
+
+**Enforcing policy core** (`epic-forage-policy-core`, contract 1.9.0):
+
+1. **One operator policy, narrow-only callers.** An operator `policy:` block (trust lists,
+   fail-closed floor, threshold ceiling, per-route enforcement) feeds one resolver on
+   `/retrieve`, `/search` and `/extract`; request inputs can only narrow it. `RetrievedContent`
+   and `SearchResponse` gain `ignored_policy_inputs`; `/metrics` gains `policy.ignored.*`.
+2. **Per-route signals-only.** `policy.routes.<route>.enforcement: signals_only` serves flagged
+   content marked instead of withholding it: `quarantine_waived` on `/retrieve` and `/extract`,
+   `blocked_reason` and `flagged_results` on `/search`, `/health.signals_only_routes` and
+   `/metrics.policy.served_flagged.*`. A caller can force enforcement back with
+   `require_enforcement`, never the reverse. Responses carry `enforcement`.
+3. **Optional bearer token.** `FORAGE_API_TOKEN` guards every route but `/health` (401
+   `unauthorized`, `WWW-Authenticate: Bearer`); `/health.auth_required` says whether it is on.
+   Off by default; the private network stays the primary control.
+4. **Session policy schema.** The read/act origin-set types and the versioned per-session snapshot
+   the egress proxy will carry exist in code (no route uses them yet).
+5. **Posture rewrite.** README, `SECURITY.md` and the served description state the
+   guarantee/detection split: network controls are guarantees, content controls are detection.
+
+**Browser-grade fetching** (`epic-forage-tls-impersonation`, contract 1.8.0):
+
+6. **curl_cffi impersonation by default**, behind the same SSRF, redirect, DNS-pinning and size
+   rules; Brotli and zstd decoded under Forage's own bounds. `/health` gains `fetch_transport`
+   and `fetch_impersonation_version`. Shipped-build A/B on 48 hard pages: content 18 → 30, no
+   URL worse ([`docs/scorecard.md`](scorecard.md)).
+
+**Honest fetch outcomes** (`epic-forage-web-fidelity`, contract 1.7.0):
+
+7. `RetrievedContent` gains `upstream_status` and `challenge_signals`; a non-2xx or
+   challenge-flagged page is never cached; `/metrics.retrieve` gains `upstream_non_2xx` and
+   `challenge_flagged`.
+
+**Operator configuration** (contract 1.6.0 and no-contract changes):
+
+8. `FORAGE_CONFIG_OVERLAY=<path>` merges a small YAML file over `config.yaml` (blocks merge, lists
+   replace, six closed `overlay_*` refusal tokens).
+9. `FORAGE_EXTRACT_ROUTE_ENABLED=1|0` sets the `/extract` gate; a closed gate answers 404
+   `route_disabled` (the nineteenth error code), and `/health.capabilities.extract_route` appears
+   while it is open.
+
+**Dependencies:** security floors for pypdf (7.4.2), transformers (5.27.1, which brings
+huggingface-hub v2) and python-multipart (0.0.37), plus urllib3, soupsieve, filelock,
+lxml-html-clean and setuptools (PR #62). A daily `pip-audit` workflow watches the lock.
 
 ### v1.4.0 — 2026-10-11
 
@@ -567,6 +627,7 @@ never starts.
 **The contract 1.3.0 window is closed and v1.2.1 is published and verified;**
 **v1.2.2 (PATCH, contract 1.3.0 unchanged) is published (2026-10-04) and verified;**
 **v1.3.0 was never published (folded into v1.4.0); v1.4.0 (MINOR, contract 1.5.0) is published (2026-10-11) and verified.**
+**v1.5.0 (MINOR, contract 1.9.0) is prepared and NOT YET PUBLISHED.**
 `hardening-release` US-002 froze the six-model
 `tests/golden/contract_1_3_0.json` and `_EXPECTED_ONE_THREE_ZERO_DIFF`.
 The exact-additions sweep and the release-entry completeness/tense guards run

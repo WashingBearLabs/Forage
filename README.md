@@ -95,7 +95,7 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 <!-- boundary-text:end -->
 
 The response contract is versioned (`contract_version`, currently **1.9.0** on `main`;
-the published v1.4.0 image serves 1.5.0). Consumers should refuse to activate on a
+v1.5.0, prepared and not yet published, serves 1.9.0; the published v1.4.0 serves 1.5.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
 ## Quickstart
@@ -103,8 +103,10 @@ mismatch rather than guess.
 Two containers, one token. [`compose/minimal.yml`](compose/minimal.yml) is the whole
 deployment:
 
-The Forage pin is **v1.4.0 / contract 1.5.0**, published 2026-10-11 and verified
-(see [`docs/releases.md`](docs/releases.md) for the index digest). v1.2.0 was
+The Forage pin is **v1.5.0 / contract 1.9.0**, prepared and **not yet published**: until the
+v1.5.0 tag publishes, the pull fails with `manifest unknown`; pin `1.4.0` (contract 1.5.0,
+published 2026-10-11 and verified) meanwhile. [`docs/releases.md`](docs/releases.md) has the
+release record and index digests. v1.2.0 was
 withdrawn because its classifier rejected the verified default model.
 
 ```bash
@@ -299,10 +301,14 @@ weights, the Llama terms come with it.
 
 ## Status
 
-Forage is **post-1.0**, with **v1.4.0 / contract 1.5.0 published (2026-10-11) and verified**
-(a MINOR making the 86M the default classifier, bounding worker resources, and serving CPU
-and GPU hosts from one image; it folds in the never-published v1.3.0).
-It succeeds v1.2.2 (published and verified 2026-10-04) and v1.2.1 (2026-09-23),
+Forage is **post-1.0**. **v1.5.0 / contract 1.9.0** is prepared and not yet published (a MINOR:
+operator-owned enforcing policy with narrow-only caller overrides, per-route signals-only, the
+optional bearer token, browser-grade TLS fingerprinting by default, and fetch-outcome fields; it
+carries contracts 1.6.0 to 1.9.0). The current published release is
+**v1.4.0 / contract 1.5.0 (2026-10-11, verified)** (a MINOR making the 86M the default
+classifier, bounding worker resources, and serving CPU and GPU hosts from one image; it folds
+in the never-published v1.3.0).
+v1.4.0 succeeds v1.2.2 (published and verified 2026-10-04) and v1.2.1 (2026-09-23),
 which replaced withdrawn v1.2.0. The code and its full history were split
 out of the [Poppy](https://github.com/WashingBearLabs) monorepo (`services/retrieval/`,
 `config/searxng/`, `tests/retrieval/`) on 2026-09-07; see
@@ -340,7 +346,7 @@ no client-header trust) — behind its own hermetic cross-container smoke.
 went public at the 2026-09-10 US-008 flip**; anonymous pulls verified at the gate.
 
 The optional in-memory cache shipped with contract `1.1.0` (the current contract is
-`1.4.0`), and the **frozen OpenAPI
+`1.9.0`), and the **frozen OpenAPI
 contract** is in the tree: [`contract/openapi.yaml`](contract/openapi.yaml), generated and
 checked against a committed `openapi.yaml.sha256` anchor, with the versioning rules — what
 counts as MAJOR, MINOR, PATCH or no bump, and how to vendor a verified copy — in
