@@ -320,12 +320,18 @@ passes that text through to the 422 body's `reason` field verbatim. Anyone who c
 `/retrieve` can therefore use Forage as a **DNS-resolution oracle for the network Forage
 sits on**: ask it to fetch a name, read the internal address out of the refusal.
 
-Under Forage's stated posture — no authentication, private network only — the caller
+Under Forage's stated posture — private network only, with the bearer token optional and
+off by default — the caller
 already reaches that network, so the echo gives them nothing new. **The caveat is for
 deployments that break the posture**: anyone exposing Forage beyond a private network is
 exposing internal name resolution with it. Redaction is a wire change (a `reason` string
 consumers may parse) and belongs to a contract bump, which is why it is not in this
 zero-wire-byte epic.
+
+**Note (2026-12-27):** the posture in this ruling's reasoning was written when Forage had no
+authentication at all. It has since moved to an optional bearer token, operator-set policy that a
+caller may only narrow, and per-route signals-only; see rulings (n)–(p). The ruling itself is
+unchanged: the echo is still a caveat for deployments that break the private-network posture.
 
 **Source:** `kit_tools/specs/archive/feature-forage-contract.md`, US-003 *Implementation Hints*
 ruling (d) (round-2 security note); the emission path is `url_validator.py:174` →

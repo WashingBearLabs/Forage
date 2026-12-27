@@ -1,7 +1,7 @@
 # Security policy
 
 Forage fetches attacker-influenced content from the internet for a living, and it ships
-with **no authentication**. That combination is why this file exists. Written by
+with **authentication off by default** (one optional bearer token). That combination is why this file exists. Written by
 `feature-forage-contract` US-003.
 
 ## Reporting a vulnerability
@@ -49,20 +49,27 @@ window, or an immediate MAJOR if it cannot be made compatible. **Never a silent 
 Summarised in one line so a reporter knows the intended threat model, and deliberately not
 duplicated: the authority is the README.
 
-**No authentication, private network only, and a server-side-request-forgery target by
-nature** — making outbound requests on request is Forage's job. Network placement is the
-operator's first control, not Forage's. Read
+**Private network only, and a server-side-request-forgery target by nature** — making
+outbound requests on request is Forage's job. Authentication is one optional bearer token,
+off by default and defence in depth, not a reason to publish the port. Read
 [the README's *Deployment posture* note](README.md#deployment-posture--read-before-you-run-it)
 before running it, and [`docs/configuration.md`](docs/configuration.md)'s posture tables for
-the per-endpoint detail, including the unauthenticated `/docs`, `/redoc` and `/openapi.json`.
+the per-endpoint detail; `/health` is the only path always open.
 
-Forage is also **not a trust boundary**. It reports signals and confidence; the calling
-agent's own security layer owns every trust decision. A report that a downstream agent
-trusted Forage's output belongs to that agent. A report that Forage's *signal was wrong* —
-that content it called clean was not — belongs here.
+**What Forage guarantees and what it detects.** Network controls (SSRF and DNS-rebinding
+defence, per-request domain policy) are guarantees: they hold, or they are a bug. Content
+controls are detection, enforced by default: they block what they detect and are known to
+miss, and [`docs/corpus.md`](docs/corpus.md) publishes what gets through. A report that
+detection missed something is a *signal-quality* report, not a broken guarantee. The browser
+tier is a direction, not shipped; once it ships, a known bypass of its **egress route** is
+**release-blocking**. A report that a downstream agent trusted Forage's output belongs to
+that agent.
 
 ## In scope
 
+- A bypass of a network control: any way to make Forage, or (once it ships) the
+  browser's egress route, reach a destination the policy refuses. A bypass of the browser
+  egress route is release-blocking; report it privately like any other.
 - Reaching a private, loopback, link-local or otherwise reserved address through
   `/retrieve`, `/search` or `/extract`: a validator bypass, a DNS-rebinding race, a redirect
   chain that escapes the audit.
@@ -82,10 +89,13 @@ that content it called clean was not — belongs here.
 These are documented properties. Reporting them is welcome as a *discussion*, but they are
 known and will be closed as such.
 
-- **No authentication on any endpoint**, `/docs`, `/redoc` and `/openapi.json` included.
-  That is the posture, stated on the README's first screen.
+- **No authentication when `FORAGE_API_TOKEN` is unset** (the default), `/docs`, `/redoc` and
+  `/openapi.json` included. That is the posture, stated on the README's first screen.
+- **Detection misses.** A crafted text that content screening did not flag is expected and
+  published in the corpus; it is in scope only when the response reports it clean while
+  `promptguard_loaded` is `true` (see *In scope*), or on an `enforce` route is served flagged.
 - **Forage fetches the URL you ask it to fetch**, including one that makes it a request
-  proxy for whoever can reach the port. Anyone who can reach an unauthenticated Forage can
+  proxy for whoever can reach the port. Anyone who can reach a Forage with no token set can
   do that by design; the control is network placement.
 - **A `/retrieve` refusal echoes the resolved private IP** in its `reason`
   (`URL '<url>' resolves to private IP <ip>`), so a caller can use Forage as a DNS oracle
@@ -97,7 +107,7 @@ known and will be closed as such.
   spooled or extracted. Measurements in `kit_tools/docs/GOTCHAS.md`; fixing it is a contract
   change, ruling (a2).
 - **Resource exhaustion by a caller who is allowed to call.** Rate limiting and request
-  admission exist (`docs/configuration.md`), but an unauthenticated service on a private
+  admission exist (`docs/configuration.md`), but a service on a private
   network does not pretend to survive a determined insider.
 - **The companion `forage-searxng` image ships with rate limiting off.** Deliberate,
   measured, and documented in [`docs/searxng.md`](docs/searxng.md) — a working SearXNG

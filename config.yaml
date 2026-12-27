@@ -42,9 +42,10 @@ search_promptguard_latency_target_ms: 1000
 search_first_token_target_ms: 5000
 # Release gate: /extract answers 404 route_disabled until this is enabled and the
 # service is restarted. FORAGE_EXTRACT_ROUTE_ENABLED=1|0 overrides it without
-# copying this file. Forage ships no authentication, so once the gate is
-# open the route is reachable by anything that can reach port 8020 — network
-# placement is the only control (docs/configuration.md, "Deployment posture").
+# copying this file. The bearer token (FORAGE_API_TOKEN) is optional and off by default, so once the
+# gate is open the route is reachable by anything that can reach port 8020 unless it
+# is set; network placement is the first control either way (docs/configuration.md,
+# "Deployment posture").
 extract_route_enabled: false
 cache:
   # Bounds for cache values on both backends and total in-memory storage.

@@ -220,6 +220,17 @@ guard test.
 
 ## Implementation Notes
 
+### US-001 — removed stale sentences (for US-003's guard)
+- README: "**Forage is not a trust boundary.** It does not decide what your agent is allowed to read, remember, or act on."; "**Authentication is off by default.** Setting `FORAGE_API_TOKEN` requires…"; "Authentication is off by default, so that binding is your first control"; "The corpus lists, in public, what gets through; Forage is not a trust boundary."
+- SECURITY.md: "it ships with **no authentication**"; "**No authentication, private network only, …**"; "the unauthenticated `/docs`, `/redoc` and `/openapi.json`"; "**No authentication on any endpoint**"; "Anyone who can reach an unauthenticated Forage"; "an unauthenticated service on a private network".
+- docs/configuration.md: "**Forage is not a trust boundary.** It emits injection *signals* and honest health."
+- docs/corpus.md: "ships no authentication by design … **not a trust boundary**".
+- config.yaml / bench/config.yaml: "Forage ships no authentication, so once the gate is open … network placement is the only control".
+- contract/GOVERNANCE.md ruling (d): "no authentication, private network only" (reasoning line reworded, dated note added pointing at (n)–(p)).
+- Pinning tests updated: `test_corpus_docs.py` needle "not a trust boundary" -> "detection, not a guarantee"; `test_contract_metrics.py` gained a posture-table test (only `/health` is `none`). The posture-table tests already asserted the optional token from api-token US-003.
+- "Forage will not grow it" was not found anywhere in the repo; nothing to remove.
+- Three `test_corpus_docs.py` filing tests fail only because this worktree's gitignored `kit_tools/AUDIT_FINDINGS.md` lacks the 2026-10-04 entries; unrelated.
+
 ## Refinement Notes
 
 ### Research Findings

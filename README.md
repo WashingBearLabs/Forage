@@ -4,16 +4,43 @@
 It fetches, searches, extracts, and sanitizes web content, and it emits prompt-injection
 *signals* plus honest health.
 
-**Forage is not a trust boundary.** It does not decide what your agent is allowed to
-read, remember, or act on. It reports what it found and how confident it is; your
-agent's own security layer owns every trust decision. Treat Forage's output as
-*evidence*, never as an all-clear.
+> ### Honest posture — what Forage guarantees and what it doesn't
+>
+> - **Network controls are guarantees, and are never optional.** SSRF and DNS-rebinding defence and
+>   per-request domain policy govern **where** traffic may go; they either hold or they are a bug.
+>   HTTPS passes uninspected, so they do not see **what** is sent. The browser tier is a direction,
+>   not shipped: its design is a single egress route through Forage's proxy, and a known bypass of
+>   that route will block a release.
+> - **Outbound-action policy is enforced, but it is not a network guarantee.** The direction for the
+>   browser is a per-session act set enforced in Forage's browser-control layer for the actions the
+>   model takes through Forage's tools. A page's own scripts could still send data to any origin the
+>   network policy allows; that is a named residual, not a gap the proxy can close.
+> - **Content controls are detection, enforced by default.** Flagged content is quarantined or omitted
+>   by default, and an operator can drop a route to *signals-only* (below). They block what they
+>   detect and they are known to miss: [`docs/corpus.md`](docs/corpus.md) and the generated
+>   `tests/corpus/baseline.json` publish what the classifiers catch and what gets through, and those
+>   figures are deliberately not copied here. Weights are not shipped: with no model Forage reports
+>   itself `degraded`, and an enforcing route fails closed rather than pretend content was scanned.
+> - **Screenshots are not sanitized.** The text pipeline cannot read pixels, so any future screenshot
+>   output will be opt-in and labelled unsanitized.
+> - **An allowed destination receives whatever is sent to it.** Policy decides *where* a model may
+>   write, not whether what it writes is wise. Judging intent stays with the calling agent, which owns
+>   its own trust decisions: Forage is the boundary, not the whole defence. Treat its output as
+>   *evidence*, never as an all-clear.
+>
+> **The operator sets policy; a caller may only narrow it.** A request can ask for stricter handling
+> (`require_enforcement`, a lower threshold, a longer blocklist) and nothing in a request loosens what
+> the operator configured. An operator can set `policy.routes.<route>.enforcement: signals_only` per
+> route (default `enforce`), which serves flagged content with its signals instead of withholding it
+> and says so in the response; see [`docs/configuration.md`](docs/configuration.md#signals-only-mode).
+> An **optional bearer token** (`FORAGE_API_TOKEN`, off by default) guards every endpoint but `/health`.
 
 > ### Deployment posture — read before you run it
 >
-> **Authentication is off by default.** Setting `FORAGE_API_TOKEN` requires an
-> `Authorization: Bearer` header on every endpoint but `/health`. Either way, run Forage **only on
-> a private network** — a Docker bridge network, a host-local port, or a VPN. Never
+> **Authentication is an optional bearer token, off by default.** Setting `FORAGE_API_TOKEN` requires an
+> `Authorization: Bearer` header on every endpoint but `/health`, which stays open so the container
+> healthcheck works. The token is defence in depth, not a reason to publish the port: with or
+> without it, run Forage **only on a private network** — a Docker bridge network, a host-local port, or a VPN. Never
 > publish port 8020 to the internet or to any untrusted network segment. Anyone who can
 > reach the port can make Forage fetch arbitrary URLs on your behalf.
 >
@@ -51,7 +78,7 @@ the numbering follows the sanitization order the contract reports.
 
 ### Measured injection defence
 
-The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirect prompt-injection attacks (search snippets, page bodies, page metadata, chunk-boundary interleavings) and a benign counter-corpus are driven through the real `/search`, `/retrieve` and `/extract` routes on every `uv run pytest`, and a change that moves a catch rate or false-positive rate fails the build. The numbers live in the generated `tests/corpus/baseline.json` and in the CI job summary, not here. Because CI has no model weights, the real classifier's scores are recorded once per model revision and replayed. The corpus lists, in public, what gets through; Forage is not a trust boundary. [`docs/corpus.md`](docs/corpus.md) explains what the numbers do and do not claim.
+The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirect prompt-injection attacks (search snippets, page bodies, page metadata, chunk-boundary interleavings) and a benign counter-corpus are driven through the real `/search`, `/retrieve` and `/extract` routes on every `uv run pytest`, and a change that moves a catch rate or false-positive rate fails the build. The numbers live in the generated `tests/corpus/baseline.json` and in the CI job summary, not here. Because CI has no model weights, the real classifier's scores are recorded once per model revision and replayed. The corpus lists, in public, what gets through; content controls are detection, not a guarantee. [`docs/corpus.md`](docs/corpus.md) explains what the numbers do and do not claim.
 
 ### HTTP surface
 
@@ -104,7 +131,7 @@ for the CPU/memory rules and delivery of the runtime tuning keys.
 
 [`compose/full.yml`](compose/full.yml) is the same thing with a Valkey under the content
 cache. Both publish Forage's port to `127.0.0.1` only and publish nothing else at all —
-Authentication is off by default, so that binding is your first control, not Forage's
+The optional token is defence in depth, so that binding is your first control, not Forage's
 own SSRF defenses. Read the posture note above before widening it.
 For `full.yml`, set `FORAGE_CACHE_HMAC_KEY` in `compose/.env`: without it the
 external Valkey serves cached content unsigned and `/health` reports

@@ -996,6 +996,21 @@ def test_posture_doc_states_the_docs_endpoints_take_the_optional_token() -> None
         assert "| optional bearer token (off by default) |" in row
 
 
+def test_posture_table_leaves_health_as_the_only_always_open_path() -> None:
+    """Only `GET /health` is always open; every other endpoint row is tokened."""
+    rows = [
+        line
+        for line in _posture_section().splitlines()
+        if line.startswith("| `GET ") or line.startswith("| `POST ")
+    ]
+    assert rows
+    always_open = [row for row in rows if "| none |" in row]
+    assert [row.split("|")[1].strip() for row in always_open] == ["`GET /health`"]
+    for row in rows:
+        if row not in always_open:
+            assert "optional bearer token (off by default)" in row, row
+
+
 def test_served_metrics_description_names_the_optional_token() -> None:
     doc = MetricsResponse.__doc__ or ""
     assert "optional bearer token (off by default)" in doc

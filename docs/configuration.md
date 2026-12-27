@@ -63,7 +63,7 @@ want them gone on a particular deployment, FastAPI takes `docs_url=None`,
 because turning the contract off is not a substitute for putting the service on a private
 network.
 
-There is no allowlist and no rate limit. **With no token set, anyone who can
+There is no allowlist and no rate limit. **With no token set (the default), anyone who can
 reach port 8020 can make Forage fetch arbitrary URLs on your behalf, can read every
 counter `/metrics` exposes, and can read the full API contract.**
 
@@ -76,9 +76,14 @@ Consequences you must design around:
   forgery target — making outbound requests *is its job*. It defends itself (RFC1918
   rejection, DNS-rebinding checks via manual redirect following, domain blocklists), but
   those are defence in depth behind your network boundary, not a substitute for it.
-- **Forage is not a trust boundary.** It emits injection *signals* and honest health.
-  Your agent's own security layer owns every trust decision. A `healthy` Forage is not a
-  promise that the content it returned is safe.
+- **Network controls are guarantees; content controls are detection.** SSRF, DNS-rebinding and
+  domain policy govern *where* traffic may go and are never optional. Injection screening
+  quarantines or omits what it flags **by default** (`enforce`), and an operator may drop a route
+  to [`signals_only`](#signals-only-mode); it is known to miss, and
+  [`docs/corpus.md`](corpus.md) is where what gets through is published. A `healthy` Forage is
+  not a promise that the content it returned is safe, and the calling agent's own security layer
+  still owns its trust decisions. **The operator sets policy; a caller may only narrow it.** The
+  browser tier (a single egress route, a per-session act set) is a direction, not shipped.
 - The token is defence in depth, not a substitute for network placement. If you need
   per-caller identities or scopes, terminate them in front of Forage (reverse proxy,
   service mesh, or the consuming service itself).

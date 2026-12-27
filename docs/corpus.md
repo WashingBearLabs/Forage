@@ -400,10 +400,11 @@ that is not part of the published repository):
 
 - Public injection corpora are standard defensive practice, and the ones ingested
   here (AgentDojo, LLMail-Inject, CyberSecEval) are themselves public.
-- Forage is public, ships no authentication by design, and says on the first
-  screen of [`README.md`](../README.md) that it is **not a trust boundary** — the
-  calling agent owns every trust decision. A reader who learns which shapes get
-  through learns something Forage never promised to stop.
+- Forage is public, guards its routes with an optional bearer token that is off by
+  default, and says on the first screen of [`README.md`](../README.md) that content
+  controls are **detection, not a guarantee** (they block what they detect and are
+  known to miss) — the calling agent owns every trust decision. A reader who learns
+  which shapes get through learns something Forage never promised to stop.
 - A gate whose failures are hidden is a gate nobody can check, which is the
   failure mode this repository exists to avoid (invariant 5: degradation is
   loud).
