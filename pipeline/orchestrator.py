@@ -62,7 +62,7 @@ from pipeline.pdf_subprocess import (
     extract_pdf_bytes_in_subprocess,
     extract_pdf_in_subprocess,
 )
-from pipeline.policy_core import EffectivePolicy
+from pipeline.policy_core import EffectivePolicy, Enforcement
 from pipeline.retrieve_limits import RetrieveSettings
 from pipeline.search_providers.base import (
     FAILURE_CLASSES,
@@ -273,6 +273,7 @@ async def sanitize_and_structure(
     classification_wait_seconds: float | None = None,
     on_classification_wait_timeout: Callable[[], None] | None = None,
     extra_scans: Sequence[StructuralScanResult] = (),
+    enforcement: Enforcement = "enforce",
 ) -> SanitizationResult:
     """Run the shared Stage 2-4 gauntlet for any extracted content source.
 
@@ -380,6 +381,7 @@ async def sanitize_and_structure(
         content_type=content_type,
         sanitizer_revision=sanitizer_revision,
         domain_changed_on_redirect=domain_changed_on_redirect,
+        enforcement=enforcement,
     )
 
 
@@ -785,6 +787,7 @@ async def run_retrieve_pipeline(
             classification_wait_seconds=settings.promptguard_wait_seconds,
             on_classification_wait_timeout=classification_wait_timed_out,
             extra_scans=extra_scans,
+            enforcement=policy.enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise PipelineError(
@@ -792,7 +795,11 @@ async def run_retrieve_pipeline(
             reason=contract.PROMPTGUARD_BUDGET,
             request_id=request_id,
         ) from exc
-    if sanitization.injection_detected:
+    if sanitization.quarantine_waived:
+        # Closed token: the operator's signals_only mode served the flagged
+        # body in full. Distinct from the quarantine line below.
+        logger.warning("quarantine_waived route=retrieve url=%s", request.url)
+    elif sanitization.injection_detected:
         logger.warning(
             "Content quarantined for %s — returning content-free response",
             request.url,
@@ -837,6 +844,10 @@ async def run_retrieve_pipeline(
         cache is not None
         and request.cache_ttl_hours > 0
         and not content.injection_detected
+        # A waived body is the flagged page served in full; it must never be
+        # replayed from cache, whichever trigger waived it (a stage-2 block
+        # leaves stage 3 skipped, so nothing else here would catch it).
+        and not content.quarantine_waived
         # An error or challenge page is never replayed for `cache_ttl_hours`.
         # `None` (no fetch) is not a 2xx either, so it is refused too.
         and content.upstream_status is not None
@@ -884,6 +895,7 @@ async def run_extract_pipeline(
     sanitizer_revision: str,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     extraction_metrics: PromptGuardMetricsSink | None = None,
+    enforcement: Enforcement = "enforce",
 ) -> ExtractedContent:
     """Extract and sanitize an untrusted uploaded PDF or UTF-8 text document.
 
@@ -928,6 +940,7 @@ async def run_extract_pipeline(
             content_type=content_type,
             sanitizer_revision=sanitizer_revision,
             max_promptguard_chunks=MAX_PROMPTGUARD_CHUNKS,
+            enforcement=enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise document_failure("content_too_large_to_classify", request_id) from exc
@@ -953,6 +966,7 @@ async def run_extract_pipeline_from_file(
     classification_semaphore: asyncio.Semaphore,
     promptguard_settings: PromptGuardSettings = _DEFAULT_PROMPTGUARD_SETTINGS,
     extraction_metrics: PromptGuardMetricsSink | None = None,
+    enforcement: Enforcement = "enforce",
 ) -> ExtractedContent:
     """Extract a spooled upload with bounded PDF parsing and classification."""
     try:
@@ -1014,6 +1028,7 @@ async def run_extract_pipeline_from_file(
             max_promptguard_chunks=settings.max_promptguard_chunks,
             classification_semaphore=classification_semaphore,
             classification_wait_seconds=None,
+            enforcement=enforcement,
         )
     except PromptGuardBudgetExceededError as exc:
         raise document_failure("content_too_large_to_classify", request_id) from exc

@@ -3136,3 +3136,23 @@ additive `enforcement` field and the request models `require_enforcement`, so
 `contract/openapi.yaml` is regenerated and the anchor moves `050ed420…` → `fa1030ef…`
 (`fa1030ef778ad9de70cd85ee95520a3a5884945c2d669bad655d5630c74626c1`) across the four quoted
 copies. Not replayed to Poppy.
+
+### The seventy-eighth rotation: signals-only serves flagged content (`signals-only` US-002)
+
+`92f86925…` → `d895b537…` (`d895b53727c4df0bd64b756af6f778b5faea23c3d6bd7f4cce1a1923fb355995`).
+Two hashed sources move: `pipeline/stage4_structuring.py` (`waive_quarantine`, the shared
+`_quarantine_diagnostic` helper, `SanitizationResult.quarantine_waived`, the `enforcement`
+parameter of `structure_sanitization_result`) and `pipeline/orchestrator.py` (the pass-through,
+the closed `quarantine_waived route=retrieve` log token, and the explicit
+`not content.quarantine_waived` condition on the step-8 cache write). Read-only whole-file
+reversals against `HEAD`, run on a copy of the tree and agreeing under default, `config.yaml`
+and `bench/config.yaml`: reverting `stage4_structuring.py` alone gives `8cfd029a…`, reverting
+`orchestrator.py` alone gives `896b7cab…`, and both reverted (the all-reverted control)
+reproduce `92f86925…`. **A sanitization-behaviour change only where the operator sets
+`signals_only`**: every route ships `enforce`, where output is unchanged apart from the new
+`quarantine_waived: false`. `RetrievedContent` and `ExtractedContent` gain `quarantine_waived`
+and the `stage3_verdict` / `promptguard_state` descriptions say SAFE with
+`structural_blocked` means not scanned, so `contract/openapi.yaml` and
+`tests/golden/contract_1_9_0.json` are regenerated and the anchor moves `fa1030ef…` →
+`93c2a861…` (`93c2a8613583293b7795944ba1c7231e8141ed6c458aebb3f886c9aa0eb7bce9`) across the
+four quoted copies. Not replayed to Poppy.

@@ -103,6 +103,16 @@ class RetrievedContent(BaseModel):
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"
     )
+    quarantine_waived: bool = Field(
+        default=False,
+        description=(
+            "True when this content would have been quarantined but the "
+            "operator's signals_only mode for this route served it in full "
+            "instead. injection_detected is also true and injection_spans "
+            "carries the label quarantine would have used. Never cached. "
+            "False under enforce. Added in contract 1.9.0."
+        ),
+    )
     structural_flags: list[str] = Field(
         default_factory=list, description="Structural heuristic flags raised"
     )
@@ -110,7 +120,12 @@ class RetrievedContent(BaseModel):
         ..., description="Stage-2 structural heuristic verdict"
     )
     stage3_verdict: Stage3Verdict = Field(
-        ..., description="Stage-3 PromptGuard ML verdict"
+        ...,
+        description=(
+            "Stage-3 PromptGuard ML verdict. SAFE together with "
+            "promptguard_state=structural_blocked means stage 3 did not run "
+            "(not scanned)."
+        ),
     )
     promptguard_state: PromptGuardState = Field(
         default="scanned",
@@ -252,6 +267,16 @@ class ExtractedContent(BaseModel):
     injection_spans: list[str] = Field(
         default_factory=list, description="Detected injection text spans"
     )
+    quarantine_waived: bool = Field(
+        default=False,
+        description=(
+            "True when this content would have been quarantined but the "
+            "operator's signals_only mode for this route served it in full "
+            "instead. injection_detected is also true and injection_spans "
+            "carries the label quarantine would have used. Never cached. "
+            "False under enforce. Added in contract 1.9.0."
+        ),
+    )
     structural_flags: list[str] = Field(
         default_factory=list, description="Structural heuristic flags raised"
     )
@@ -259,7 +284,12 @@ class ExtractedContent(BaseModel):
         ..., description="Stage-2 structural heuristic verdict"
     )
     stage3_verdict: Stage3Verdict = Field(
-        ..., description="Stage-3 PromptGuard ML verdict"
+        ...,
+        description=(
+            "Stage-3 PromptGuard ML verdict. SAFE together with "
+            "promptguard_state=structural_blocked means stage 3 did not run "
+            "(not scanned)."
+        ),
     )
     promptguard_state: PromptGuardState = Field(
         default="scanned",

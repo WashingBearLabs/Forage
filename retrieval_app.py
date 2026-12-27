@@ -2951,6 +2951,7 @@ async def extract(
             ),
             settings=settings,
             classification_semaphore=request.app.state.classification_semaphore,
+            enforcement=extract_policy.enforcement,
         )
         content_type = result.content_type
         verdict = "injection_detected" if result.injection_detected else "success"

@@ -273,6 +273,14 @@ components:
           type: string
         provenance:
           $ref: '#/components/schemas/UploadProvenance'
+        quarantine_waived:
+          default: false
+          description: True when this content would have been quarantined but the operator's
+            signals_only mode for this route served it in full instead. injection_detected
+            is also true and injection_spans carries the label quarantine would have used.
+            Never cached. False under enforce. Added in contract 1.9.0.
+          title: Quarantine Waived
+          type: boolean
         request_id:
           description: Extraction request ID
           minLength: 1
@@ -288,7 +296,8 @@ components:
           description: Stage-2 structural heuristic verdict
         stage3_verdict:
           $ref: '#/components/schemas/Stage3Verdict'
-          description: Stage-3 PromptGuard ML verdict
+          description: Stage-3 PromptGuard ML verdict. SAFE together with promptguard_state=structural_blocked
+            means stage 3 did not run (not scanned).
         structural_flags:
           description: Structural heuristic flags raised
           items:
@@ -1208,6 +1217,14 @@ components:
           - unavailable_allowed
           title: Promptguard State
           type: string
+        quarantine_waived:
+          default: false
+          description: True when this content would have been quarantined but the operator's
+            signals_only mode for this route served it in full instead. injection_detected
+            is also true and injection_spans carries the label quarantine would have used.
+            Never cached. False under enforce. Added in contract 1.9.0.
+          title: Quarantine Waived
+          type: boolean
         redirect_chain:
           description: Ordered list of redirect URLs
           items:
@@ -1234,7 +1251,8 @@ components:
           description: Stage-2 structural heuristic verdict
         stage3_verdict:
           $ref: '#/components/schemas/Stage3Verdict'
-          description: Stage-3 PromptGuard ML verdict
+          description: Stage-3 PromptGuard ML verdict. SAFE together with promptguard_state=structural_blocked
+            means stage 3 did not run (not scanned).
         structural_flags:
           description: Structural heuristic flags raised
           items:

@@ -12,7 +12,7 @@ while trimming filler.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from models import (
@@ -30,6 +30,7 @@ from pipeline.contract import (
     ChallengeSignal,
     PromptGuardState,
 )
+from pipeline.policy_core import Enforcement
 from pipeline.smart_extraction import extract_summary
 from pipeline.stage1_extraction import ExtractionResult
 from pipeline.stage2_structural import StructuralScanResult
@@ -69,6 +70,7 @@ class SanitizationResult:
     promptguard_state: PromptGuardState
     truncation_notice: str | None
     sanitizer_revision: str
+    quarantine_waived: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -132,11 +134,17 @@ def structure_sanitization_result(
     content_type: str,
     sanitizer_revision: str = "",
     domain_changed_on_redirect: bool = False,
+    enforcement: Enforcement = "enforce",
 ) -> SanitizationResult:
     """Build source-neutral sanitized output from completed stages 1-3.
 
     Route-specific builders add URL or upload provenance after this function,
     keeping their public response schemas independent.
+
+    *enforcement* is the effective mode the handler resolved. Under
+    ``signals_only`` a result that quarantine would have replaced is served
+    in full instead, marked ``injection_detected`` and ``quarantine_waived``
+    and carrying the same diagnostic label quarantine would have used.
     """
     trust_score = _compute_trust_score(
         tier=trust_tier,
@@ -176,7 +184,44 @@ def structure_sanitization_result(
         truncation_notice=truncation_notice,
         sanitizer_revision=sanitizer_revision,
     )
+    if enforcement == "signals_only":
+        return waive_quarantine(result)
     return finalize_quarantine(result)
+
+
+def _quarantine_diagnostic(result: SanitizationResult) -> str | None:
+    """The diagnostic label quarantine uses, or ``None`` when not blocked.
+
+    Shared by :func:`finalize_quarantine` and :func:`waive_quarantine` so the
+    two paths can never disagree on the label.
+    """
+    structural_blocked = result.stage2_verdict == Stage2Verdict.BLOCKED
+    promptguard_blocked = result.stage3_verdict == Stage3Verdict.INJECTION_DETECTED
+    if not structural_blocked and not promptguard_blocked:
+        return None
+    if structural_blocked:
+        return DIAG_STRUCTURAL_BLOCKED
+    if result.promptguard_state == "unavailable_blocked":
+        return DIAG_PROMPTGUARD_UNAVAILABLE
+    return DIAG_INJECTION_DETECTED
+
+
+def waive_quarantine(result: SanitizationResult) -> SanitizationResult:
+    """Serve a would-be-quarantined result in full, marked as waived.
+
+    Sets ``injection_detected`` explicitly (a stage-2 block leaves stage 3
+    skipped, so it is not derived), the quarantine diagnostic label and
+    ``quarantine_waived``. Verdicts, flags and ``promptguard_state`` are kept.
+    """
+    diagnostic = _quarantine_diagnostic(result)
+    if diagnostic is None:
+        return result
+    return replace(
+        result,
+        injection_detected=True,
+        injection_spans=[diagnostic],
+        quarantine_waived=True,
+    )
 
 
 def finalize_quarantine(result: SanitizationResult) -> SanitizationResult:
@@ -185,17 +230,9 @@ def finalize_quarantine(result: SanitizationResult) -> SanitizationResult:
     Structural matches and PromptGuard chunks can contain hostile document text,
     so a quarantine response exposes only stable diagnostic labels.
     """
-    structural_blocked = result.stage2_verdict == Stage2Verdict.BLOCKED
-    promptguard_blocked = result.stage3_verdict == Stage3Verdict.INJECTION_DETECTED
-    if not structural_blocked and not promptguard_blocked:
+    diagnostic = _quarantine_diagnostic(result)
+    if diagnostic is None:
         return result
-
-    if structural_blocked:
-        diagnostic = DIAG_STRUCTURAL_BLOCKED
-    elif result.promptguard_state == "unavailable_blocked":
-        diagnostic = DIAG_PROMPTGUARD_UNAVAILABLE
-    else:
-        diagnostic = DIAG_INJECTION_DETECTED
     return SanitizationResult(
         title=None,
         body=_QUARANTINE_BODY,
@@ -280,6 +317,7 @@ def build_retrieved_content(
         trust_tier=sanitization.trust_tier,
         injection_detected=sanitization.injection_detected,
         injection_spans=sanitization.injection_spans,
+        quarantine_waived=sanitization.quarantine_waived,
         structural_flags=sanitization.structural_flags,
         stage2_verdict=sanitization.stage2_verdict,
         stage3_verdict=sanitization.stage3_verdict,
@@ -310,6 +348,7 @@ def build_extracted_content(
         trust_tier=sanitization.trust_tier,
         injection_detected=sanitization.injection_detected,
         injection_spans=sanitization.injection_spans,
+        quarantine_waived=sanitization.quarantine_waived,
         structural_flags=sanitization.structural_flags,
         stage2_verdict=sanitization.stage2_verdict,
         stage3_verdict=sanitization.stage3_verdict,
