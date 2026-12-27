@@ -206,23 +206,23 @@ defaults still permissive until US-005).
   `docs/bootstrap-notes.md` and the GOTCHAS table only, with read-only revert controls.
 
 **Acceptance Criteria:**
-- [ ] A `/retrieve` request listing an ungranted target in `trusted_domains` is classified (PromptGuard
+- [x] A `/retrieve` request listing an ungranted target in `trusted_domains` is classified (PromptGuard
       runs) and the response's `ignored_policy_inputs` contains `trusted_not_granted`
-- [ ] A `/retrieve` request listing an ungranted target in `verified_domains` is quarantined when the
+- [x] A `/retrieve` request listing an ungranted target in `verified_domains` is quarantined when the
       classifier is unavailable under fail-closed
-- [ ] A host in `policy.trusted_domains` resolves TRUSTED whatever the request's trust lists contain; a
+- [x] A host in `policy.trusted_domains` resolves TRUSTED whatever the request's trust lists contain; a
       caller that lists it in `blocked_domains` gets 422 `blocked_domain`
-- [ ] Two requests differing only in an ignored widening value produce the same cache fingerprint;
+- [x] Two requests differing only in an ignored widening value produce the same cache fingerprint;
       requests with different effective policy produce different fingerprints
-- [ ] `run_retrieve_pipeline` receives the effective policy as a parameter; a test asserts the
+- [x] `run_retrieve_pipeline` receives the effective policy as a parameter; a test asserts the
       orchestrator's tier and classification inputs come from it, not from the request fields
-- [ ] `_promptguard_policy_updates` is deleted
-- [ ] `CONTRACT_VERSION` is the next MINOR with a held entry; the held golden is frozen; export and anchor
+- [x] `_promptguard_policy_updates` is deleted
+- [x] `CONTRACT_VERSION` is the next MINOR with a held entry; the held golden is frozen; export and anchor
       regenerated; `tests/test_contract_export.py` and the golden/schema tests pass
-- [ ] The revision rotation is recorded with read-only revert controls
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The revision rotation is recorded with read-only revert controls
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Wire `/search` and `/extract` to the resolver
 
