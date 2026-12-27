@@ -71,18 +71,18 @@ one module, so that every component compares origins the same way.
   above `MAX_ORIGINS_PER_SET = 64`.
 
 **Acceptance Criteria:**
-- [ ] `Origin.parse` yields equal, equally-hashing origins for `https://Example.COM`, `https://example.com:443`
+- [x] `Origin.parse` yields equal, equally-hashing origins for `https://Example.COM`, `https://example.com:443`
       and `https://example.com/`, and for `https://[::1]` and `https://[0:0:0:0:0:0:0:1]`
-- [ ] `Origin.parse` refuses, each with a closed token: non-http(s) schemes, userinfo, a path, `?`, `#`
+- [x] `Origin.parse` refuses, each with a closed token: non-http(s) schemes, userinfo, a path, `?`, `#`
       (including empty ones), an empty port, port 0, port 65536, a trailing-dot host, whitespace, a
       backslash, an IPv4-mapped IPv6 literal, and a host that fails canonicalisation
-- [ ] `Origin.parse` refuses a zone id (`https://[fe80::1%25eth0]`) and a non-ASCII-digit port; refusal
+- [x] `Origin.parse` refuses a zone id (`https://[fe80::1%25eth0]`) and a non-ASCII-digit port; refusal
       messages never contain the input (test)
-- [ ] `OriginSets` refuses act ⊄ read, an empty read set and more than 64 origins in either set
-- [ ] Both types are immutable and hashable
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `OriginSets` refuses act ⊄ read, an empty read set and more than 64 origins in either set
+- [x] Both types are immutable and hashable
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Versioned per-session snapshot, derivation and the within-policy check
 
