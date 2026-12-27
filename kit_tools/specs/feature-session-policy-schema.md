@@ -128,26 +128,26 @@ against policies, including session inputs that try to widen.
 - The snapshot is an internal interface, not part of `contract/openapi.yaml`.
 
 **Acceptance Criteria:**
-- [ ] Over at least 200 generated cases, including narrowing inputs that try to widen (threshold above,
+- [x] Over at least 200 generated cases, including narrowing inputs that try to widen (threshold above,
       empty extra list), `derive` never produces a snapshot looser than its `EffectivePolicy`, and
       `is_within(derive(e, s, n), e)` is true
-- [ ] `is_within` returns false for a snapshot with a higher threshold, fail-closed off where the policy has
+- [x] `is_within` returns false for a snapshot with a higher threshold, fail-closed off where the policy has
       it on, or a missing denylist entry
-- [ ] `derive` and `parse` both refuse origin sets with a denied host or a private/localhost origin, each
+- [x] `derive` and `parse` both refuse origin sets with a denied host or a private/localhost origin, each
       with a closed token (the check lives in the `SessionPolicy` constructor)
-- [ ] A narrowing threshold above the effective one is not applied and appears in `ignored`
-- [ ] More than `MAX_SESSION_DENIED` extra denied hosts is refused
-- [ ] `serialise` → `parse` round-trips exactly for every generated case
-- [ ] `parse` refuses duplicate keys, NaN, a boolean where an integer is expected, unknown keys, a missing or
+- [x] A narrowing threshold above the effective one is not applied and appears in `ignored`
+- [x] More than `MAX_SESSION_DENIED` extra denied hosts is refused
+- [x] `serialise` → `parse` round-trips exactly for every generated case
+- [x] `parse` refuses duplicate keys, NaN, a boolean where an integer is expected, unknown keys, a missing or
       unknown `schema_version`, input over the byte cap, act ⊄ read and malformed origins, each with a
       closed token
-- [ ] `derive` and `parse` refuse a snapshot over `MAX_SNAPSHOT_BYTES` with `snapshot_oversize`
-- [ ] `parse` refuses a non-number or out-of-range threshold and non-UTF-8 input
-- [ ] Serialisation is deterministic: equal snapshots give identical bytes (test)
-- [ ] The serialised keys are exactly the documented set (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `derive` and `parse` refuse a snapshot over `MAX_SNAPSHOT_BYTES` with `snapshot_oversize`
+- [x] `parse` refuses a non-number or out-of-range threshold and non-UTF-8 input
+- [x] Serialisation is deterministic: equal snapshots give identical bytes (test)
+- [x] The serialised keys are exactly the documented set (test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
