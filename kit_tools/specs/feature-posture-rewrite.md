@@ -126,20 +126,20 @@ tests.
   `pipeline/retrieve_limits.py` (grep "authenticated"). The `orchestrator.py` edit rotates the revision.
 
 **Acceptance Criteria:**
-- [ ] Served descriptions state the new posture; export, anchor, held golden and the unregenerated fixture
+- [x] Served descriptions state the new posture; export, anchor, held golden and the unregenerated fixture
       are regenerated; the anchor quotes in docs are updated; `tests/test_contract_export.py` passes
-- [ ] The held contract entry records the document change and is closed
-- [ ] Compose and `contract_smoke.py` comments describe the token as optional and the private network as
+- [x] The held contract entry records the document change and is closed
+- [x] Compose and `contract_smoke.py` comments describe the token as optional and the private network as
       primary
-- [ ] `tests/test_compose_fragments.py` is updated with the compose comments
-- [ ] `tests/test_contract_metrics.py::test_served_description_states_the_deployment_posture` is updated in
+- [x] `tests/test_compose_fragments.py` is updated with the compose comments
+- [x] `tests/test_contract_metrics.py::test_served_description_states_the_deployment_posture` is updated in
       this story with the served description it guards
-- [ ] The stale "authenticated" comments are corrected; both rotations (`contract.py`, `orchestrator.py`)
+- [x] The stale "authenticated" comments are corrected; both rotations (`contract.py`, `orchestrator.py`)
       are recorded with read-only revert controls
-- [ ] The removed sentences are recorded in Implementation Notes
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The removed sentences are recorded in Implementation Notes
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Internal docs and the decision records
 
