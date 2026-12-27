@@ -3050,6 +3050,45 @@ from a boot-time flag). `contract/openapi.yaml` and its anchor (`ff435be4…`) a
 four quoted copies updated, and `tests/golden/contract_1_9_0.json` re-frozen (the held entry is
 still open). Not replayed to Poppy.
 
+### The seventy-fifth rotation: the shipped defaults enforce (`policy-core` US-005)
+
+`cf665eb2…` → `949655f2…` (`949655f2c5a55b6f371b747a2a0dd2e37af05dcf22e81206d63514de68618def`).
+**Not a sanitization-behaviour change**: the sanitizing stages are untouched. One hashed source
+moves: `pipeline/contract.py` (the held 1.9.0 entry is finalised with a last line stating the
+enforcing defaults; `CONTRACT_VERSION` stays `1.9.0`). No hashed input joins or moves:
+`config.yaml` and `bench/config.yaml` are not hashed files, and the revision reads only the
+threshold and contiguity values from them, which are unchanged. Read-only whole-file reversal
+against `HEAD` (copied to a temp dir, imported with `python -I`; the tree is never touched):
+`contract.py` reverted reproduces `cf665eb2…` under default, `config.yaml` and
+`bench/config.yaml`. Old cache keys invalidate. The shipped values change, not the code that
+reads them: `promptguard_fail_closed_floor` `false` → `true`, `promptguard_threshold_ceiling`
+removed from both shipped files (absent = equal to the threshold, 0.85; the constant is `0.85`),
+and the lifespan-free fallback policy follows the same constants. `contract/openapi.yaml`, its
+anchor (`ff435be4…`) and `tests/golden/contract_1_9_0.json` are byte-identical: the wire shape
+did not change. Not replayed to Poppy.
+
+### Poppy consumer note: shipped defaults enforce (`policy-core` US-005)
+
+For the Poppy repo; nothing was pushed. Forage now enforces out of the box, and a request can
+only narrow policy:
+
+- A request's `trusted_domains` and `verified_domains` are ignored and counted
+  (`ignored_policy_inputs`: `trusted_not_granted`, `verified_not_granted`). They no longer grant
+  a tier.
+- A `promptguard_threshold` above the operator value is capped; `promptguard_fail_closed: false`
+  is overridden by the floor (`threshold_ceiling`, `fail_closed_floor`).
+- Poppy's settings page (`clients/web/src/pages/CoreRetrievalSettings.tsx`) must therefore write
+  these values into Forage's `FORAGE_CONFIG_OVERLAY` (`policy.trusted_domains`,
+  `policy.verified_domains`, `promptguard_threshold`, `promptguard_threshold_ceiling`,
+  `promptguard_fail_closed_floor`), not send them per request. Poppy is single-user, so its user
+  is the operator. The overlay list is **deployment-wide**: it applies to every caller of that
+  Forage, not to one request.
+- An image run without model weights now quarantines every `/retrieve` and omits every `/search`
+  result. Poppy's degraded-mode UX should expect this; the opt-out is
+  `promptguard_fail_closed_floor: false` in the overlay.
+- Never put a wildcard on a shared-hosting suffix (`.github.io`) in either list: it trusts every
+  tenant under it (`docs/configuration.md`, "The `policy:` block").
+
 ### Poppy consumer note: contract 1.8.0 (`fetch-transport-surface` US-001)
 
 Two additive `/health` fields: `fetch_transport` (always present; an open vocabulary, `impersonate`

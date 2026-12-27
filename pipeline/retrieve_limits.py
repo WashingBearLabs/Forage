@@ -71,8 +71,14 @@ _MAX_QUEUED_FETCH_BYTES = 16 * DEFAULT_MAX_CONTENT_BYTES
 RETRIEVE_HTML_WORKER_THRESHOLD_BYTES = 512 * 1024
 _MAX_RETRIEVE_HTML_WORKER_THRESHOLD_BYTES = 2 * RETRIEVE_HTML_WORKER_THRESHOLD_BYTES
 
-PROMPTGUARD_FAIL_CLOSED_FLOOR = False
-PROMPTGUARD_THRESHOLD_CEILING = 1.0
+# Enforcing by default: the floor is on, and the ceiling equals the shipped
+# threshold (0.85), so a caller can neither relax fail-closed nor raise the
+# threshold. ``config.yaml`` carries no ceiling key (absent means "equal to the
+# resolved threshold"); this constant is the value for a config-free boot.
+# Opt out with an overlay: ``promptguard_fail_closed_floor: false`` and
+# ``promptguard_threshold_ceiling: 1.0``.
+PROMPTGUARD_FAIL_CLOSED_FLOOR = True
+PROMPTGUARD_THRESHOLD_CEILING = 0.85
 
 # A float, not an int: ``sanitize_and_structure`` takes
 # ``classification_wait_seconds: float | None`` and the tests that exercise the

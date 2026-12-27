@@ -921,8 +921,8 @@ promptguard_contiguity_windows: 0
 promptguard_contiguity_threshold: 0.5
 extract_route_enabled: false
 seed_blocklist: []
-promptguard_fail_closed_floor: false
-promptguard_threshold_ceiling: 1.0
+promptguard_fail_closed_floor: true
+# promptguard_threshold_ceiling is absent: it equals promptguard_threshold
 promptguard_threads: 1
 search_promptguard_latency_target_ms: 1000
 search_first_token_target_ms: 5000
@@ -1017,8 +1017,8 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
 | `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
-| `promptguard_fail_closed_floor` | boolean | `false` | `false` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
-| `promptguard_threshold_ceiling` | float | `1.0` | `1.0` | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. If the key is **absent** the operator policy's ceiling equals `promptguard_threshold`; an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
+| `promptguard_fail_closed_floor` | boolean | `true` | `true` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
+| `promptguard_threshold_ceiling` | float | `0.85` (absent) | absent | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. The shipped files carry **no** key, so the operator policy's ceiling equals `promptguard_threshold` (0.85); an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
 | `promptguard_wait_seconds` | float | `90.0` | `90.0` | Classification-permit wait budget on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 
 Domain matching is directional: denylist `evil.com` blocks `evil.com` and
@@ -1402,9 +1402,38 @@ The operator's trust lists, read once at boot by `pipeline/policy_config.py` int
 fail-closed floor, threshold and ceiling stay the top-level keys below; this block holds only
 what is new. **A caller can never add to these lists**: a request's own `trusted_domains` /
 `verified_domains` are compared against them and an entry the operator does not grant is
-ignored (the closed token `trusted_not_granted` / `verified_not_granted`; an entry the operator
-grants produces nothing). Nothing reads the resolved policy yet: routes are wired to it in
-later stories, so this block changes no route behaviour today.
+ignored and counted (the closed token `trusted_not_granted` / `verified_not_granted` in the
+response's `ignored_policy_inputs`; an entry the operator grants produces nothing). The routes
+resolve every request through it, and the shipped defaults enforce.
+
+**Precedence: the operator sets policy, a caller may only narrow it.** Fail-closed is
+`request or floor` (a caller can turn it on, never off); the threshold is
+`min(requested or default, ceiling)` (a caller can lower it, never raise it above the
+ceiling); trust tiers come only from the operator lists; a caller's `blocked_domains` add to
+the seed blocklist and never remove from it. Each ignored widening is named in
+`ignored_policy_inputs` (`fail_closed_floor`, `threshold_ceiling`, `trusted_not_granted`,
+`verified_not_granted`).
+
+**Shipped defaults enforce.** `promptguard_fail_closed_floor: true`;
+`promptguard_threshold_ceiling` is **absent**, so it equals `promptguard_threshold` (0.85);
+both trust lists are empty. Consequence: **an image run without model weights quarantines every
+`/retrieve` and omits every `/search` result**, whatever the request asks (`/health` says why:
+`promptguard_unavailable`). The opt-out is an overlay, not a request:
+
+```yaml
+# FORAGE_CONFIG_OVERLAY file
+promptguard_fail_closed_floor: false
+promptguard_threshold_ceiling: 1.0   # only if callers may raise the threshold
+```
+
+> **Warning: a wildcard entry trusts every tenant under it.** `.github.io`, `.pages.dev`,
+> `.s3.amazonaws.com` and any other shared-hosting suffix are multi-tenant: a leading-dot
+> entry in `trusted_domains` (PromptGuard skipped) or `verified_domains` (fail open when the
+> classifier is unavailable) covers *every* host under it, including ones an attacker
+> registers. Name exact hosts, or suffixes you alone control.
+
+The lists are deployment-wide: they apply to every caller of this Forage, not per request or
+per user. A single-user deployment's user is its operator and writes them into its own overlay.
 
 Entries are hostnames, normalised like a request's (`.example.com` covers subdomains). Boot is
 refused, naming the key and never the value, for a `policy` that is not a mapping, an unknown
@@ -1434,16 +1463,17 @@ it has not landed yet.
 
 | Key | Default | Allowed range | Route | Purpose |
 |-----|---------|---------------|-------|---------|
-| `promptguard_fail_closed_floor` | `false` | `true` / `false` | `/retrieve` and `/search` | Effective flag is `request.promptguard_fail_closed or floor`: `true` blocks STANDARD/UNTRUSTED content when the classifier is absent or the classification wait expires, even if the caller requests fail-open. `false` imposes no floor. Every 200 reports `effective_promptguard_fail_closed`; trust-tier exemptions remain. Set through the deployed-container bind mount described above. |
-| `promptguard_threshold_ceiling` | `1.0` | 0.0 – 1.0 | `/retrieve` and `/search` | Effective threshold is `min(requested value or validated config default, ceiling)` where only null/omitted selects the default (zero remains zero). The default is resolved **before** capping. A lower ceiling blocks at a lower classifier score; `1.0` imposes no ceiling. Every 200 reports `effective_promptguard_threshold`, including retrieve cache hits. Set through the deployed-container bind mount described above. |
+| `promptguard_fail_closed_floor` | `true` | `true` / `false` | `/retrieve` and `/search` | Effective flag is `request.promptguard_fail_closed or floor`: `true` blocks STANDARD/UNTRUSTED content when the classifier is absent or the classification wait expires, even if the caller requests fail-open. `false` imposes no floor (the opt-out). Every 200 reports `effective_promptguard_fail_closed`; trust-tier exemptions remain. Set through the deployed-container bind mount described above. |
+| `promptguard_threshold_ceiling` | absent (= `promptguard_threshold`, 0.85) | 0.0 – 1.0 | `/retrieve` and `/search` | Effective threshold is `min(requested value or validated config default, ceiling)` where only null/omitted selects the default (zero remains zero). The default is resolved **before** capping. A lower ceiling blocks at a lower classifier score; `1.0` imposes no ceiling. Every 200 reports `effective_promptguard_threshold`, including retrieve cache hits. Set through the deployed-container bind mount described above. |
 | `promptguard_wait_seconds` | `90.0` | 0.05 – 300.0 | **both fetch routes** (`/retrieve` and `/search`) | How long a request waits for a classification slot before giving up. A float, so sub-second values are expressible. On `/search` it is one budget for the whole request, not per result. `/extract` takes the same permit but waits without a deadline. |
 
 The threshold ceiling applies to both fetch routes, including their configured default.
-`/extract` stays permanently fail-closed with its own raw-value threshold guard;
-neither bound reaches it and it carries neither effective field. These fields report
-**policy, not proof of scanning**. Neither bound overrides caller-supplied trust tiers:
-`trusted_domains` skips classification (`trusted_tier`), and `verified_domains` (VERIFIED)
-degrades open when the classifier is unavailable, even under a true floor. Read
+`/extract` stays permanently fail-closed and runs at the operator threshold; it carries no
+effective field. These fields report **policy, not proof of scanning**. Trust tiers come only
+from the operator's `policy:` lists: a request's `trusted_domains` / `verified_domains` grant
+nothing, while an operator `trusted_domains` entry skips classification (`trusted_tier`) and an
+operator `verified_domains` entry (VERIFIED) degrades open when the classifier is unavailable,
+even under a true floor. Read
 `promptguard_state` on `/retrieve` and omissions / `suspicious` /
 `promptguard_unavailable` / `unscanned_results` on `/search`. Refusal 422 bodies carry
 no policy fields. The handler resolves policy before caching and stamps after the

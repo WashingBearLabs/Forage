@@ -1017,6 +1017,11 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
         "Missing default readers: "
         f"{sorted(SECURITY_RELEVANT_CONFIG_KEYS - defaults.keys())}"
     )
+    # The ceiling ships *absent*: absent means "equal to promptguard_threshold",
+    # so a caller can only lower the threshold. Pin the absence, then compare
+    # the code default against the threshold it stands for.
+    assert "promptguard_threshold_ceiling" not in shipped
+    shipped["promptguard_threshold_ceiling"] = shipped["promptguard_threshold"]
     for key in sorted(SECURITY_RELEVANT_CONFIG_KEYS):
         block, separator, leaf = key.partition(".")
         assert block in shipped, f"Missing shipped key: {key}"

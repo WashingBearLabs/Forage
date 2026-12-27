@@ -2245,7 +2245,14 @@ app.state.fetch_transport_state = FetchTransportState(
 app.state.search_targets = SearchTargets()
 app.state.promptguard_threshold_default = 0.85
 app.state.promptguard_threshold_valid = True
-app.state.operator_policy = OperatorPolicy()
+# The lifespan-free fallback enforces too: the floor and ceiling come from the
+# same settings the config-free boot uses, not from `OperatorPolicy`'s bare
+# dataclass defaults.
+app.state.operator_policy = OperatorPolicy(
+    fail_closed_floor=app.state.retrieve_settings.promptguard_fail_closed_floor,
+    threshold=app.state.promptguard_threshold_default,
+    threshold_ceiling=app.state.promptguard_threshold_default,
+)
 app.state.promptguard_settings = PromptGuardSettings()
 app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
 app.state.extraction_metrics = ExtractionMetrics()

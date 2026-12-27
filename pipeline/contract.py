@@ -251,8 +251,7 @@ MINOR when fields are only added.
   lifespan-free app). Publishing the version is a deliberate disclosure,
   following ``promptguard_model`` and ``sanitizer_revision``. Both additions
   are additive; a consumer comparing MAJOR keeps working untouched.
-* ``1.9.0`` — ``policy-core`` (held: later stories of the epic add continuation
-  lines here). ``POST /retrieve``'s ``RetrievedContent`` gains
+* ``1.9.0`` — ``policy-core``. ``POST /retrieve``'s ``RetrievedContent`` gains
   ``ignored_policy_inputs``, a list drawn from the closed tokens
   ``fail_closed_floor``, ``threshold_ceiling``, ``trusted_not_granted`` and
   ``verified_not_granted`` (empty by default), stamped on every 200 beside
@@ -268,6 +267,12 @@ MINOR when fields are only added.
   ``ignored_policy_inputs`` (only ``fail_closed_floor`` and ``threshold_ceiling``
   can appear — the route has no trust lists), and ``/search`` and ``/extract``
   now take fail-closed and the threshold from the same resolver. Additive.
+  Final line: the shipped defaults enforce (``promptguard_fail_closed_floor``
+  true, the threshold ceiling absent and so equal to the 0.85 threshold, the
+  operator trust lists empty), so the four former widening requests are ignored
+  and counted out of the box; an image without model weights quarantines every
+  ``/retrieve`` and omits every ``/search`` result. No field or token is added
+  by this line; the opt-out is an operator overlay.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

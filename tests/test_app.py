@@ -3579,8 +3579,8 @@ class TestRetrieveSettingsReader:
         assert settings.fetch_concurrency == 1
         assert settings.admission_queue_depth == 4
         assert settings.max_queued_fetch_bytes == 31457280
-        assert settings.promptguard_fail_closed_floor is False
-        assert settings.promptguard_threshold_ceiling == 1.0
+        assert settings.promptguard_fail_closed_floor is True
+        assert settings.promptguard_threshold_ceiling == 0.85
         assert settings.promptguard_wait_seconds == 90.0
 
     def test_the_byte_bound_binds_before_the_depth_bound_at_the_defaults(self) -> None:
@@ -5522,7 +5522,11 @@ async def test_search_domain_policy_seed_normalized_at_boot_and_cannot_be_evicte
     monkeypatch.setattr(
         retrieval_app,
         "_load_config",
-        lambda: {"seed_blocklist": [" Blocked.Example. "]},
+        lambda: {
+            "seed_blocklist": [" Blocked.Example. "],
+            # The permissive path, explicitly: this test sends fail-open.
+            "promptguard_fail_closed_floor": False,
+        },
     )
     free = FakeSearchProvider(name="searxng", outcome=_domain_policy_results())
     paid = FakeSearchProvider(name="brave", paid=True)

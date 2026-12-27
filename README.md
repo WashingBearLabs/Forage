@@ -83,7 +83,9 @@ withdrawn because its classifier rejected the verified default model.
 ```bash
 git clone https://github.com/WashingBearLabs/Forage && cd Forage/compose
 
-# HF_TOKEN is optional (without it Forage runs degraded, honestly — see below).
+# HF_TOKEN is optional, but without it Forage runs degraded AND closed: the shipped
+# defaults enforce, so every /retrieve is quarantined and every /search result omitted
+# (opt out with promptguard_fail_closed_floor: false in an overlay — see below).
 # SEARXNG_SECRET is required: upstream SearXNG exits 1 without one.
 {
   echo "HF_TOKEN=hf_your_token_here"
@@ -239,7 +241,12 @@ recoverable from the finished image's layer history and would therefore be publi
 with the image. The weights are fetched at **run time** instead, into the `HF_HOME`
 volume, from a pinned revision and verified against a committed sha256 manifest before
 anything is loaded. Set `HF_TOKEN` in the container's environment to enable it; leave it
-unset and Forage runs degraded, indefinitely and honestly. Either way the service starts
+unset and Forage runs degraded, indefinitely and honestly. **Degraded now also means
+closed:** the shipped defaults enforce (`promptguard_fail_closed_floor: true`), so an image
+run without weights quarantines every `/retrieve` and omits every `/search` result, whatever
+the request asks. To run degraded *and open*, set `promptguard_fail_closed_floor: false` in a
+`FORAGE_CONFIG_OVERLAY` file ([`docs/configuration.md`](docs/configuration.md), "The `policy:`
+block"). Either way the service starts
 and serves immediately — the download runs behind a live `/health`, and
 `promptguard_loaded` flips to `true` in place when it completes.
 

@@ -77,7 +77,7 @@ image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v
 `error: route_disabled` and `/health` capabilities gains `extract_route`; and `1.7.0`,
 `fetch-outcome`, where `RetrievedContent` gains `upstream_status` and `challenge_signals`; and
 `1.8.0`, `fetch-transport-surface`, where `/health` gains `fetch_transport` and
-`fetch_impersonation_version`; and `1.9.0`, `policy-core` (held open), where `RetrievedContent`
+`fetch_impersonation_version`; and `1.9.0`, `policy-core`, where `RetrievedContent`
 gains `ignored_policy_inputs` and request trust lists stop granting tiers (ruling (n));
 `contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
 `contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json` and `contract_1_9_0.json`).

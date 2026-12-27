@@ -42,6 +42,7 @@ from pipeline.orchestrator import (
     _MAX_SEARCH_SNIPPET_LENGTH,
     _scan_forms_for_search_text,
 )
+from pipeline.policy_core import OperatorPolicy
 from pipeline.search_providers import build_provider_chain
 from pipeline.search_providers.base import (
     FailureClass,
@@ -1515,7 +1516,11 @@ def _app_client() -> httpx.AsyncClient:
 
 
 @pytest.fixture
-def client() -> httpx.AsyncClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
+    # These tests exercise the provider path with the classifier unavailable
+    # and a caller asking for fail-open; the shipped enforcing floor would omit
+    # every result, so they run under an explicit permissive operator policy.
+    monkeypatch.setattr(app.state, "operator_policy", OperatorPolicy(), raising=False)
     return _app_client()
 
 
