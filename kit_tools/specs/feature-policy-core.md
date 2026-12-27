@@ -301,20 +301,20 @@ widening request.
 - Finalise this spec's part of the held contract entry (all fields and tokens so far); regenerate.
 
 **Acceptance Criteria:**
-- [ ] With the unmodified `config.yaml`, each of the four former widening requests yields an effective
+- [x] With the unmodified `config.yaml`, each of the four former widening requests yields an effective
       policy equal to the operator's (one test per path, booting the real config)
-- [ ] With the unmodified `config.yaml`, a classifier-unavailable `/retrieve` is quarantined and a
+- [x] With the unmodified `config.yaml`, a classifier-unavailable `/retrieve` is quarantined and a
       classifier-unavailable `/search` omits every result, whatever the request sends
-- [ ] A lifespan-free app (module-level fallback) has the same enforcing defaults (test)
-- [ ] An overlay setting `promptguard_fail_closed_floor: false` and `promptguard_threshold_ceiling: 1.0`
+- [x] A lifespan-free app (module-level fallback) has the same enforcing defaults (test)
+- [x] An overlay setting `promptguard_fail_closed_floor: false` and `promptguard_threshold_ceiling: 1.0`
       restores today's fail-closed and threshold behaviour (caller trust lists stay ignored)
-- [ ] `docs/configuration.md` documents the block, the defaults, precedence, the no-weights consequence and
+- [x] `docs/configuration.md` documents the block, the defaults, precedence, the no-weights consequence and
       the wildcard warning; the README quickstart names the no-weights consequence and the opt-out
-- [ ] The Poppy handoff entry exists in `docs/bootstrap-notes.md`
-- [ ] Export, anchor and held golden regenerated; the revision rotation is recorded
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The Poppy handoff entry exists in `docs/bootstrap-notes.md`
+- [x] Export, anchor and held golden regenerated; the revision rotation is recorded
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-006: Count ignored widening attempts
 
