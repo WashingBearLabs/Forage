@@ -13,7 +13,9 @@ module.
 from __future__ import annotations
 
 import html
-import time
+import sys
+from collections.abc import Callable
+from types import FrameType
 from typing import Any
 from unittest.mock import patch
 
@@ -134,19 +136,34 @@ def test_with_inline_does_not_change_raw_text_or_main_content() -> None:
     assert inline.title == plain.title
 
 
-def _sibling_walk_time(count: int) -> float:
+def _sibling_walk_steps(count: int) -> int:
+    """Interpreter line events executed by one inline walk over *count* siblings.
+
+    A deterministic work measure: unlike wall-clock time it does not move with
+    machine load, so the linearity bound below cannot flake on a busy runner.
+    Every frame is traced, so work done in callees (bs4, normalisation) counts.
+    """
     soup = BeautifulSoup("<p>" + "<b>x</b>" * count + "</p>", "lxml")
-    best = float("inf")
-    for _ in range(3):
-        start = time.perf_counter()
+    steps = 0
+
+    def tracer(frame: FrameType, event: str, arg: object) -> Callable[..., Any]:
+        nonlocal steps
+        if event == "line":
+            steps += 1
+        return tracer
+
+    sys.settrace(tracer)
+    try:
         _extract_inline_text(soup)
-        best = min(best, time.perf_counter() - start)
-    return best
+    finally:
+        sys.settrace(None)
+    return steps
 
 
 def test_building_the_inline_form_is_linear_in_sibling_elements() -> None:
-    small, large = _sibling_walk_time(40_000), _sibling_walk_time(80_000)
-    assert large <= 3 * max(small, 1e-4)
+    small, large = _sibling_walk_steps(2_000), _sibling_walk_steps(4_000)
+    # Doubling the siblings doubles linear work and quadruples quadratic work.
+    assert large <= 2.2 * small
 
 
 # ---------------------------------------------------------------------------
