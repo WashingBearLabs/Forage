@@ -68,6 +68,14 @@ or a clean checkout of the tag). Take it from the git history only —
 never from the Release assets and never from the image. Both are mutable
 copies, and a tampered document-plus-anchor pair verifies against itself.
 
+**``--mcp-anchor``** is the same for ``mcp-tools.json.sha256`` (default: this
+checkout's). The MCP pair is checked only when the in-image ``info.version`` is
+at least ``MCP_TOOLS_SINCE``: an older release image has no such file, so the
+check is skipped with one line saying so, and the ``--anchor`` procedure above
+still works unchanged. An ``info.version`` that is not ``MAJOR.MINOR.PATCH``
+fails the run rather than skipping it. Pass the MCP anchor from the same tag
+(``git show vX.Y.Z:contract/mcp-tools.json.sha256``), as for ``--anchor``.
+
 **One source of truth for the field expectations.** The shape check is
 ``HealthResponse.model_validate`` plus a field-name comparison against
 ``HealthResponse.model_fields`` — the very model
@@ -131,6 +139,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -156,7 +165,13 @@ from retrieval_app import (
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
 )
-from scripts.export_contract import ANCHOR_PATH, CONTRACT_PATH, render_anchor
+from scripts.export_contract import (
+    ANCHOR_PATH,
+    CONTRACT_PATH,
+    MCP_TOOLS_ANCHOR_PATH,
+    MCP_TOOLS_PATH,
+    render_anchor,
+)
 
 # The model the golden-schema test pins. Bound to a name here so
 # tests/test_contract_smoke.py can assert it is the *same object*, which is
@@ -206,6 +221,15 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 # this module reads and the path the image writes cannot drift apart.
 IMAGE_CONTRACT_PATH = "/app/contract/openapi.yaml"
 IMAGE_ANCHOR_PATH = "/app/contract/openapi.yaml.sha256"
+IMAGE_MCP_TOOLS_PATH = "/app/contract/mcp-tools.json"
+IMAGE_MCP_ANCHOR_PATH = "/app/contract/mcp-tools.json.sha256"
+
+# The first contract release whose image carries the MCP pair. Kept as an
+# integer tuple, not the string "1.10.0": that string is a wire value this
+# module may not restate (tests/test_contract_smoke.py), and a release image
+# older than this has no MCP file to verify.
+MCP_TOOLS_SINCE: tuple[int, int, int] = (1, 10, 0)
+_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 # Reading a file out of an image, without starting the service in it. `--rm`
 # because this leaves nothing behind, and `--entrypoint cat` because the
@@ -684,6 +708,96 @@ def evaluate_image_contract(
     return failures
 
 
+def parse_contract_version(version: str) -> tuple[int, int, int] | None:
+    """``MAJOR.MINOR.PATCH`` as integers, or ``None`` when it is not that."""
+    match = _SEMVER.fullmatch(version)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return (major, minor, patch)
+
+
+def mcp_check_applies(version: str, failures: list[str]) -> bool:
+    """Whether an image at *version* must carry the MCP pair.
+
+    An unparseable version is a failure, never a skip: a check that quietly
+    turns itself off for the input it understands least would be green exactly
+    when it should not be.
+    """
+    parsed = parse_contract_version(version)
+    if parsed is None:
+        failures.append(
+            f"the in-image contract's info.version {version!r} is not "
+            "MAJOR.MINOR.PATCH, so it cannot be decided whether the image must "
+            "carry mcp-tools.json"
+        )
+        return False
+    return parsed >= MCP_TOOLS_SINCE
+
+
+def evaluate_image_mcp_tools(
+    tools: CommandResult,
+    anchor: CommandResult,
+    *,
+    document_version: str,
+    committed_anchor: str,
+) -> list[str]:
+    """Return every way the image's copy of ``mcp-tools.json`` falls short.
+
+    Same claims as :func:`evaluate_image_contract`, for the MCP pair: present,
+    this tree's anchor, hashing to it, and its ``contract_version`` equal to the
+    in-image OpenAPI document's ``info.version``.
+    """
+    failures: list[str] = []
+    for label, result in (
+        (IMAGE_MCP_TOOLS_PATH, tools),
+        (IMAGE_MCP_ANCHOR_PATH, anchor),
+    ):
+        if result.exit_code != 0:
+            failures.append(
+                f"could not read {label} out of the image (exit "
+                f"{result.exit_code}): {result.stderr.strip()[:_BODY_EXCERPT_CHARS]!r}"
+                " — an image at this contract version is expected to carry the "
+                "MCP tool contract; check the Dockerfile's `COPY contract/` and "
+                ".dockerignore"
+            )
+    if failures:
+        return failures
+
+    if anchor.stdout != committed_anchor:
+        failures.append(
+            f"the image's {IMAGE_MCP_ANCHOR_PATH} is {anchor.stdout.strip()!r} "
+            f"but this tree committed {committed_anchor.strip()!r} — the image "
+            "was not built from this commit, or the anchor was not regenerated "
+            "with the tools"
+        )
+    rendered = render_anchor(tools.stdout, MCP_TOOLS_PATH.name)
+    if rendered != committed_anchor:
+        failures.append(
+            f"the image's {IMAGE_MCP_TOOLS_PATH} hashes to {rendered.strip()!r}, "
+            f"which is not the committed anchor {committed_anchor.strip()!r}. "
+            "`sha256sum -c mcp-tools.json.sha256` would refuse this copy."
+        )
+
+    try:
+        payload: object = json.loads(tools.stdout)
+    except json.JSONDecodeError as exc:
+        failures.append(f"the in-image mcp-tools.json is not valid JSON: {exc}")
+        return failures
+    declared = (
+        cast(dict[str, object], payload).get("contract_version")
+        if isinstance(payload, dict)
+        else None
+    )
+    if declared != document_version:
+        failures.append(
+            f"the in-image mcp-tools.json declares contract_version {declared!r} "
+            f"while the in-image openapi.yaml declares info.version "
+            f"{document_version!r} — the two halves of the contract disagree"
+        )
+    return failures
+
+
 def evaluate_metrics(response: HttpResponse) -> list[str]:
     """Return every way ``/metrics`` fails its part of the contract."""
     failures: list[str] = []
@@ -718,6 +832,45 @@ def evaluate_unauthenticated(response: HttpResponse) -> list[str]:
     ]
 
 
+def _check_image_mcp_tools(
+    image: str,
+    contract: CommandResult,
+    *,
+    mcp_anchor_path: Path,
+    run: Runner,
+    log: Logger,
+) -> list[str]:
+    """The version-gated MCP leg of the image check."""
+    if contract.exit_code != 0:
+        return []  # already reported by evaluate_image_contract
+    version = _document_version(contract.stdout, [])
+    if version is None:
+        return []  # evaluate_image_contract reported why
+    failures: list[str] = []
+    if not mcp_check_applies(version, failures):
+        if not failures:
+            log(
+                f"MCP tool contract check skipped: the image reports contract "
+                f"{version}, which predates the MCP files "
+                f"({'.'.join(map(str, MCP_TOOLS_SINCE))})"
+            )
+        return failures
+    log(f"mcp anchor: {mcp_anchor_path} (--mcp-anchor)")
+    try:
+        committed = mcp_anchor_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            f"could not read the --mcp-anchor file {mcp_anchor_path}: "
+            f"{type(exc).__name__}: {exc}"
+        ]
+    log(f"--- reading {IMAGE_MCP_TOOLS_PATH} out of {image} ---")
+    tools = read_image_file(image, IMAGE_MCP_TOOLS_PATH, run=run)
+    anchor = read_image_file(image, IMAGE_MCP_ANCHOR_PATH, run=run)
+    return evaluate_image_mcp_tools(
+        tools, anchor, document_version=version, committed_anchor=committed
+    )
+
+
 def run_smoke(
     base_url: str,
     *,
@@ -727,6 +880,7 @@ def run_smoke(
     expect_transport: str | None = None,
     expect_auth: bool = False,
     anchor_path: Path = ANCHOR_PATH,
+    mcp_anchor_path: Path = MCP_TOOLS_ANCHOR_PATH,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
     image: str | None = None,
@@ -804,6 +958,11 @@ def run_smoke(
                 anchor,
                 served_version=served_contract_version(health),
                 committed_anchor=committed_anchor,
+            )
+        )
+        failures.extend(
+            _check_image_mcp_tools(
+                image, contract, mcp_anchor_path=mcp_anchor_path, run=run, log=log
             )
         )
 
@@ -905,6 +1064,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             "itself."
         ),
     )
+    parser.add_argument(
+        "--mcp-anchor",
+        type=Path,
+        default=MCP_TOOLS_ANCHOR_PATH,
+        help=(
+            "The committed anchor the in-image mcp-tools.json is verified "
+            "against (default: this checkout's contract/mcp-tools.json.sha256). "
+            "For a release image, pass the one committed at its tag, as for "
+            "--anchor. Used only when the image's contract is new enough to "
+            "carry the file."
+        ),
+    )
     args = parser.parse_args(argv)
     base_url: str = args.base_url
     timeout_seconds: float = args.timeout_seconds
@@ -915,6 +1086,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     expect_device: str | None = args.expect_device
     expect_transport: str | None = args.expect_transport
     anchor_path: Path = args.anchor
+    mcp_anchor_path: Path = args.mcp_anchor
     expect_auth: bool = args.expect_auth
 
     # Stripped as the service strips it. A value the service would refuse is
@@ -933,6 +1105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         expect_device=expect_device,
         expect_transport=expect_transport,
         anchor_path=anchor_path,
+        mcp_anchor_path=mcp_anchor_path,
         timeout_seconds=timeout_seconds,
         poll_interval_seconds=poll_interval_seconds,
         image=image,

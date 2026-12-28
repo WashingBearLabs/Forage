@@ -59,7 +59,13 @@ from pipeline.extraction_limits import extraction_settings_from_config
 from pipeline.fetch_transport import CURL_CFFI_FLOOR, HTTPX, IMPERSONATE
 from promptguard.classifier import DEFAULT_MODEL_ID, PromptGuardClassifier
 from retrieval_app import CAPABILITY_SEARCH_SANITIZATION, HealthResponse
-from scripts.export_contract import ANCHOR_PATH, CONTRACT_PATH, render_anchor
+from scripts.export_contract import (
+    ANCHOR_PATH,
+    CONTRACT_PATH,
+    MCP_TOOLS_ANCHOR_PATH,
+    MCP_TOOLS_PATH,
+    render_anchor,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SMOKE_PATH = _REPO_ROOT / "contract_smoke.py"
@@ -211,6 +217,8 @@ class TestSingleSourceOfTruth:
         read_paths = [
             contract_smoke.IMAGE_CONTRACT_PATH,
             contract_smoke.IMAGE_ANCHOR_PATH,
+            contract_smoke.IMAGE_MCP_TOOLS_PATH,
+            contract_smoke.IMAGE_MCP_ANCHOR_PATH,
         ]
         assert read_paths == [
             f"{IMAGE_CONTRACT_DIR}{name}" for name in CONTRACT_SHIPPED_FILES
@@ -428,6 +436,14 @@ def _committed_anchor() -> str:
     return ANCHOR_PATH.read_text(encoding="utf-8")
 
 
+def _committed_mcp_tools() -> str:
+    return MCP_TOOLS_PATH.read_text(encoding="utf-8")
+
+
+def _committed_mcp_anchor() -> str:
+    return MCP_TOOLS_ANCHOR_PATH.read_text(encoding="utf-8")
+
+
 def _cat(text: str) -> CommandResult:
     """A successful ``cat`` of *text* out of the image."""
     return CommandResult(0, text, "")
@@ -445,6 +461,10 @@ class _RecordingRunner:
         path = argv[-1]
         if path == contract_smoke.IMAGE_CONTRACT_PATH:
             return self.by_path.get("contract", _cat(_committed_contract()))
+        if path == contract_smoke.IMAGE_MCP_TOOLS_PATH:
+            return self.by_path.get("mcp", _cat(_committed_mcp_tools()))
+        if path == contract_smoke.IMAGE_MCP_ANCHOR_PATH:
+            return self.by_path.get("mcp_anchor", _cat(_committed_mcp_anchor()))
         return self.by_path.get("anchor", _cat(_committed_anchor()))
 
 
@@ -865,6 +885,153 @@ class TestExpectStatus:
         assert failures == []
 
 
+def _run_image(
+    runner: _RecordingRunner,
+    *,
+    mcp_anchor_path: Path = MCP_TOOLS_ANCHOR_PATH,
+    log: Callable[[str], None] = lambda _: None,
+) -> list[str]:
+    fetch = _EndpointFetcher(_health_response(), HttpResponse(200, _metrics_body()))
+    return run_smoke(
+        "http://host:8020",
+        image=_IMAGE,
+        mcp_anchor_path=mcp_anchor_path,
+        fetch=fetch,
+        run=runner,
+        sleep=lambda _: None,
+        log=log,
+    )
+
+
+def _document_at(version: str) -> str:
+    return f"openapi: 3.1.0\ninfo:\n  version: {version}\n"
+
+
+class TestImageMcpTools:
+    """The version-gated MCP leg: US-003 of mcp-tool-contract."""
+
+    def test_the_threshold_is_an_integer_tuple_at_the_current_contract(self) -> None:
+        assert contract_smoke.MCP_TOOLS_SINCE == (1, 10, 0)
+        assert contract_smoke.parse_contract_version("1.10.0") == (1, 10, 0)
+        assert contract_smoke.parse_contract_version("1.9.0") == (1, 9, 0)
+
+    def test_a_matching_copy_passes(self) -> None:
+        assert _run_image(_RecordingRunner()) == []
+
+    def test_a_tampered_copy_fails_the_hash(self) -> None:
+        failures = _run_image(
+            _RecordingRunner(mcp=_cat(_committed_mcp_tools() + " \n"))
+        )
+        assert "sha256sum -c mcp-tools.json.sha256" in _joined(failures)
+
+    def test_an_anchor_that_is_not_this_trees_fails(self) -> None:
+        stale = f"{'0' * 64}  mcp-tools.json\n"
+        failures = _run_image(_RecordingRunner(mcp_anchor=_cat(stale)))
+        assert "not built from this commit" in _joined(failures)
+
+    @pytest.mark.parametrize("missing", ("mcp", "mcp_anchor"))
+    def test_a_missing_file_on_a_new_enough_image_fails(self, missing: str) -> None:
+        failures = _run_image(
+            _RecordingRunner(**{missing: CommandResult(1, "", "No such file")})
+        )
+        assert "could not read /app/contract/mcp-tools.json" in _joined(failures)
+        assert "COPY contract/" in _joined(failures)
+
+    def test_a_tools_version_that_disagrees_with_the_document_fails(self) -> None:
+        payload = json.loads(_committed_mcp_tools())
+        payload["contract_version"] = "9.9.9"
+        text = json.dumps(payload)
+        runner = _RecordingRunner(mcp=_cat(text))
+        failures = _run_image(
+            runner,
+            mcp_anchor_path=_write_anchor(text),
+        )
+        joined = _joined(failures)
+        assert "9.9.9" in joined
+        assert "disagree" in joined
+
+    def test_an_older_image_without_the_files_passes_and_says_so(self) -> None:
+        absent = CommandResult(1, "", "No such file")
+        runner = _RecordingRunner(
+            contract=_cat(_document_at("1.9.0")),
+            mcp=absent,
+            mcp_anchor=absent,
+        )
+        logged: list[str] = []
+        fetch = _EndpointFetcher(
+            _health_response(contract_version="1.9.0"),
+            HttpResponse(200, _metrics_body()),
+        )
+        old_anchor = render_anchor(_document_at("1.9.0"), "openapi.yaml")
+        runner.by_path["anchor"] = _cat(old_anchor)
+        failures = run_smoke(
+            "http://host:8020",
+            image=_IMAGE,
+            anchor_path=_write_anchor(old_anchor),
+            fetch=fetch,
+            run=runner,
+            sleep=lambda _: None,
+            log=logged.append,
+        )
+        assert [f for f in failures if "mcp" in f.lower()] == []
+        assert any("MCP tool contract check skipped" in line for line in logged)
+        assert contract_smoke.IMAGE_MCP_TOOLS_PATH not in [
+            call[-1] for call in runner.calls
+        ]
+
+    @pytest.mark.parametrize("version", ("one.ten", "1.10", "1.10.0-rc1", ""))
+    def test_an_unparseable_version_fails_and_never_skips(self, version: str) -> None:
+        document = _document_at(repr(version))
+        runner = _RecordingRunner(
+            contract=_cat(document), anchor=_cat(render_anchor(document, "x"))
+        )
+        logged: list[str] = []
+        failures = _run_image(runner, log=logged.append)
+        assert "not MAJOR.MINOR.PATCH" in _joined(failures)
+        assert not any("skipped" in line for line in logged)
+
+    def test_a_bad_mcp_anchor_file_is_a_failure(self, tmp_path: Path) -> None:
+        failures = _run_image(
+            _RecordingRunner(), mcp_anchor_path=tmp_path / "missing.sha256"
+        )
+        assert any("--mcp-anchor" in failure for failure in failures)
+
+    def test_the_mcp_anchor_file_is_the_trust_root(self, tmp_path: Path) -> None:
+        other = tmp_path / "mcp-tools.json.sha256"
+        other.write_text(render_anchor("other\n", "mcp-tools.json"), encoding="utf-8")
+        assert _run_image(_RecordingRunner(), mcp_anchor_path=other)
+
+    def test_the_cli_passes_mcp_anchor_through(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        seen: dict[str, object] = {}
+
+        def fake(*_args: object, **kwargs: object) -> list[str]:
+            seen.update(kwargs)
+            return []
+
+        monkeypatch.setattr(contract_smoke, "run_smoke", fake)
+        target = tmp_path / "a.sha256"
+        assert contract_smoke.main(["--mcp-anchor", str(target)]) == 0
+        assert seen["mcp_anchor_path"] == target
+
+
+def _write_anchor(text: str) -> Path:
+    """An anchor for *text*, as a temp file, named for whichever it covers."""
+    import tempfile
+
+    directory = Path(tempfile.mkdtemp())
+    path = directory / "anchor.sha256"
+    path.write_text(
+        render_anchor(
+            text,
+            "mcp-tools.json" if text.lstrip().startswith("{") else "openapi.yaml",
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 class TestAnchorFlag:
     def test_the_in_image_anchor_is_compared_against_the_anchor_file(
         self, tmp_path: Path
@@ -1081,6 +1248,8 @@ class TestRunSmoke:
         assert [call[-1] for call in runner.calls] == [
             contract_smoke.IMAGE_CONTRACT_PATH,
             contract_smoke.IMAGE_ANCHOR_PATH,
+            contract_smoke.IMAGE_MCP_TOOLS_PATH,
+            contract_smoke.IMAGE_MCP_ANCHOR_PATH,
         ]
         assert all(_IMAGE in call for call in runner.calls)
 

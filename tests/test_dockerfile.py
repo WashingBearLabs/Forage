@@ -697,7 +697,12 @@ IMAGE_CONTRACT_DIR = "/app/contract/"
 # (the rules travel with the artifact they govern) and is not part of any
 # checksum — the anchor covers `openapi.yaml` alone.
 CONTRACT_SOURCE_DIR = "contract/"
-CONTRACT_SHIPPED_FILES = ("openapi.yaml", "openapi.yaml.sha256")
+CONTRACT_SHIPPED_FILES = (
+    "openapi.yaml",
+    "openapi.yaml.sha256",
+    "mcp-tools.json",
+    "mcp-tools.json.sha256",
+)
 
 
 def _dockerignore_patterns() -> list[str]:
