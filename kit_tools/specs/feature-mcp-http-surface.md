@@ -611,6 +611,22 @@ entry.
 - `check_lock_cuda_scope.py` gained `dev+cpu+mcp` and `cuda+mcp` profiles; the CUDA allowlist is unchanged.
 - Image size not measured (no build here); budget stays 5 GB.
 
+### US-003 notes
+
+- Error results (`isError: true`) do not match `outputSchema`, which is expected: the SDK client does
+  not validate `isError` results against it (measured). Decision recorded here for Decisions Made.
+- `build_mcp_server(state, *, on_tool_error=None)` reports each tool-level error kind (`unknown_tool`,
+  `invalid_arguments`, `internal`, or the `PipelineError` code) to a callback; US-005 wires it to
+  `McpMetrics.tool_errors` (unrecognised codes land in `internal` there).
+- `mcp_surface` imports `retrieval_app` lazily inside the handler (retrieval_app imports mcp_surface).
+- Request models ignore unknown keys (as on HTTP), so an unknown argument key is a successful call, not
+  a rejection; the key is echoed nowhere.
+- The in-process SDK still echoes an unknown JSON-RPC method in `error.data`; the test asserts only
+  that no Forage log line carries it. The wire scrub is US-004's dispatcher.
+- `tests/test_posture_wording.py` gained `served_text()` and a served-text scan. It reads the joined
+  `TOOL_DESCRIPTIONS` values, because the tracked-file scan sees source literals with their quote marks.
+  Negative controls reference `STALE_SENTENCES` and never copy a sentence, which the tracked-file guard would catch (attempt 1).
+
 ### Scope Adjustments
 
 - 2026-12-27 validation round 1:

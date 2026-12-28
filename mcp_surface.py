@@ -11,10 +11,23 @@ from __future__ import annotations
 
 import importlib
 import ipaddress
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+from pydantic import BaseModel, ValidationError
+from starlette.datastructures import State
+
+from models import RetrievedContent, RetrieveRequest, SearchRequest, SearchResponse
+from pipeline.orchestrator import PipelineError
+
+if TYPE_CHECKING:
+    from mcp import types as mcp_types
+    from mcp.server.lowlevel import Server
+
+logger = logging.getLogger(__name__)
 
 MCP_ENV_VAR = "FORAGE_MCP_ENABLED"
 
@@ -184,3 +197,145 @@ def require_sdk() -> None:
         importlib.import_module("mcp")
     except ImportError:
         raise McpConfigurationError(SDK_MISSING_MESSAGE) from None
+
+
+# -- the tools (US-003) -------------------------------------------------------
+
+#: The one tool table: name -> (HTTP route, request model, response model).
+#: Registration, the schemas and the spec-3 mirror test all read this.
+TOOL_ROUTES: dict[str, tuple[str, type[BaseModel], type[BaseModel]]] = {
+    "search": ("/search", SearchRequest, SearchResponse),
+    "retrieve": ("/retrieve", RetrieveRequest, RetrievedContent),
+}
+
+#: Served text. Network controls are guarantees; content verdicts are detection.
+TOOL_DESCRIPTIONS: dict[str, str] = {
+    "search": (
+        "Search the web through Forage's configured provider chain. Arguments "
+        "are the POST /search request body; the result is the POST /search "
+        "response body. Every result is sanitized and carries injection "
+        "signals: they are detection, not a guarantee the content is safe."
+    ),
+    "retrieve": (
+        "Fetch and sanitize one URL through Forage's pipeline. Arguments are "
+        "the POST /retrieve request body; the result is the POST /retrieve "
+        "response body. Fetching is bounded by Forage's network controls; a "
+        "quarantine verdict is detection, not a guarantee the content is safe."
+    ),
+}
+
+TOOL_ERROR_KINDS = ("invalid_arguments", "unknown_tool", "internal")
+
+_TEXT_UNKNOWN_TOOL = "unknown tool"
+_TEXT_INVALID_ARGUMENTS = "invalid arguments"
+_TEXT_INTERNAL_ERROR = "internal error"
+
+
+def tool_definitions() -> list[mcp_types.Tool]:
+    """The served tool list, built from ``TOOL_ROUTES`` and ``TOOL_DESCRIPTIONS``.
+
+    Pure and synchronous: no session, no event loop and no ``state``.
+    """
+    from mcp import types
+
+    return [
+        types.Tool(
+            name=name,
+            description=TOOL_DESCRIPTIONS[name],
+            input_schema=request.model_json_schema(mode="validation"),
+            output_schema=response.model_json_schema(mode="serialization"),
+        )
+        for name, (_route, request, response) in TOOL_ROUTES.items()
+    ]
+
+
+def _error_result(
+    text: str, structured: dict[str, Any] | None = None
+) -> mcp_types.CallToolResult:
+    from mcp import types
+
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)],
+        structured_content=structured,
+        is_error=True,
+    )
+
+
+def build_mcp_server(
+    state: State,
+    *,
+    on_tool_error: Callable[[str], None] | None = None,
+) -> Server[Any]:
+    """Build the low-level MCP ``Server`` that serves ``search`` and ``retrieve``.
+
+    ``mcp`` is imported here, never at module level. Listing tools never
+    touches ``state``. ``on_tool_error`` receives the closed kind of each
+    tool-level error (``invalid_arguments``, ``unknown_tool``, ``internal``, or
+    a pipeline error code) so the caller owns the counters.
+    """
+    from mcp import types
+    from mcp.server.context import ServerRequestContext
+    from mcp.server.lowlevel import Server
+
+    def count(kind: str) -> None:
+        if on_tool_error is not None:
+            on_tool_error(kind)
+
+    async def on_list_tools(
+        ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=tool_definitions())
+
+    async def on_call_tool(
+        ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
+        entry = TOOL_ROUTES.get(params.name)
+        if entry is None:
+            count("unknown_tool")
+            return _error_result(_TEXT_UNKNOWN_TOOL)
+        route, request_model, _response_model = entry
+        try:
+            body = request_model.model_validate(params.arguments or {})
+        except ValidationError as exc:
+            # Imported here: retrieval_app imports this module at load time.
+            from retrieval_app import redact_validation_errors
+
+            count("invalid_arguments")
+            return _error_result(
+                _TEXT_INVALID_ARGUMENTS,
+                {"detail": redact_validation_errors(exc.errors(), route)},
+            )
+        try:
+            from retrieval_app import perform_retrieve, perform_search
+
+            result: BaseModel
+            if params.name == "search":
+                result = await perform_search(state, cast(SearchRequest, body))
+            else:
+                result = await perform_retrieve(state, cast(RetrieveRequest, body))
+        except PipelineError as exc:
+            count(exc.error)
+            return _error_result(
+                f"{exc.error}: {exc.reason}",
+                {
+                    "error": exc.error,
+                    "reason": exc.reason,
+                    "request_id": exc.request_id,
+                },
+            )
+        except Exception as exc:
+            # The type only: the message may carry caller bytes (invariant 6).
+            logger.warning("mcp_tool_internal_error — %s", type(exc).__name__)
+            count("internal")
+            return _error_result(_TEXT_INTERNAL_ERROR)
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=result.model_dump_json())],
+            structured_content=result.model_dump(mode="json"),
+            is_error=False,
+        )
+
+    return Server(
+        "forage",
+        on_list_tools=on_list_tools,
+        on_call_tool=on_call_tool,
+    )
