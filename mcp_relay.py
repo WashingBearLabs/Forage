@@ -17,9 +17,9 @@ Two rules shape the file:
   at interpreter exit. The module's top-level imports are therefore standard
   library only; ``mcp`` and ``httpx2`` are imported inside functions, after the
   diversion and the logging filter are in place.
-* **Library logs are not trusted.** The ``mcp`` and ``httpx`` logger trees quote
-  upstream bytes, so the single stderr handler rewrites their records to a fixed
-  line.
+* **Library logs are not trusted.** The SDK and HTTP client loggers quote upstream
+  bytes, so the single stderr handler rewrites every record that is not the
+  relay's own to a fixed line.
 
 The module is flat (CLAUDE.md invariant 3) and is deliberately not named
 ``mcp.py``, which would shadow the SDK.
@@ -91,8 +91,8 @@ _INTERNAL_ERROR_CODE = -32603
 
 logger = logging.getLogger("mcp_relay")
 
-#: Logger trees whose records are rewritten to a fixed line (see ``LibraryLogFilter``).
-LIBRARY_LOGGERS = ("mcp", "httpx2", "httpx", "httpcore2", "httpcore")
+#: The only logger whose records reach stderr as written (see ``LibraryLogFilter``).
+RELAY_LOGGER = logger.name
 
 #: Matches the SDK's own defaults; an injected client otherwise gets httpx2's 5 s.
 CONNECT_TIMEOUT_SECONDS = 30.0
@@ -100,11 +100,15 @@ READ_TIMEOUT_SECONDS = 300.0
 
 
 class LibraryLogFilter(logging.Filter):
-    """Replace a library record with a fixed line carrying only level and logger."""
+    """Replace any record but the relay's own with a fixed line: level and logger.
+
+    An allowlist, because naming the libraries is not enough: the SDK's client
+    session logs as plain ``client`` and quotes upstream bytes in tracebacks.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         name = record.name
-        if name.split(".", 1)[0] in LIBRARY_LOGGERS:
+        if name != RELAY_LOGGER:
             record.msg = f"upstream_library_log level={record.levelname} logger={name}"
             record.args = None
             record.exc_info = None

@@ -10,6 +10,7 @@ guard does not govern.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -637,6 +638,42 @@ async def test_no_failure_leaks_the_token_or_upstream_bytes(
         assert _SENTINEL not in text
     # A bounded, fixed vocabulary — never raw SDK text.
     assert all("input_value" not in t and "<html>" not in t for t in texts)
+
+
+async def _malformed_notification_script(request: httpx2.Request) -> httpx2.Response:
+    """A valid SSE reply preceded by a notification the SDK's session rejects."""
+    call = json.loads(await request.aread())
+    messages: list[dict[str, Any]] = [
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {"progressToken": 1, "progress": f"{_SENTINEL}{_TOKEN}"},
+        },
+        {"jsonrpc": "2.0", "id": call["id"], "result": {"tools": []}},
+    ]
+    return httpx2.Response(
+        200,
+        headers={"content-type": "text/event-stream"},
+        content="".join(
+            f"event: message\ndata: {json.dumps(message)}\n\n" for message in messages
+        ).encode(),
+        request=request,
+    )
+
+
+async def test_a_malformed_notification_leaks_nothing_through_the_client_logger(
+    capsys: pytest.CaptureFixture[str], relay_logging: Callable[[], None]
+) -> None:
+    """The SDK's client session logs as ``client``, outside the ``mcp`` tree."""
+    relay_logging()
+    async with _upstream() as transport, _relay(transport, token=_TOKEN) as client:
+        transport.script = _malformed_notification_script
+        await client.list_tools()
+    err = capsys.readouterr().err
+    assert "upstream_library_log level=WARNING logger=client" in err
+    assert _SENTINEL not in err
+    assert _TOKEN not in err
+    assert "Traceback" not in err
 
 
 async def test_the_startup_probe_leaks_nothing_either(

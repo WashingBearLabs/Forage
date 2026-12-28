@@ -96,7 +96,7 @@ crash reads as a false regression.
 
 **56 `test_*.py` modules** under `tests/`, flat, one per subject — 60 Python files in all
 once `conftest.py`, `fakes.py`, `corpus_stage2.py` and `__init__.py` are counted — plus
-`golden/`, `fixtures/` and `corpus/`. **8286 tests collected** on 2026-12-27 (`epic-forage-mcp-surface`, contract 1.10.0: 7859 -> 8286; `epic-forage-policy-core`, PR #64: 7324 -> 7859; PR #61 pre-merge findings fixes: 7308 -> 7324; transport-rollout: 6921 -> 7308; the whole of `epic-forage-tls-impersonation`, all four specs; before that `epic-forage-browser-egress-spike`, PR #57: 6248 -> 6921, the spike suite under `tests/spike_browser_egress/` with the `spike` group synced; on 2026-12-01 `epic-forage-web-fidelity`, PR #55: 5879 -> 6248; on 2026-11-11 `config-overlay`: 5800 -> 5879; earlier the same day `extract-route-env`, contract 1.6.0: 5766 -> 5800; on 2026-10-11 `epic-forage-inference-backends` and v1.4.0: 5557 -> 5766; before that `release-1-3-0` US-005, `epic-forage-structural-hardening`: 4860 -> 5389; before that, the 86M default split the shipped-envelope test into the 86M and 22M cases; the `/retrieve` bounded-decoder fix added nine before it; before that
+`golden/`, `fixtures/` and `corpus/`. **8287 tests collected** on 2026-12-27 (`epic-forage-mcp-surface`, contract 1.10.0: 7859 -> 8287; `epic-forage-policy-core`, PR #64: 7324 -> 7859; PR #61 pre-merge findings fixes: 7308 -> 7324; transport-rollout: 6921 -> 7308; the whole of `epic-forage-tls-impersonation`, all four specs; before that `epic-forage-browser-egress-spike`, PR #57: 6248 -> 6921, the spike suite under `tests/spike_browser_egress/` with the `spike` group synced; on 2026-12-01 `epic-forage-web-fidelity`, PR #55: 5879 -> 6248; on 2026-11-11 `config-overlay`: 5800 -> 5879; earlier the same day `extract-route-env`, contract 1.6.0: 5766 -> 5800; on 2026-10-11 `epic-forage-inference-backends` and v1.4.0: 5557 -> 5766; before that `release-1-3-0` US-005, `epic-forage-structural-hardening`: 4860 -> 5389; before that, the 86M default split the shipped-envelope test into the 86M and 22M cases; the `/retrieve` bounded-decoder fix added nine before it; before that
 4850, after the epic-wide validation fixes for `forage-injection-corpus`; `uv run pytest --collect-only -q`).
 Every per-module row below is remeasured
 from collection, not incremented from a previous story's count; their sum
@@ -179,7 +179,7 @@ the story implementer did not run it.
 | `tests/test_mcp_metrics.py` | 10 | The `/metrics` `mcp` section: closed keys, zeroed while the gate is closed |
 | `tests/test_mcp_docs.py` | 4 | MCP operator docs tied to code (env names, relay command, status codes) |
 | `tests/test_mcp_relay.py` | 28 | The stdio relay `mcp_relay.py` against a real `/mcp` |
-| `tests/test_mcp_relay_auth.py` | 87 | Relay token handling: env only, never argv, never printed |
+| `tests/test_mcp_relay_auth.py` | 88 | Relay token handling: env only, never argv, never printed |
 | `tests/test_mcp_relay_stdout.py` | 1 | Relay stdout carries protocol messages only |
 | `tests/test_contract_smoke_mcp.py` | 20 | `contract_smoke --expect-mcp` and `--expect-relay-output`: anchored tools, drift messages, closed-by-default probe |
 | `tests/test_contract_schema.py` | 17 | Six-model frozen golden; retained 1.2.0 pair and frozen 1.3.0 exact-additions/announcement sweep for ten golden-visible additions, including all four effective-policy fields; metrics remain under dedicated coverage |
