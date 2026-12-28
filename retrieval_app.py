@@ -2942,6 +2942,83 @@ def promptguard_threshold_is_valid(config: dict[str, Any]) -> bool:
     return 0.0 <= threshold <= 1.0
 
 
+async def perform_retrieve(state: State, body: RetrieveRequest) -> RetrievedContent:
+    """Run one retrieve call: the single path for every surface that serves it.
+
+    Owns domain normalization, policy resolution, metrics and the
+    effective-policy stamp. A ``PipelineError`` is counted here and
+    propagates; mapping it to a status belongs to the caller.
+    """
+    retrieve_metrics: RetrieveMetrics = state.retrieve_metrics
+    retrieve_metrics.requests += 1
+    try:
+        retrieve_settings: RetrieveSettings = state.retrieve_settings
+        budget: int = state.policy_domain_entries_max_bytes
+        # Refuse the entire denylist before canonicalising any caller entry.
+        if domain_list_bytes(body.blocked_domains) > budget:
+            raise PipelineError(
+                error="content_too_large",
+                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
+                request_id=uuid.uuid4().hex,
+            )
+        requested_trusted, trusted_dropped = normalize_domain_entries(
+            body.trusted_domains, denylist=False, budget_bytes=budget
+        )
+        requested_verified, verified_dropped = normalize_domain_entries(
+            body.verified_domains, denylist=False, budget_bytes=budget
+        )
+        blocked_domains, blocked_dropped = normalize_domain_entries(
+            body.blocked_domains, denylist=True, budget_bytes=None
+        )
+        retrieve_metrics.policy_invalid_domain_entry += (
+            trusted_dropped + verified_dropped + blocked_dropped
+        )
+        policy = resolve(
+            state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                trusted_domains=requested_trusted,
+                verified_domains=requested_verified,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="retrieve",
+        )
+        content = await run_retrieve_pipeline(
+            body,
+            cache=state.cache,
+            classifier=state.classifier,
+            config=state.config,
+            sanitizer_revision=_resolved_sanitizer_revision(state),
+            policy=policy,
+            promptguard_settings=state.promptguard_settings,
+            settings=retrieve_settings,
+            retrieve_metrics=retrieve_metrics,
+            classification_semaphore=state.classification_semaphore,
+            extraction_settings=state.extraction_settings,
+            admission=state.retrieve_admission,
+        )
+    except PipelineError as exc:
+        retrieve_metrics.record_error(exc.error)
+        if exc.reason == contract.PROMPTGUARD_BUDGET:
+            retrieve_metrics.promptguard_budget_refusals += 1
+        raise
+    retrieve_metrics.record_content(content)
+    policy_metrics: PolicyMetrics = state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    if content.quarantine_waived:
+        policy_metrics.record_served_flagged("retrieve")
+    return content.model_copy(
+        update={
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
+        }
+    )
+
+
 @app.post(
     "/retrieve",
     response_model=RetrievedContent,
@@ -2972,74 +3049,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
-    retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
-    retrieve_metrics.requests += 1
-    try:
-        retrieve_settings: RetrieveSettings = request.app.state.retrieve_settings
-        budget: int = request.app.state.policy_domain_entries_max_bytes
-        # Refuse the entire denylist before canonicalising any caller entry.
-        if domain_list_bytes(body.blocked_domains) > budget:
-            raise PipelineError(
-                error="content_too_large",
-                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
-                request_id=uuid.uuid4().hex,
-            )
-        requested_trusted, trusted_dropped = normalize_domain_entries(
-            body.trusted_domains, denylist=False, budget_bytes=budget
-        )
-        requested_verified, verified_dropped = normalize_domain_entries(
-            body.verified_domains, denylist=False, budget_bytes=budget
-        )
-        blocked_domains, blocked_dropped = normalize_domain_entries(
-            body.blocked_domains, denylist=True, budget_bytes=None
-        )
-        retrieve_metrics.policy_invalid_domain_entry += (
-            trusted_dropped + verified_dropped + blocked_dropped
-        )
-        policy = resolve(
-            request.app.state.operator_policy,
-            RequestPolicyInputs(
-                fail_closed=body.promptguard_fail_closed,
-                threshold=body.promptguard_threshold,
-                trusted_domains=requested_trusted,
-                verified_domains=requested_verified,
-                blocked_domains=blocked_domains,
-                require_enforcement=body.require_enforcement,
-            ),
-            route="retrieve",
-        )
-        content = await run_retrieve_pipeline(
-            body,
-            cache=request.app.state.cache,
-            classifier=request.app.state.classifier,
-            config=request.app.state.config,
-            sanitizer_revision=_resolved_sanitizer_revision(request.app.state),
-            policy=policy,
-            promptguard_settings=request.app.state.promptguard_settings,
-            settings=retrieve_settings,
-            retrieve_metrics=retrieve_metrics,
-            classification_semaphore=request.app.state.classification_semaphore,
-            extraction_settings=request.app.state.extraction_settings,
-            admission=request.app.state.retrieve_admission,
-        )
-    except PipelineError as exc:
-        retrieve_metrics.record_error(exc.error)
-        if exc.reason == contract.PROMPTGUARD_BUDGET:
-            retrieve_metrics.promptguard_budget_refusals += 1
-        raise
-    retrieve_metrics.record_content(content)
-    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
-    policy_metrics.record_ignored(policy.ignored)
-    if content.quarantine_waived:
-        policy_metrics.record_served_flagged("retrieve")
-    return content.model_copy(
-        update={
-            "effective_promptguard_fail_closed": policy.fail_closed,
-            "effective_promptguard_threshold": policy.threshold,
-            "ignored_policy_inputs": list(policy.ignored),
-            "enforcement": policy.enforcement,
-        }
-    )
+    return await perform_retrieve(request.app.state, body)
 
 
 @app.post(
