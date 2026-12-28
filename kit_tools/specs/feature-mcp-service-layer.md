@@ -119,20 +119,20 @@ existing fake providers, and by the unchanged `/search` route tests.
 - Same openapi rule as US-001: the docstring stays on the route.
 
 **Acceptance Criteria:**
-- [ ] `perform_search(state, body)` exists and `POST /search` is a single call to it
-- [ ] Provider-chain policy, domain normalization, policy resolution, metrics and effective-policy
+- [x] `perform_search(state, body)` exists and `POST /search` is a single call to it
+- [x] Provider-chain policy, domain normalization, policy resolution, metrics and effective-policy
       stamping happen inside `perform_search`, nowhere else
-- [ ] With the pipeline patched to a fixed result, the route's JSON body equals
+- [x] With the pipeline patched to a fixed result, the route's JSON body equals
       `perform_search(...).model_dump(mode="json")` in full, including `flagged_results` under a
       signals-only operator policy (test)
-- [ ] A source check like US-001's asserts `perform_search` calls `resolve` exactly once and the route
+- [x] A source check like US-001's asserts `perform_search` calls `resolve` exactly once and the route
       calls none
-- [ ] A direct-call test shows `search_unavailable` (all providers excluded by request policy) is raised
+- [x] A direct-call test shows `search_unavailable` (all providers excluded by request policy) is raised
       and counted once
-- [ ] `contract/openapi.yaml` is unchanged
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `contract/openapi.yaml` is unchanged
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Lift validation-error redaction into a reusable function
 
