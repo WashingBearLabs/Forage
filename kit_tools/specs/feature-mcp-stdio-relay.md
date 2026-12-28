@@ -246,31 +246,31 @@ refuses or is down.
   without echoing the offending value (argparse otherwise prints e.g. an unknown `--token SECRET`).
 
 **Acceptance Criteria:**
-- [ ] The token is read from the environment only; the parser has no token argument (test)
-- [ ] The relay's token rule matches the server's on a shared table of inputs: blank, short, interior
+- [x] The token is read from the environment only; the parser has no token argument (test)
+- [x] The relay's token rule matches the server's on a shared table of inputs: blank, short, interior
       newline, NUL, non-ASCII, valid (parity test)
-- [ ] A malformed token exits 2 with a fixed message before any request is made. A sentinel token
+- [x] A malformed token exits 2 with a fixed message before any request is made. A sentinel token
       appears in no stderr, log or exception output (test)
-- [ ] With a valid token set, upstream requests carry `Authorization: Bearer …`; with it unset or blank,
+- [x] With a valid token set, upstream requests carry `Authorization: Bearer …`; with it unset or blank,
       none do (test)
-- [ ] Each upstream outcome produces its fixed stderr/MCP-error message: 401, 421, 403, 404, 413, 5xx,
+- [x] Each upstream outcome produces its fixed stderr/MCP-error message: 401, 421, 403, 404, 413, 5xx,
       another status (e.g. 429) and connection refusal. Startup failures exit 2 (tests)
-- [ ] A connection refusal after an earlier 5xx and after an earlier 401 is still reported as "not
+- [x] A connection refusal after an earlier 5xx and after an earlier 401 is still reported as "not
       reachable" (stale-status test)
-- [ ] A read timeout and a mid-response disconnect against a live upstream are reported as "lost or
+- [x] A read timeout and a mid-response disconnect against a live upstream are reported as "lost or
       timed out", not "not reachable"; a malformed 200 body is reported as "upstream error" (tests)
-- [ ] An upstream body carrying a sentinel that makes the SDK raise `MCPError` produces a client-visible
+- [x] An upstream body carrying a sentinel that makes the SDK raise `MCPError` produces a client-visible
       MCP error and stderr with no sentinel, including with an `exc_info` log record emitted (test)
-- [ ] An upstream that returns a malformed body or echoes a sentinel in a response header produces no
+- [x] An upstream that returns a malformed body or echoes a sentinel in a response header produces no
       stderr line containing the sentinel, with the root logger at DEBUG (test)
-- [ ] An unknown argument such as `--token <sentinel>` exits 2 without printing the sentinel (test)
-- [ ] With a valid sentinel token, no captured stderr, log or MCP error text contains it in any of the
+- [x] An unknown argument such as `--token <sentinel>` exits 2 without printing the sentinel (test)
+- [x] With a valid sentinel token, no captured stderr, log or MCP error text contains it in any of the
       failure cases above (test)
-- [ ] `http://` to a non-loopback host with a token logs the WARNING once; `127.0.0.1`, `localhost`
+- [x] `http://` to a non-loopback host with a token logs the WARNING once; `127.0.0.1`, `localhost`
       and `[::1]` do not (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
