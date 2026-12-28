@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import importlib
 import ipaddress
+import json
 import logging
 import re
 from collections.abc import Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel, ValidationError
 from starlette.datastructures import State
+from starlette.types import ASGIApp
 
 from models import RetrievedContent, RetrieveRequest, SearchRequest, SearchResponse
 from pipeline.orchestrator import PipelineError
@@ -339,3 +342,141 @@ def build_mcp_server(
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
     )
+
+
+# -- serving (US-004) ---------------------------------------------------------
+
+#: The path the SDK sub-app serves at. The dispatcher rewrites to it.
+MCP_STREAMABLE_PATH = "/"
+
+#: Content type of every non-error response the sub-app produces.
+JSON_CONTENT_TYPE = "application/json"
+
+#: The closed table of JSON-RPC error texts. The SDK's own message can echo
+#: caller bytes (an unknown method name, a field value), so no SDK text is
+#: ever served; an unknown code gets ``_GENERIC_ERROR_TEXT``.
+ERROR_TEXTS: dict[int, str] = {
+    -32700: "Parse error",
+    -32600: "Invalid request",
+    -32601: "Method not found",
+    -32602: "Invalid params",
+    -32603: "Internal error",
+    -32022: "Unsupported protocol version",
+    -32001: "Request timeout",
+    -32800: "Request cancelled",
+}
+_GENERIC_ERROR_TEXT = "Request failed"
+_UNSUPPORTED_VERSION_CODE = -32022
+_INTERNAL_CODE = -32603
+#: The only shape of a caller-proposed protocol version a -32022 echoes.
+_VERSION_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def fixed_internal_error_body() -> bytes:
+    """The fail-closed JSON-RPC body: ``-32603`` with the fixed text, id null."""
+    return json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": _INTERNAL_CODE, "message": ERROR_TEXTS[_INTERNAL_CODE]},
+        },
+        separators=(",", ":"),
+    ).encode()
+
+
+def _scrub_error(error: object) -> dict[str, Any]:
+    """Rebuild one JSON-RPC ``error`` object from the closed table."""
+    raw = cast(dict[str, Any], error) if isinstance(error, dict) else {}
+    code = raw.get("code")
+    if not isinstance(code, int) or isinstance(code, bool):
+        code = _INTERNAL_CODE
+    scrubbed: dict[str, Any] = {
+        "code": code,
+        "message": ERROR_TEXTS.get(code, _GENERIC_ERROR_TEXT),
+    }
+    if code == _UNSUPPORTED_VERSION_CODE:
+        data = raw.get("data")
+        supported = (
+            cast(dict[str, Any], data).get("supported")
+            if isinstance(data, dict)
+            else None
+        )
+        if isinstance(supported, list):
+            versions = [v for v in cast(list[Any], supported) if isinstance(v, str)]
+            requested = cast(dict[str, Any], data).get("requested")
+            # The SDK client's error-data model requires `requested`; without
+            # it `mode="auto"` falls back to legacy initialize (measured). It is
+            # the caller's echo, so it survives only as a bare `YYYY-MM-DD`
+            # date (no room for caller bytes) and is otherwise the fixed "".
+            if not isinstance(requested, str) or not _VERSION_SHAPE.fullmatch(
+                requested
+            ):
+                requested = ""
+            scrubbed["data"] = {"supported": versions, "requested": requested}
+    return scrubbed
+
+
+def _scrub_message(message: object) -> tuple[object, bool]:
+    """Scrub the top-level ``error`` member only; report whether it changed."""
+    unchanged: object = message
+    if not isinstance(message, dict):
+        return unchanged, False
+    fields = cast(dict[str, Any], message)
+    if "error" not in fields:
+        return unchanged, False
+    return {**fields, "error": _scrub_error(fields["error"])}, True
+
+
+def scrub_response_body(body: bytes) -> bytes:
+    """Return ``body`` with every JSON-RPC ``error`` rebuilt from the fixed table.
+
+    A body with no error member is returned byte-identical. A body that is not
+    valid JSON fails closed to the fixed ``-32603`` error. Only the top-level
+    ``error`` member of each message (or batch entry) is touched, never an
+    ``error`` key inside a result. The JSON-RPC ``id`` is echoed untouched: it
+    is the one caller-supplied value a response carries, bounded by the 4 MiB
+    body cap.
+    """
+    try:
+        parsed: object = json.loads(body)
+    except ValueError:
+        return fixed_internal_error_body()
+    changed = False
+    out: object
+    if isinstance(parsed, list):
+        items: list[object] = []
+        for item in cast(list[object], parsed):
+            new, hit = _scrub_message(item)
+            items.append(new)
+            changed = changed or hit
+        out = items
+    else:
+        out, changed = _scrub_message(parsed)
+    if not changed:
+        return body
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+async def start_mcp_surface(
+    state: State, stack: AsyncExitStack, settings: McpSettings
+) -> ASGIApp:
+    """Build the server and its stateless sub-app, and enter its run context.
+
+    Called once per lifespan entry with the gate open: a session manager's
+    ``run()`` can be entered once per instance, so nothing here is cached. The
+    run context is registered on ``stack`` so the caller closes it on exit.
+    """
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    server = build_mcp_server(state)
+    sub_app = server.streamable_http_app(
+        streamable_http_path=MCP_STREAMABLE_PATH,
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(
+            allowed_hosts=list(settings.allowed_hosts),
+            allowed_origins=list(settings.allowed_origins),
+        ),
+    )
+    await stack.enter_async_context(server.session_manager.run())
+    return sub_app

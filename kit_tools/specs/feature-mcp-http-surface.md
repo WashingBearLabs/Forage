@@ -627,6 +627,25 @@ entry.
   `TOOL_DESCRIPTIONS` values, because the tracked-file scan sees source literals with their quote marks.
   Negative controls reference `STALE_SENTENCES` and never copy a sentence, which the tracked-file guard would catch (attempt 1).
 
+- US-004: the dispatcher (`McpDispatchMiddleware`) and its response scrub (`_scrubbing_send`) live in
+  `retrieval_app.py` beside `BearerAuthMiddleware`, sharing `_is_mcp_path` (built on `_route_path`) so
+  the auth-refusal counter (US-005) can call the same predicate. The pure scrub table and the per-
+  lifespan builder (`start_mcp_surface`) live in `mcp_surface.py`. The no-sub-app 404 is the literal
+  `{"detail": "Not Found"}` FastAPI body (compared with a real unknown route in the tests).
+- US-004 scrub: the non-JSON / non-`application/json` fail-closed body keeps the SDK's HTTP status
+  (421, 403, 413, 405 stay what they are) and replaces only the body with the fixed `-32603` error; a
+  body-less 202/204 passes. The JSON-RPC `id` is echoed back as the protocol requires: it is the one
+  caller-supplied value a response carries, bounded by the 4 MiB body cap (accepted, per round 3).
+- US-004 tests restore `app.state` after each lifespan entry (`restore_app_state`), because a lifespan
+  rewrites it and later files read the lifespan-free defaults.
+- US-004 `-32022` scrub (attempt 2, measured): the SDK client parses the error data with
+  `UnsupportedProtocolVersionErrorData`, whose `requested` field is **required**. Dropping it, as the hint
+  said, makes `_parse_supported` fail and `Client(mode="auto")` falls back to legacy initialize
+  (`2025-11-25`). So the scrub keeps `supported` (the server's list) and keeps `requested` only as a bare
+  `YYYY-MM-DD` date (`[0-9]{4}-[0-9]{2}-[0-9]{2}`, full match). Any other value becomes the fixed `""`.
+  A ten-character date leaves no room for caller bytes. The test patches the client's
+  `LATEST_MODERN_VERSION` to a future date and checks that it still negotiates `2026-07-28`.
+
 ### Scope Adjustments
 
 - 2026-12-27 validation round 1:

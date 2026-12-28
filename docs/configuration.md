@@ -26,6 +26,7 @@ is set, every endpoint but `GET /health` answers 401 without
 | `POST /search` | optional bearer token (off by default) |
 | `POST /retrieve` | optional bearer token (off by default) |
 | `POST /extract` | optional bearer token (off by default); also gated off by default — see `extract_route_enabled` |
+| `POST /mcp` (and `/mcp/`) | optional bearer token (off by default); only with `FORAGE_MCP_ENABLED=1` — otherwise the unknown-route 404 (after the token check, when one is set) |
 
 <!-- boundary-text:start -->
 

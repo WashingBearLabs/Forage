@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
@@ -1931,6 +1931,110 @@ def _route_path(scope: Scope) -> str:
     return path
 
 
+MCP_PREFIX = "/mcp"
+
+
+def _is_mcp_path(scope: Scope) -> bool:
+    """Whether the request is under ``/mcp``, as routing (not the proxy) sees it.
+
+    The one predicate both the dispatcher and the auth-refusal accounting read,
+    so they cannot disagree behind a prefixing proxy.
+    """
+    path = _route_path(scope)
+    return path == MCP_PREFIX or path.startswith(MCP_PREFIX + "/")
+
+
+class McpDispatchMiddleware:
+    """Claim every ``/mcp`` request before routing and serve it exactly.
+
+    Never ``app.mount``: Starlette would 307 ``POST /mcp`` to ``/mcp/`` with a
+    ``Location`` built from the caller's ``Host``, ahead of the SDK's own Host
+    check. A claimed request never reaches the router, so ``redirect_slashes``
+    cannot fire. ``/mcp`` and ``/mcp/`` go to the sub-app on ``app.state``; every
+    other path under the prefix, and every path while no sub-app is installed,
+    gets the unknown-route 404. Runs inside ``BearerAuthMiddleware``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Forward, refuse or pass on."""
+        if scope["type"] != "http" or not _is_mcp_path(scope):
+            await self._app(scope, receive, send)
+            return
+        state: State | None = getattr(scope.get("app"), "state", None)
+        sub_app: ASGIApp | None = getattr(state, "mcp_app", None)
+        if sub_app is None or _route_path(scope) not in (MCP_PREFIX, MCP_PREFIX + "/"):
+            await JSONResponse(
+                status_code=404,
+                content={"detail": "Not Found"},
+            )(scope, receive, send)
+            return
+        forwarded = dict(scope)
+        forwarded["path"] = mcp_surface.MCP_STREAMABLE_PATH
+        forwarded["raw_path"] = mcp_surface.MCP_STREAMABLE_PATH.encode()
+        forwarded["root_path"] = ""
+        await sub_app(cast(Scope, forwarded), receive, _scrubbing_send(send))
+
+
+def _scrubbing_send(send: Send) -> Send:
+    """Buffer the sub-app's response and rebuild its JSON-RPC errors.
+
+    The sub-app runs with ``json_response=True``, so a response is one complete
+    body. A body-less 202/204 passes. Anything else must be ``application/json``
+    holding valid JSON, or it is replaced by the fixed ``-32603`` error with the
+    status kept. ``Content-Length`` is fixed after any rewrite.
+    """
+    start: Message | None = None
+    chunks: list[bytes] = []
+
+    async def wrapper(message: Message) -> None:
+        nonlocal start
+        if message["type"] == "http.response.start":
+            start = message
+            return
+        if message["type"] != "http.response.body" or start is None:
+            await send(message)
+            return
+        chunks.append(message.get("body", b""))
+        if message.get("more_body", False):
+            return
+        body = b"".join(chunks)
+        headers = [
+            (k, v)
+            for k, v in start["headers"]
+            if k.lower() not in (b"content-length", b"content-type")
+        ]
+        content_type = next(
+            (
+                v.split(b";", 1)[0].strip().lower()
+                for k, v in start["headers"]
+                if k.lower() == b"content-type"
+            ),
+            b"",
+        )
+        if not body and start["status"] in (202, 204):
+            out, ctype = body, None
+        elif content_type != mcp_surface.JSON_CONTENT_TYPE.encode():
+            out, ctype = (
+                mcp_surface.fixed_internal_error_body(),
+                mcp_surface.JSON_CONTENT_TYPE,
+            )
+        else:
+            out, ctype = (
+                mcp_surface.scrub_response_body(body),
+                (mcp_surface.JSON_CONTENT_TYPE),
+            )
+        headers.append((b"content-length", str(len(out)).encode()))
+        if ctype is not None:
+            headers.append((b"content-type", ctype.encode()))
+        await send({**start, "headers": headers})
+        await send({"type": "http.response.body", "body": out})
+
+    return wrapper
+
+
 class BearerAuthMiddleware:
     """Require the bearer token on everything but ``/health``, when one is set.
 
@@ -2485,7 +2589,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.model_acquisition = acquisition
     app.state.model_task = asyncio.create_task(acquisition.run())
 
-    yield
+    # The MCP sub-app is built per lifespan entry: a session manager's `run()`
+    # is single-use. The stack closes it on every exit, including a failure
+    # between here and the yield.
+    mcp_stack = AsyncExitStack()
+    app.state.mcp_app = None
+    try:
+        if mcp_settings.enabled:
+            app.state.mcp_app = await mcp_surface.start_mcp_surface(
+                app.state, mcp_stack, mcp_settings
+            )
+        yield
+    finally:
+        app.state.mcp_app = None
+        await mcp_stack.aclose()
 
     # Shutdown. The acquisition loop has no ending of its own short of a loaded
     # classifier, so cancelling it is not tidiness — it is the only thing that
@@ -2593,9 +2710,13 @@ app.state.classification_semaphore = asyncio.Semaphore(
 )
 app.state.cache_metrics = CacheMetrics()
 app.state.cache_signing_active = False
+# `None` means "no sub-app installed": `/mcp` answers the unknown-route 404.
+app.state.mcp_app = None
 # Lifespan-free fallbacks: auth off, no digest.
 app.state.api_token_digest = None
 app.state.auth_required = False
+# Innermost: runs after auth and claims `/mcp` before the router sees it.
+app.add_middleware(McpDispatchMiddleware)
 app.add_middleware(DocumentSizeLimitMiddleware)
 app.add_middleware(ExtractionAdmissionMiddleware)
 # Last added is outermost: authentication runs before the two above.
