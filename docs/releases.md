@@ -36,7 +36,7 @@ next tag carries it. A consumer on `v1.5.0` (contract 1.9.0) takes the 1.10.0 en
   Streamable HTTP to a running Forage; it loads no model and holds no policy. Run it with
   `docker exec -i <container> …` so the token stays in the container environment, never on a command
   line. stdout carries protocol messages only.
-- Operator docs: [`docs/mcp.md`](mcp.md). Sanitizer revision at close: `894ee4c3…` (default model).
+- Operator docs: [`docs/mcp.md`](mcp.md). Sanitizer revision at close: `35fcaf83…` (default model).
 
 
 ## Released versions

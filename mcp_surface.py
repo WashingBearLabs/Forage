@@ -239,7 +239,7 @@ METRIC_TOOL_ERROR_KEYS: tuple[str, ...] = (
 )
 
 #: ``/metrics.mcp.calls`` keys: the tool names, in wire order.
-METRIC_CALL_KEYS: tuple[str, ...] = ("search", "retrieve")
+METRIC_CALL_KEYS: tuple[str, ...] = tuple(TOOL_ROUTES)
 
 #: HTTP status -> ``/metrics.mcp.refusals`` key, for statuses the surface itself
 #: answers. ``auth`` (401) is counted by the bearer middleware instead.
@@ -348,8 +348,12 @@ def build_mcp_server(
             result: BaseModel
             if params.name == "search":
                 result = await perform_search(state, cast(SearchRequest, body))
-            else:
+            elif params.name == "retrieve":
                 result = await perform_retrieve(state, cast(RetrieveRequest, body))
+            else:
+                # A TOOL_ROUTES entry with no branch here: fail as `internal`
+                # rather than route it to some other tool.
+                raise RuntimeError("tool has no dispatch branch")
         except PipelineError as exc:
             count(exc.error)
             return _error_result(
@@ -474,6 +478,8 @@ def scrub_response_body(body: bytes) -> bytes:
     try:
         parsed: object = json.loads(body)
     except ValueError:
+        # A fixed line: the body itself is never logged.
+        logger.warning("mcp_response_replaced — invalid JSON body")
         return fixed_internal_error_body()
     changed = False
     out: object
@@ -491,6 +497,32 @@ def scrub_response_body(body: bytes) -> bytes:
     return json.dumps(out, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+#: The SDK logger that quotes a refused caller ``Host`` / ``Origin`` value.
+TRANSPORT_SECURITY_LOGGER = "mcp.server.transport_security"
+
+
+class TransportSecurityLogFilter(logging.Filter):
+    """Drop the caller's value from the SDK's Host/Origin refusal lines.
+
+    The SDK logs ``Invalid Host header: %r`` with the caller's text; this keeps
+    the fixed part before the colon and discards the arguments, so the service
+    log carries no caller-controlled bytes from a refusal.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = str(record.msg)
+        record.msg = message.split(":", 1)[0]
+        record.args = None
+        return True
+
+
+def install_transport_security_log_filter() -> None:
+    """Attach the filter once to the SDK's transport-security logger."""
+    sdk_logger = logging.getLogger(TRANSPORT_SECURITY_LOGGER)
+    if not any(isinstance(f, TransportSecurityLogFilter) for f in sdk_logger.filters):
+        sdk_logger.addFilter(TransportSecurityLogFilter())
+
+
 async def start_mcp_surface(
     state: State, stack: AsyncExitStack, settings: McpSettings
 ) -> ASGIApp:
@@ -502,6 +534,7 @@ async def start_mcp_surface(
     """
     from mcp.server.transport_security import TransportSecuritySettings
 
+    install_transport_security_log_filter()
     metrics: Any = getattr(state, "mcp_metrics", None)
     server = (
         build_mcp_server(state)

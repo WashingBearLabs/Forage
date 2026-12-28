@@ -163,6 +163,7 @@ from pipeline.fetch_transport import (
 )
 from retrieval_app import (
     API_TOKEN_ENV_VAR,
+    CAPABILITY_MCP,
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
 )
@@ -998,7 +999,7 @@ async def probe_mcp(
     committed = _committed_tools(tools_path, failures)
 
     capabilities = _health_capabilities(health)
-    advertised = None if capabilities is None else capabilities.get("mcp")
+    advertised = None if capabilities is None else capabilities.get(CAPABILITY_MCP)
     if advertised != 1:
         failures.append(
             f"/health capabilities.mcp is {advertised!r}, expected 1 (--expect-mcp)"
@@ -1065,7 +1066,7 @@ async def probe_mcp_closed(
     failures: list[str] = []
     base = base_url.rstrip("/")
     capabilities = _health_capabilities(health)
-    if capabilities is not None and "mcp" in capabilities:
+    if capabilities is not None and CAPABILITY_MCP in capabilities:
         failures.append(
             f"/health capabilities.mcp is {capabilities['mcp']!r} on a container "
             "that should keep MCP closed (--expect-mcp-closed)"

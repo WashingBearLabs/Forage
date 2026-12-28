@@ -3277,3 +3277,18 @@ With `FORAGE_DEVICE=cuda` the value is `e5329cf0…`
 **No sanitization-behaviour change**: docstring text only. The docstring is not in the exported
 document, so `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.
 Hand-checked at this close: rotation count eighty-six, 8286 tests collected, eighteen GOVERNANCE rulings.
+
+### The eighty-seventh rotation: 1.10.0 entry corrected (epic findings pass, finding 2026-12-27-008)
+
+`894ee4c3…` → `35fcaf83…` (`35fcaf83af9807d4793b789ce96ba5f28c2f3ffc77cbfba4558ca438e3890f39`).
+One hashed source moves: `pipeline/contract.py`. The closed `1.10.0` entry described the `/metrics`
+`mcp` section as "(requests, refusals by kind, tool calls and tool errors keyed by the existing
+error-code vocabularies)", but the shipped section has no `requests` counter; it now reads "(tool
+calls by tool name, tool errors by kind, refusals by kind)". 1.10.0 is unreleased, and the publish
+job copies this entry into the Release body, so the correction lands before the tag. No hashed input
+changed. A read-only whole-file reversal of `contract.py` against `HEAD`, run on a copy of the tree,
+is also the all-reverted control and reproduces `894ee4c3…` under default, `config.yaml` and
+`bench/config.yaml`. With `FORAGE_DEVICE=cuda` the value is `1c3ce26c…`
+(`1c3ce26c8e2b50cf790b7129633c0430d84b0cffceb2a2f7842dbd3b90e150ce`; reverted: `e5329cf0…`).
+**No sanitization-behaviour change**: docstring text only, not in the exported document, so
+`contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.

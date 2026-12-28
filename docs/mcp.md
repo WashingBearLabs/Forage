@@ -76,7 +76,8 @@ mcp:
 > **This list is the DNS-rebinding defence.** A hostile web page can make a victim's browser
 > send requests to a name the attacker controls that resolves to your private address; the
 > `Host` check is what refuses them. Add only the names your own clients use. Never add a broad
-> or public name.
+> or public name. The list protects `/mcp` only: the HTTP routes (`/search`, `/retrieve`) have
+> no Host check, so set `FORAGE_API_TOKEN` or keep Forage on a private network to protect them.
 
 ## Token and HTTP clients
 

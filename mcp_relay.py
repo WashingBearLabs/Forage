@@ -35,7 +35,7 @@ import os
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -117,6 +117,21 @@ class LibraryLogFilter(logging.Filter):
         return True
 
 
+def _error_type(error: BaseException) -> str:
+    """The exception's type name only, never its message (invariant 6).
+
+    A group of exactly one is unwrapped, so the name says what actually failed.
+    """
+    current = error
+    while isinstance(current, BaseExceptionGroup):
+        group = cast("BaseExceptionGroup[BaseException]", current)
+        if len(group.exceptions) != 1:
+            break
+        current = group.exceptions[0]
+    name: str = type(cast(BaseException, current)).__name__
+    return name
+
+
 def configure_logging() -> None:
     """Send every log record to stderr through the filter, replacing any handler."""
     handler = logging.StreamHandler(sys.stderr)
@@ -127,6 +142,8 @@ def configure_logging() -> None:
         root.removeHandler(existing)
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
+    # Warnings go through the same filter instead of straight to stderr.
+    logging.captureWarnings(True)
 
 
 # -- arguments -----------------------------------------------------------------
@@ -499,7 +516,7 @@ async def _serve(
     except Exception as error:
         # Fixed text only: an SDK error can embed upstream bytes or the URL.
         if started:
-            print(MSG_RUN_FAILED, file=sys.stderr)
+            print(f"{MSG_RUN_FAILED} ({_error_type(error)})", file=sys.stderr)
             return 1
         try:
             reason = upstream.describe(error)
@@ -574,9 +591,9 @@ def main(
         return anyio.run(
             _serve, args.url, token, transport, scope, protocol_in, protocol_out
         )
-    except Exception:
-        # No ExceptionGroup traceback may reach stderr.
-        print(MSG_RUN_FAILED, file=sys.stderr)
+    except Exception as error:
+        # No ExceptionGroup traceback may reach stderr: the type name only.
+        print(f"{MSG_RUN_FAILED} ({_error_type(error)})", file=sys.stderr)
         return 1
 
 

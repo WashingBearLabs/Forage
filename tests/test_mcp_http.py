@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -287,6 +288,20 @@ async def test_a_bad_host_is_421_and_a_bad_origin_403(
         assert (await _post(client)).status_code == 200
 
 
+async def test_a_refused_host_or_origin_value_never_reaches_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    async with _serving(monkeypatch) as client:
+        await _post(client, headers={"host": "evil-host-sentinel.example"})
+        await _post(client, headers={"origin": "http://evil-origin-sentinel.example"})
+    assert "evil-host-sentinel" not in caplog.text
+    assert "evil-origin-sentinel" not in caplog.text
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Invalid Host header" in messages
+    assert "Invalid Origin header" in messages
+
+
 async def test_the_operator_allowlists_are_applied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -419,10 +434,14 @@ def test_scrub_handles_batches() -> None:
     assert out[1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
-def test_scrub_fails_closed_on_non_json() -> None:
+def test_scrub_fails_closed_on_non_json(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING)
     assert scrub_response_body(b"not json " + _SENTINEL.encode()) == (
         fixed_internal_error_body()
     )
+    assert [r.getMessage() for r in caplog.records] == [
+        "mcp_response_replaced — invalid JSON body"
+    ]
 
 
 async def _run_scrubbed(

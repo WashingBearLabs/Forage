@@ -305,6 +305,9 @@ def write_artifacts() -> list[Path]:
     document = openapi_document()
     contract_text = render_contract(document)
     twin_text = render_twin(document)
+    # Rendered before the first write: without the `mcp` extra this raises,
+    # and nothing on disk has changed yet.
+    mcp_text = render_mcp_tools()
 
     CONTRACT_DIR.mkdir(parents=True, exist_ok=True)
     SELF_TEST_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -313,7 +316,6 @@ def write_artifacts() -> list[Path]:
         render_anchor(contract_text, CONTRACT_PATH.name), encoding="utf-8"
     )
     SELF_TEST_PATH.write_text(twin_text, encoding="utf-8")
-    mcp_text = render_mcp_tools()
     MCP_TOOLS_PATH.write_text(mcp_text, encoding="utf-8")
     MCP_TOOLS_ANCHOR_PATH.write_text(
         render_anchor(mcp_text, MCP_TOOLS_PATH.name), encoding="utf-8"

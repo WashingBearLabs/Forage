@@ -503,7 +503,7 @@ The CI gates are the same four commands developers run, and all of them must go 
 numbers that do not reproduce:
 
 ```bash
-uv sync --extra dev --extra cpu             # once; CI adds --locked
+uv sync --extra dev --extra cpu --extra mcp # once; CI adds --locked
 uv run pytest                   # = the `test` job
 uv run ruff check .             # = half of `lint`
 uv run ruff format --check .    # = the other half of `lint` (fix with: uv run ruff format .)

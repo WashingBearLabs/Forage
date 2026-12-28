@@ -73,7 +73,7 @@ step 4 has a slope to compare with.
    ```bash
    uv lock --upgrade-package curl_cffi
    git diff uv.lock   # check the new curl-cffi version and its wheel hashes
-   uv sync --extra dev --extra cpu --group spike
+   uv sync --extra dev --extra cpu --extra mcp --group spike
    ```
 
 2. **Run the suite.** It includes the version-floor guard and the guard in

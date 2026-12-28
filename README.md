@@ -202,7 +202,7 @@ key, start**, never a mixed-key rolling restart.
 Local development:
 
 ```bash
-uv sync --extra dev --extra cpu --group spike
+uv sync --extra dev --extra cpu --extra mcp --group spike
 uv run pytest
 uv run ruff check .
 ```

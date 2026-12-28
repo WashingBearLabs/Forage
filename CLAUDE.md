@@ -128,7 +128,7 @@ reason. Any new startup or cache code must preserve this.
 
 ```bash
 uv sync --extra dev --extra cpu --extra mcp --group spike  # environment (creates .venv)
-uv run pytest           # hermetic blocking CI gate; 8287 collected, no xfails (count: TESTING_GUIDE.md)
+uv run pytest           # hermetic blocking CI gate; 8290 collected, no xfails (count: TESTING_GUIDE.md)
 uv run ruff check .     # must stay clean — blocking CI gate
 uv run ruff format .    # must stay clean — blocking CI gate
 uv run pyright          # strict, ZERO errors — blocking CI gate
@@ -182,8 +182,8 @@ side must be replayed onto the other, with the Poppy source commit recorded in
 `docs/bootstrap-notes.md`'s pin record.
 
 One thing has diverged deliberately: `derive_sanitizer_revision()`. It rotates whenever a
-hashed source or hashed input moves, and has rotated eighty-six times here; the live value is
-`894ee4c3…` (contract 1.10.0). **Do not assume Poppy↔Forage revision parity** — compare
+hashed source or hashed input moves, and has rotated eighty-seven times here; the live value is
+`35fcaf83…` (contract 1.10.0). **Do not assume Poppy↔Forage revision parity** — compare
 contracts, not revisions.
 
 The full record of every rotation lives in `docs/bootstrap-notes.md` (one heading per

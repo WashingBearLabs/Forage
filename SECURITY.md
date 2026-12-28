@@ -71,7 +71,9 @@ The optional `/mcp` surface (off by default; see [`docs/mcp.md`](docs/mcp.md)) a
 points to the posture:
 
 - **Host and Origin allowlist.** `mcp.allowed_hosts` and `mcp.allowed_origins` are the
-  DNS-rebinding defence and are always on. Adding a broad or public name weakens a guarantee.
+  DNS-rebinding defence for `/mcp` and are always on there. Adding a broad or public name
+  weakens a guarantee. They cover `/mcp` only: `POST /search` and `/retrieve` have no Host
+  check, so `FORAGE_API_TOKEN` or network placement is what protects the HTTP routes.
 - **One shared token.** `FORAGE_API_TOKEN` is the only credential: any MCP client holding it
   can use the whole API, not just the two tools.
 - **No OAuth.** There is no per-client identity, scope or revocation.

@@ -63,7 +63,7 @@ Forage listens on `0.0.0.0:8020` inside the container; the compose fragments pub
 | `promptguard_device` | string or null | `cpu`, `cuda`, `null` | Active device from the classifier's device state; `null` until loaded. `cpu` beside a `cuda` request means a failover (contract 1.5.0). |
 | `promptguard_requested_device` | string | `cpu`, `cuda` | `FORAGE_DEVICE` resolved at start (contract 1.5.0). |
 | `cache_connected` | bool | `true`, `false` | Valkey mode: a live ping via `cache.ping_if_due()`, subject to reconnect backoff. Memory mode: always `true` (the backend is in-process). Not a statement that Valkey is present; read `cache_backend` for that. |
-| `capabilities` | dict | `{"search_sanitization": 1, "brave_api_key": 1, "cache_hmac_key": 1, "extract_route": 1}`, any subset, or `{}` | Presence map, four keys as of contract 1.6.0. `extract_route` (1.6.0) is present when this start resolved the `/extract` release gate open (`FORAGE_EXTRACT_ROUTE_ENABLED`, else `extract_route_enabled`); absent means `POST /extract` answers 404 `route_disabled`. Untouched by break-glass. `search_sanitization` is present when the classifier is loaded **or** when break-glass is armed (`FORAGE_BREAK_GLASS_ADVERTISE_SANITIZATION=1`, alias `POPPY_RETRIEVAL_LEGACY_CAPABILITY=1`, exact string `1`) — break-glass lies only for this key. `brave_api_key` is present when this start resolved a usable `FORAGE_BRAVE_API_KEY` (`brave_key_present()`), independently of whether `brave` is in `search_providers`. `cache_hmac_key` is present only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` and selected Valkey, independently of connectivity; absent in memory mode. Both credential-presence keys are untouched by break-glass and disclose no value or entropy guarantee. |
+| `capabilities` | dict | `{"search_sanitization": 1, "brave_api_key": 1, "cache_hmac_key": 1, "extract_route": 1, "mcp": 1}`, any subset, or `{}` | Presence map, five keys as of contract 1.10.0. `mcp` (1.10.0) is present only when this start resolved the MCP release gate open (`FORAGE_MCP_ENABLED`, else `config.yaml` `mcp.enabled`); absent means `/mcp` answers 404. `extract_route` (1.6.0) is present when this start resolved the `/extract` release gate open (`FORAGE_EXTRACT_ROUTE_ENABLED`, else `extract_route_enabled`); absent means `POST /extract` answers 404 `route_disabled`. Untouched by break-glass. `search_sanitization` is present when the classifier is loaded **or** when break-glass is armed (`FORAGE_BREAK_GLASS_ADVERTISE_SANITIZATION=1`, alias `POPPY_RETRIEVAL_LEGACY_CAPABILITY=1`, exact string `1`) — break-glass lies only for this key. `brave_api_key` is present when this start resolved a usable `FORAGE_BRAVE_API_KEY` (`brave_key_present()`), independently of whether `brave` is in `search_providers`. `cache_hmac_key` is present only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` and selected Valkey, independently of connectivity; absent in memory mode. Both credential-presence keys are untouched by break-glass and disclose no value or entropy guarantee. |
 | `sanitizer_revision` | string | 64-hex sha256 | `derive_sanitizer_revision(config)`: hash of eight `pipeline/*.py` sources, root `url_validator.py`, selected `model_id@revision`, `idna@version`, plus `promptguard_threshold` plus the two contiguity values (`promptguard_contiguity_windows` then `promptguard_contiguity_threshold`). Even disabled defaults enter the hash. The literal `unknown` appears only when no lifespan ran (test transports). |
 | `contract_version` | string | `1.3.0` | `pipeline.contract.CONTRACT_VERSION`; identical to `/metrics.contract_version` and `/openapi.json` `info.version`. |
 | `cache_backend` | string | `valkey`, `memory` | Decided once at start: `VALKEY_URL` fully unset gives `memory`; set to anything else, including the empty string, gives `valkey`. |
@@ -84,7 +84,7 @@ Schema-style listing (field set and value domains as confirmed in `retrieval_app
   "promptguard_device": "cpu" | "cuda" | null,
   "promptguard_requested_device": "cpu" | "cuda",
   "cache_connected":    true | false,
-  "capabilities":       {"search_sanitization": 1, "brave_api_key": 1, "cache_hmac_key": 1, "extract_route": 1} | {} | ...,
+  "capabilities":       {"search_sanitization": 1, "brave_api_key": 1, "cache_hmac_key": 1, "extract_route": 1, "mcp": 1} | {} | ...,
   "sanitizer_revision": "<64-hex sha256>",
   "contract_version":   "1.3.0",
   "cache_backend":      "valkey" | "memory",
@@ -303,6 +303,16 @@ Backed by `model_fetcher.ModelMetrics`.
 | `oom_refusals` | counter | Each classification refused after GPU out-of-memory under `FORAGE_DEVICE_FALLBACK=refuse`. `0` without a snapshot. | The GPU is out of memory and the service will not fall back; `/health` reports `promptguard_device_oom`. |
 | `effective_batch_size` | gauge, nullable | Windows per GPU forward pass right now. `null` on the `cpu` device or without a snapshot. | A value below the configured batch size means OOM reductions took effect. |
 
+### `mcp`
+
+Backed by `retrieval_app.McpMetrics` (contract 1.10.0). Always present; every counter stays at zero while the `/mcp` gate is closed. Every key is fixed; none is derived from anything a caller sends. See `docs/mcp.md`.
+
+| Counter | Kind | Increments when | A rising value means |
+|---------|------|-----------------|----------------------|
+| `calls.search`, `calls.retrieve` | counter | A `tools/call` naming that tool reaches dispatch, whether it ends in success or `isError`. | MCP clients are using the surface. |
+| `tool_errors.<kind>` | counter | A tool call ends `isError`. Kinds: `invalid_arguments` (arguments failed the mirrored route's request model), `unknown_tool`, `internal` (an unexpected failure, or a pipeline error code not listed), and one per pipeline error code: `blocked_domain`, `busy`, `content_too_large`, `extraction_failed`, `fetch_error`, `fetch_timeout`, `invalid_url`, `private_ip`, `search_unavailable`, `searxng_error`, `searxng_unavailable`. | Read it like the matching `/search` or `/retrieve` error counter. A rising `invalid_arguments` or `unknown_tool` means a client is calling with a stale tool schema (compare against `contract/mcp-tools.json`); a rising `internal` deserves a log read. |
+| `refusals.<kind>` | counter | A request under `/mcp` is refused before a tool runs, counted once under the first check that refused it. Kinds: `auth` (401), `too_large` (413), `bad_request` (400), `host` (421), `origin` (403), `method_not_allowed` (405), `not_acceptable` (406), `not_found` (404). | `host` or `origin` rising: a client is reaching `/mcp` under a name or page origin not in the allowlist (misconfiguration or a DNS-rebinding attempt). `auth` rising: a client without the token. |
+
 ### Reading `promptguard_loaded: false`
 
 `/health` says the classifier is not loaded; `/metrics.model` says why it is not loaded *yet*:
@@ -428,6 +438,12 @@ Reason and outcome codes that appear after `reason=`:
 - Verifier (`REASON_*`): `manifest_missing`, `manifest_unreadable`, `manifest_empty`, `manifest_unparseable`, `manifest_invalid`, `manifest_disallowed_format`, `snapshot_missing`, `file_missing`, `file_extra`, `disallowed_format`, `size_mismatch`, `hash_mismatch`, `unreadable_file`, `symlink_escape`, `disallowed_entry`.
 
 A token-less container logs `weights_fetch_skipped`, `weights_mirror_skipped`, `weights_unavailable ... huggingface=skipped_no_token, mirror=skipped_no_token`, then `weights_retry_scheduled`, and repeats roughly every ten minutes forever. That is by design (supported degraded mode), not a fault.
+
+**MCP (`/mcp`, contract 1.10.0)** — fixed WARNING lines; no request body, header value, token or exception message is ever logged:
+
+- `mcp_tool_internal_error — <ExceptionType>` (`mcp_surface`): a tool failed unexpectedly; the call ends `isError` and counts under `/metrics.mcp.tool_errors.internal`.
+- `mcp_response_replaced — invalid JSON body` (`mcp_surface`) and `mcp_response_replaced — non-JSON content type, status <code>` (`retrieval_app`): the response scrub could not read an SDK response and served the fixed `-32603` body instead (fail closed).
+- `Invalid Host header` / `Invalid Origin header` (`mcp.server.transport_security`, the SDK): a Host/Origin refusal, with the caller's value stripped by `mcp_surface.TransportSecurityLogFilter`.
 
 ### Per-request lines on a degraded container
 

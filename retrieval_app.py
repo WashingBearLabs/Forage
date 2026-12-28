@@ -2168,6 +2168,11 @@ def _scrubbing_send(send: Send) -> Send:
         if not body and start["status"] in (202, 204):
             out, ctype = body, None
         elif content_type != mcp_surface.JSON_CONTENT_TYPE.encode():
+            # Status only: no body or header bytes reach the log.
+            logger.warning(
+                "mcp_response_replaced — non-JSON content type, status %d",
+                start["status"],
+            )
             out, ctype = (
                 mcp_surface.fixed_internal_error_body(),
                 mcp_surface.JSON_CONTENT_TYPE,

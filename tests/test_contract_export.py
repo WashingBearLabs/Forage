@@ -600,3 +600,29 @@ class TestTheMcpToolsArtifact:
             check=False,
         )
         assert result.returncode == 0, result.stderr
+
+
+def test_a_failed_tool_render_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without the `mcp` extra the export stops before touching any file."""
+    import scripts.export_contract as export_contract
+
+    names = (
+        "CONTRACT_PATH",
+        "ANCHOR_PATH",
+        "SELF_TEST_PATH",
+        "MCP_TOOLS_PATH",
+        "MCP_TOOLS_ANCHOR_PATH",
+    )
+    for name in names:
+        monkeypatch.setattr(export_contract, name, tmp_path / name)
+    monkeypatch.setattr(export_contract, "CONTRACT_DIR", tmp_path)
+
+    def no_extra() -> str:
+        raise ContractExportError("no mcp extra")
+
+    monkeypatch.setattr(export_contract, "render_mcp_tools", no_extra)
+    with pytest.raises(ContractExportError):
+        export_contract.write_artifacts()
+    assert list(tmp_path.iterdir()) == []

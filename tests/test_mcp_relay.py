@@ -363,3 +363,13 @@ def test_a_bad_argument_exits_2_without_echoing_it() -> None:
         assert done.stdout == ""
         assert _SENTINEL not in done.stderr
         assert "usage:" in done.stderr
+
+
+def test_a_run_failure_names_the_error_type_and_never_its_message() -> None:
+    from mcp_relay import _error_type
+
+    assert _error_type(ValueError("SENTINEL")) == "ValueError"
+    group = ExceptionGroup("outer", [ExceptionGroup("inner", [OSError("SENTINEL")])])
+    assert _error_type(group) == "OSError"
+    pair = ExceptionGroup("two", [OSError("a"), ValueError("b")])
+    assert _error_type(pair) == "ExceptionGroup"

@@ -50,7 +50,7 @@ listed below exists, and nothing is listed that doesn't.
 **For the outside view (what a third party sees):**
 21. **`../README.md`** — framing, deployment posture, licensing
 22. **`../docs/configuration.md`** — the complete env + `config.yaml` reference
-23. **`../contract/GOVERNANCE.md`** — the contract bump policy and the seventeen rulings
+23. **`../contract/GOVERNANCE.md`** — the contract bump policy and the eighteen rulings
 
 **For project status and planned work:**
 24. **`specs/epic-forage-hardening.md`** — completed at v1.2.1 on 2026-09-23;
@@ -76,8 +76,8 @@ listed below exists, and nothing is listed that doesn't.
       `v1.5.0` / contract `1.9.0` (carries 1.6.0–1.8.0) is published (2026-12-27) and verified
       Read the hardening archived handoff before consumer or corpus work
 - [ ] Scan `docs/GOTCHAS.md`
-- [ ] Confirm the environment: `uv sync --extra dev --extra cpu --group spike && uv run pytest` (expect ALL green, zero
-      failures — the current count lives in `testing/TESTING_GUIDE.md`; 8287 collected
+- [ ] Confirm the environment: `uv sync --extra dev --extra cpu --extra mcp --group spike && uv run pytest` (expect ALL green, zero
+      failures — the current count lives in `testing/TESTING_GUIDE.md`; 8290 collected
       on 2026-11-12, with no expected failures)
 
 **Flag anything that looks like:**

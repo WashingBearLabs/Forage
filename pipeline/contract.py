@@ -329,8 +329,8 @@ MINOR when fields are only added.
   (value 1), present only when this start resolved the MCP release gate open
   (``FORAGE_MCP_ENABLED``, else ``config.yaml``'s ``mcp.enabled``) and absent
   otherwise. ``GET /metrics`` gains an ``mcp`` section of closed-key counters
-  (requests, refusals by kind, tool calls and tool errors keyed by the existing
-  error-code vocabularies), always present and zeroed while the gate is closed.
+  (tool calls by tool name, tool errors by kind, refusals by kind), always
+  present and zeroed while the gate is closed.
   ``POST /mcp`` (Streamable HTTP, tools ``search`` and ``retrieve``) is served by
   a dispatcher middleware, not a registered route, so it never appears in
   ``openapi.yaml``; the tool schemas are governed by this same version (ruling

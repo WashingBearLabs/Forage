@@ -873,7 +873,7 @@ the token is not a secret store and is passed at runtime, never in the image bui
 
 ### (q) The MCP surface is MINOR: a capability key, a metrics section and a gated endpoint outside the OpenAPI document
 
-**Source:** `kit_tools/specs/feature-mcp-http-surface.md`, US-004, US-005 and US-006;
+**Source:** `kit_tools/specs/archive/feature-mcp-http-surface.md`, US-004, US-005 and US-006;
 `mcp_surface.py`; `tests/test_mcp_metrics.py`; precedent (b) and (p).
 
 **Ruling:** serving MCP tools at `/mcp` is **MINOR**. It adds a new optional
@@ -904,8 +904,11 @@ key and the section observes no change.
   `/extract`'s documented 413 is unreachable (ruling (a2)). The difference is a property of
   the transport, not a contract promise on the tools.
 - **`isError` structured content is not the success `outputSchema`.** A tool error carries
-  `isError: true` and a closed error body drawn from the route's error-code vocabulary; a
-  client must branch on `isError` before validating against the tool's `outputSchema`.
+  `isError: true` and one of three shapes: a pipeline error carries `structuredContent`
+  `{error, reason, request_id}` with `error` drawn from the route's error-code vocabulary;
+  invalid arguments carry `{detail: [...]}` (the route's redacted validation errors); an
+  unknown tool or an internal error carries text only, with no `structuredContent`. A client
+  must branch on `isError` before validating against the tool's `outputSchema`.
 
 **Window:** none: nothing is removed or tightened for an existing consumer, and the surface
 is off by default.
