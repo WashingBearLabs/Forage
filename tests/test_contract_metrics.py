@@ -1568,3 +1568,26 @@ async def test_model_device_fields_are_null_on_cpu_and_zero_without_a_snapshot(
     assert section["oom_batch_reductions"] == 0
     assert section["oom_refusals"] == 0
     assert section["effective_batch_size"] is None
+
+
+def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint() -> (
+    None
+):
+    """Contract 1.10.0 is held open and names the capability key and metrics section.
+
+    ``/mcp`` is served by the dispatcher middleware, not a registered route,
+    so it must never appear in the frozen OpenAPI document.
+    """
+    from pipeline.contract import CONTRACT_VERSION
+    from retrieval_app import app as fastapi_app
+
+    assert CONTRACT_VERSION == "1.10.0"
+    entry = _slice_entry(
+        (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.10.0"
+    )
+    assert "capabilities" in entry and "``mcp``" in entry
+    assert "``GET /metrics`` gains an ``mcp`` section" in entry
+    paths = fastapi_app.openapi()["paths"]
+    assert not [path for path in paths if path.startswith("/mcp")]
+    frozen = yaml.safe_load((_REPO_ROOT / "contract" / "openapi.yaml").read_text())
+    assert not [path for path in frozen["paths"] if path.startswith("/mcp")]

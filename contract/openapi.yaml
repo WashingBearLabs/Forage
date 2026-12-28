@@ -502,8 +502,8 @@ components:
             type: integer
           description: 'Capabilities this deployment advertises, as a presence map: a key
             is present with the value 1 when the capability is available and absent otherwise.
-            Four keys are defined in contract 1.6.0. ''search_sanitization'' (contract 1.1.0)
-            is a runtime claim, present when PromptGuard is loaded — or when the break-glass
+            Five keys are defined as of contract 1.10.0. ''search_sanitization'' (contract
+            1.1.0) is a runtime claim, present when PromptGuard is loaded — or when the break-glass
             override is armed; see docs/configuration.md, which only ever forces this key.
             ''brave_api_key'' (contract 1.2.0) is an environment fact, present when this start
             resolved a usable FORAGE_BRAVE_API_KEY, independently of whether ''brave'' actually
@@ -514,8 +514,11 @@ components:
             ''extract_route'' (contract 1.6.0) is present when this start resolved POST /extract''s
             release gate open — FORAGE_EXTRACT_ROUTE_ENABLED, else config.yaml''s extract_route_enabled
             — and absent when the route answers 404 ''route_disabled''; untouched by the break-glass
-            override. Deliberately a dict rather than an enum: a consumer reads the keys it
-            knows and ignores the rest, so a future capability is an additive-safe MINOR change.'
+            override. ''mcp'' (contract 1.10.0) is present when this start resolved the MCP
+            surface''s release gate open — FORAGE_MCP_ENABLED, else config.yaml''s mcp.enabled
+            — and absent when ''/mcp'' is not served; untouched by the break-glass override.
+            Deliberately a dict rather than an enum: a consumer reads the keys it knows and
+            ignores the rest, so a future capability is an additive-safe MINOR change.'
           title: Capabilities
           type: object
         contract_version:
@@ -2160,7 +2163,7 @@ info:
     it is known to miss, and a `healthy` Forage is not a promise that the content it returned
     is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.9.0
+  version: 1.10.0
 openapi: 3.1.0
 paths:
   /extract:

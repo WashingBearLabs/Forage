@@ -26,7 +26,7 @@ response, and does every name it already knows still mean what it meant?
 | Schema fixtures | `tests/golden/contract_X_Y_Z.json` | by hand, one per contract version |
 | What the running service serves | `/openapi.json` `info.version`, `/health`'s `contract_version` | from `CONTRACT_VERSION` at import |
 
-The current contract version is **1.9.0**. *(That sentence is checked against
+The current contract version is **1.10.0**. *(That sentence is checked against
 `pipeline/contract.py` by `tests/test_governance_docs.py`; a bump that leaves it stale is
 a red test, not a stale doc.)*
 
@@ -74,16 +74,18 @@ carries 1.6.0, 1.7.0 and 1.8.0 too (none was published separately). Before it, i
 carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10). Before that,
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
-**No compatibility window is open.** A process built from this tree reports `1.9.0` on
+**No compatibility window is open.** A process built from this tree reports `1.10.0` on
 `/health` (four unpublished MINORs: `1.6.0`, `extract-route-env`, where `/extract`'s 404 gains
 `error: route_disabled` and `/health` capabilities gains `extract_route`; and `1.7.0`,
 `fetch-outcome`, where `RetrievedContent` gains `upstream_status` and `challenge_signals`; and
 `1.8.0`, `fetch-transport-surface`, where `/health` gains `fetch_transport` and
 `fetch_impersonation_version`; and `1.9.0`, `policy-core`, where `RetrievedContent`
 gains `ignored_policy_inputs` and request trust lists stop granting tiers (ruling (n));
+and `1.10.0`, `mcp-surface` (held open), where `/health` capabilities gains `mcp` and
+`/metrics` gains an `mcp` section (ruling (q));
 `contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
-`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json` and `contract_1_9_0.json`).
-Image `v1.0.0` serving contract `1.9.0` is not a mapping that exists; the example above stays the one that shows
+`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json`, `contract_1_9_0.json` and `contract_1_10_0.json`).
+Image `v1.0.0` serving contract `1.10.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
 
 **1.7.0 classification (`fetch-outcome`): MINOR, no new ruling.** `RetrievedContent` gains two
@@ -208,9 +210,9 @@ An urgent fix does not get to skip the rules; it gets a faster lane through them
 
 ## Recorded rulings
 
-Seventeen rulings — five from `feature-forage-contract`, eight from
+Eighteen rulings — five from `feature-forage-contract`, eight from
 `epic-forage-hardening`, one from `forage-structural-hardening`, three from
-`forage-policy-core` — kept here so the next change re-reads them instead of
+`forage-policy-core`, one from `forage-mcp-surface` — kept here so the next change re-reads them instead of
 re-litigating them. Each cites its source.
 
 ### (a) The documentation pass does not bump the contract
@@ -861,3 +863,41 @@ opt-in. The owner waiver of 2026-12-25 covers the epic.
 **Release-body announcement required:** `auth_required` on `/health`; the 401 on the
 guarded routes (and `/metrics`) that is only emitted when `FORAGE_API_TOKEN` is set; that
 the token is not a secret store and is passed at runtime, never in the image build.
+
+### (q) The MCP surface is MINOR: a capability key, a metrics section and a gated endpoint outside the OpenAPI document
+
+**Source:** `kit_tools/specs/feature-mcp-http-surface.md`, US-004, US-005 and US-006;
+`mcp_surface.py`; `tests/test_mcp_metrics.py`; precedent (b) and (p).
+
+**Ruling:** serving MCP tools at `/mcp` is **MINOR**. It adds a new optional
+`/health` capability key (`mcp`), a new `/metrics` section (`mcp`) and a new gated endpoint.
+The endpoint is served by the dispatcher middleware, not a registered route, so it never
+appears in `contract/openapi.yaml`. The default (gate closed, `FORAGE_MCP_ENABLED` unset)
+serves nothing new except the zeroed `mcp` metrics section, so a consumer that ignores the
+key and the section observes no change.
+
+- **Tool schemas are governed artifacts**, versioned by `contract_version`. The drift gate
+  that generates and anchors them lands in spec 3 (`mcp-tool-contract`); until then they are
+  governed by this ruling alone.
+- **A tool's input or output change is classified by the same rules as its mirrored route.**
+  A tool mirrors `POST /retrieve` or `POST /search`, so a field the route would add
+  optionally is MINOR on the tool, and a field the route would remove or retype is MAJOR on
+  the tool. **Removing or renaming a tool is MAJOR.**
+- **An SDK upgrade that changes the served tool JSON without a model change** is classified
+  like a FastAPI bump that moves `openapi.yaml`: the document moved, so the artifact is
+  regenerated and the change is classified by what moved (a rendering-only move is PATCH, no
+  bump, with the regenerated artifact committed).
+- **The 413 difference is recorded.** On `/mcp` a body over the SDK's 4 MiB default is
+  refused with 413 (counted as `too_large`); HTTP `/retrieve` has no body cap, and
+  `/extract`'s documented 413 is unreachable (ruling (a2)). The difference is a property of
+  the transport, not a contract promise on the tools.
+- **`isError` structured content is not the success `outputSchema`.** A tool error carries
+  `isError: true` and a closed error body drawn from the route's error-code vocabulary; a
+  client must branch on `isError` before validating against the tool's `outputSchema`.
+
+**Window:** none: nothing is removed or tightened for an existing consumer, and the surface
+is off by default.
+
+**Release-body announcement required:** `capabilities.mcp` on `/health`; the `mcp` section
+on `/metrics`; that `/mcp` exists only when `FORAGE_MCP_ENABLED=1`, is guarded by Host and
+Origin validation and the bearer token, and is not in `openapi.yaml`.

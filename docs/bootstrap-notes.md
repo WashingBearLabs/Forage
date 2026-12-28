@@ -3248,3 +3248,20 @@ With `FORAGE_DEVICE=cuda` the value is `0e6348f0…`
 (`0e6348f07d6096a255f2a2913806781bed6b723a685ee55b2616f953ac77981c`; reverted: `105fbdaf…`).
 **No sanitization-behaviour change**: docstring text only. The docstring is not in the exported
 document, so `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.
+
+### The eighty-fifth rotation: contract 1.10.0 opens (`mcp-http-surface` US-006)
+
+`d7509b4e…` → `6b8aec59…` (`6b8aec590686dd118797604b1a5c654fe9fef6cab0ad72fbed0a808432257927`).
+One hashed source moves: `pipeline/contract.py` (`CONTRACT_VERSION` `1.9.0` → `1.10.0` and a held
+`1.10.0` entry naming `/health` `capabilities.mcp` and the `/metrics` `mcp` section). No hashed
+input changed (`mcp` in `config.yaml` and `bench/config.yaml` is not a hashed config input). A
+read-only whole-file reversal of `contract.py` against `HEAD`, run on a copy of the tree, is also
+the all-reverted control and reproduces `d7509b4e…` under default, `config.yaml` and
+`bench/config.yaml`. With `FORAGE_DEVICE=cuda` the value is `00d98d9a…`
+(`00d98d9a30bc888e440f364d838948c059a24d336919a78288ddc6279c083d58`; reverted: `0e6348f0…`).
+**No sanitization-behaviour change**: a version string, a docstring entry and a served field
+description (`retrieval_app.py`, not hashed). `contract/openapi.yaml` is regenerated, and
+`tests/golden/contract_1_10_0.json` is added (older goldens untouched); the anchor moves
+`5eeaf723…` → `7dd14dcb…` (`7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1`) across the four quoted copies. GOVERNANCE ruling (q)
+records the classification. Not replayed to Poppy.
+

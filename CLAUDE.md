@@ -79,14 +79,14 @@ is now load-bearing for the two consumers above.
 ### 4. A change to a response shape is a contract change.
 
 The response contract is versioned (`pipeline/contract.py`, `contract_version` currently
-**1.9.0**), and consumers are expected to refuse activation on a major mismatch rather
+**1.10.0**), and consumers are expected to refuse activation on a major mismatch rather
 than guess. Changing any response shape means: bump the version, add a golden fixture
 under `tests/golden/` (older ones are retained, never edited), and note the change for the
 consuming repo.
 
 **The bump policy is written down: [`contract/GOVERNANCE.md`](contract/GOVERNANCE.md).**
 Read it before touching `pipeline/contract.py` or the response models in `models.py`. It
-classifies any change, answers the six standing examples, and records the seventeen rulings
+classifies any change, answers the six standing examples, and records the eighteen rulings
 the contract and hardening epics already made — including the one that is not obvious from the code: the
 `/extract` 413 is documented but unreachable (FastAPI turns it into a 400), documenting it
 carried no bump, and *correcting* it is a MAJOR. `.github/pull_request_template.md` is the
@@ -182,8 +182,8 @@ side must be replayed onto the other, with the Poppy source commit recorded in
 `docs/bootstrap-notes.md`'s pin record.
 
 One thing has diverged deliberately: `derive_sanitizer_revision()`. It rotates whenever a
-hashed source or hashed input moves, and has rotated eighty-four times here; the live value is
-`d7509b4e…` (contract 1.9.0). **Do not assume Poppy↔Forage revision parity** — compare
+hashed source or hashed input moves, and has rotated eighty-five times here; the live value is
+`6b8aec59…` (contract 1.10.0). **Do not assume Poppy↔Forage revision parity** — compare
 contracts, not revisions.
 
 The full record of every rotation lives in `docs/bootstrap-notes.md` (one heading per
