@@ -660,6 +660,8 @@ CAPABILITY_BRAVE_API_KEY = "brave_api_key"
 CAPABILITY_CACHE_HMAC_KEY = "cache_hmac_key"
 # Contract 1.6.0: a consumer reads it once instead of probing POST /extract.
 CAPABILITY_EXTRACT_ROUTE = "extract_route"
+# Contract 1.10.0: present only while the `/mcp` gate is open.
+CAPABILITY_MCP = "mcp"
 
 
 class HealthResponse(BaseModel):
@@ -1296,6 +1298,90 @@ class PolicyMetricsResponse(BaseModel):
     )
 
 
+class McpCallsMetricsResponse(BaseModel):
+    """``mcp.calls``: calls to a known tool, counted at dispatch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    search: int = Field(
+        description="`search` tool calls, whether they ended in success or `isError`."
+    )
+    retrieve: int = Field(
+        description="`retrieve` tool calls, whether they ended in success or `isError`."
+    )
+
+
+class McpToolErrorsMetricsResponse(BaseModel):
+    """``mcp.tool_errors``: tool calls that ended `isError`, by closed kind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invalid_arguments: int = Field(
+        description="Arguments that failed the mirrored route's request model."
+    )
+    unknown_tool: int = Field(description="A call naming no served tool.")
+    internal: int = Field(
+        description=(
+            "An unexpected failure inside a tool, or a pipeline error code "
+            "this section does not list."
+        )
+    )
+    blocked_domain: int = Field(description="Pipeline error `blocked_domain`.")
+    busy: int = Field(description="Pipeline error `busy`.")
+    content_too_large: int = Field(description="Pipeline error `content_too_large`.")
+    extraction_failed: int = Field(description="Pipeline error `extraction_failed`.")
+    fetch_error: int = Field(description="Pipeline error `fetch_error`.")
+    fetch_timeout: int = Field(description="Pipeline error `fetch_timeout`.")
+    invalid_url: int = Field(description="Pipeline error `invalid_url`.")
+    private_ip: int = Field(description="Pipeline error `private_ip`.")
+    search_unavailable: int = Field(description="Pipeline error `search_unavailable`.")
+    searxng_error: int = Field(description="Pipeline error `searxng_error`.")
+    searxng_unavailable: int = Field(
+        description="Pipeline error `searxng_unavailable`."
+    )
+
+
+class McpRefusalsMetricsResponse(BaseModel):
+    """``mcp.refusals``: requests under `/mcp` refused before a tool ran."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: int = Field(description="401 from the bearer token, with the gate open.")
+    too_large: int = Field(description="413: body over the size cap.")
+    bad_request: int = Field(description="400: malformed request.")
+    host: int = Field(description="421: `Host` not in the allowlist.")
+    origin: int = Field(description="403: `Origin` not in the allowlist.")
+    method_not_allowed: int = Field(description="405: method not served.")
+    not_acceptable: int = Field(description="406: `Accept` not satisfiable.")
+    not_found: int = Field(description="404: unknown method or unknown path.")
+
+
+class McpMetricsResponse(BaseModel):
+    """The ``mcp`` section: MCP calls, tool errors and refusals.
+
+    Every key is fixed; none is derived from anything a caller sends. All zero
+    while the `/mcp` gate is closed. Added in contract 1.10.0.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    calls: McpCallsMetricsResponse = Field(
+        description="Calls to a known tool, counted at dispatch, one per tool."
+    )
+    tool_errors: McpToolErrorsMetricsResponse = Field(
+        description=(
+            "Tool calls that ended `isError`, one counter per member of a "
+            "fixed set. An unrecognised pipeline error code counts as `internal`."
+        )
+    )
+    refusals: McpRefusalsMetricsResponse = Field(
+        description=(
+            "Requests under `/mcp` refused before a tool ran, one counter per "
+            "kind, each request under the first check that refused it."
+        )
+    )
+
+
 # ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
@@ -1332,6 +1418,7 @@ class MetricsResponse(BaseModel):
     cache: CacheMetricsResponse
     model: ModelMetricsResponse
     policy: PolicyMetricsResponse
+    mcp: McpMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -1737,6 +1824,37 @@ class PolicyMetrics:
                 self.ignored[token] += 1
 
 
+class McpMetrics:
+    """``mcp`` counters over closed key sets; nothing a caller sends is a key.
+
+    Each recorder drops a key outside its set (a tool error code outside the
+    set lands in ``internal``), so cardinality cannot grow.
+    """
+
+    def __init__(self) -> None:
+        self.calls: dict[str, int] = dict.fromkeys(mcp_surface.METRIC_CALL_KEYS, 0)
+        self.tool_errors: dict[str, int] = dict.fromkeys(
+            mcp_surface.METRIC_TOOL_ERROR_KEYS, 0
+        )
+        self.refusals: dict[str, int] = dict.fromkeys(
+            mcp_surface.METRIC_REFUSAL_KEYS, 0
+        )
+
+    def record_call(self, tool: str) -> None:
+        """Count one call to a known tool; an unknown name is never counted."""
+        if tool in self.calls:
+            self.calls[tool] += 1
+
+    def record_tool_error(self, kind: str) -> None:
+        """Count one tool error; an unrecognised kind lands in ``internal``."""
+        self.tool_errors[kind if kind in self.tool_errors else "internal"] += 1
+
+    def record_refusal(self, kind: str) -> None:
+        """Count one refused request; an unknown kind is never counted."""
+        if kind in self.refusals:
+            self.refusals[kind] += 1
+
+
 class ExtractionAdmissionController:
     """Bound active extraction work and pre-multipart waiting requests."""
 
@@ -1969,13 +2087,43 @@ class McpDispatchMiddleware:
             await JSONResponse(
                 status_code=404,
                 content={"detail": "Not Found"},
-            )(scope, receive, send)
+            )(scope, receive, _counting_send(send, state))
             return
         forwarded = dict(scope)
         forwarded["path"] = mcp_surface.MCP_STREAMABLE_PATH
         forwarded["raw_path"] = mcp_surface.MCP_STREAMABLE_PATH.encode()
         forwarded["root_path"] = ""
-        await sub_app(cast(Scope, forwarded), receive, _scrubbing_send(send))
+        await sub_app(
+            cast(Scope, forwarded),
+            receive,
+            _scrubbing_send(_counting_send(send, state)),
+        )
+
+
+def _mcp_gate_open(state: State | None) -> bool:
+    """Whether this start resolved the ``/mcp`` gate open (false with no verdict)."""
+    settings: mcp_surface.McpSettings | None = getattr(state, "mcp_settings", None)
+    return settings is not None and settings.enabled
+
+
+def _count_mcp_refusal(state: State | None, kind: str) -> None:
+    """Count one refused ``/mcp`` request, only while the gate is open."""
+    metrics: McpMetrics | None = getattr(state, "mcp_metrics", None)
+    if metrics is not None and _mcp_gate_open(state):
+        metrics.record_refusal(kind)
+
+
+def _counting_send(send: Send, state: State | None) -> Send:
+    """Count the refusal kind of the response's status, once per response."""
+
+    async def wrapper(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            kind = mcp_surface.REFUSAL_STATUS_KEYS.get(message["status"])
+            if kind is not None:
+                _count_mcp_refusal(state, kind)
+        await send(message)
+
+    return wrapper
 
 
 def _scrubbing_send(send: Send) -> Send:
@@ -2064,6 +2212,8 @@ class BearerAuthMiddleware:
         ):
             await self._app(scope, receive, send)
             return
+        if _is_mcp_path(scope):
+            _count_mcp_refusal(state, "auth")
         response = JSONResponse(
             status_code=401,
             content=Unauthorized401Response(
@@ -2419,6 +2569,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.search_metrics = SearchMetrics()
     app.state.retrieve_metrics = RetrieveMetrics()
     app.state.policy_metrics = PolicyMetrics()
+    app.state.mcp_metrics = McpMetrics()
     app.state.retrieve_admission = ExtractionAdmissionController.from_retrieve_settings(
         retrieve_settings,
         app.state.retrieve_metrics,
@@ -2686,6 +2837,7 @@ app.state.extraction_admission = ExtractionAdmissionController(
 app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
 app.state.policy_metrics = PolicyMetrics()
+app.state.mcp_metrics = McpMetrics()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.
@@ -2912,6 +3064,8 @@ async def health(request: Request) -> HealthResponse:
         extraction_settings.route_enabled
     ):
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
+    if _mcp_gate_open(request.app.state):
+        capabilities[CAPABILITY_MCP] = 1
 
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state
@@ -2963,6 +3117,7 @@ async def metrics(request: Request) -> dict[str, Any]:
     cache_metrics: CacheMetrics = request.app.state.cache_metrics
     model_metrics: ModelMetrics = request.app.state.model_metrics
     policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    mcp_metrics: McpMetrics = request.app.state.mcp_metrics
     device = _device_snapshot(getattr(request.app.state, "classifier", None))
     return {
         "contract_version": CONTRACT_VERSION,
@@ -3070,6 +3225,13 @@ async def metrics(request: Request) -> dict[str, Any]:
         "policy": {
             "ignored": dict(policy_metrics.ignored),
             "served_flagged": dict(policy_metrics.served_flagged),
+        },
+        # Closed key sets; all zero while the `/mcp` gate is closed
+        # (contract 1.10.0).
+        "mcp": {
+            "calls": dict(mcp_metrics.calls),
+            "tool_errors": dict(mcp_metrics.tool_errors),
+            "refusals": dict(mcp_metrics.refusals),
         },
     }
 

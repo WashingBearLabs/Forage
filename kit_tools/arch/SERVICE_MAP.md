@@ -214,7 +214,7 @@ behaviour is described here from Forage's own docs and tests
   tag, `gh release download v<ver> --pattern 'openapi.yaml*'`, or
   `docker run --rm --entrypoint cat <image> /app/contract/openapi.yaml`); run
   `sha256sum -c openapi.yaml.sha256`; commit both; record the tag. The anchor is
-  currently `9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7`.
+  currently `5eeaf7239345bde54f89474ac48c964a1bf6f86da1dd85db75cd145242def963`.
 - Its client caches `sanitizer_revision` from `/health`, pins the ten `/extract` error
   codes, rejects an `/extract` 422 lacking `sanitizer_revision`, gates web search on
   `capabilities.search_sanitization`, and buckets unknown `omitted_by_reason` /

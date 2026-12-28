@@ -646,6 +646,24 @@ entry.
   A ten-character date leaves no room for caller bytes. The test patches the client's
   `LATEST_MODERN_VERSION` to a future date and checks that it still negotiates `2026-07-28`.
 
+- US-005: `McpMetrics` (`retrieval_app.py`) holds three closed dicts built from `mcp_surface.METRIC_*_KEYS`;
+  `tool_errors` keys are the three kinds plus the sorted union of `contract.RETRIEVE_ERROR_CODES` and
+  `SEARCH_ERROR_CODES`, and any other kind lands in `internal`. `build_mcp_server` gained an `on_call`
+  callback beside `on_tool_error`; `start_mcp_surface` wires both to `state.mcp_metrics`. `auth` is counted
+  in `BearerAuthMiddleware`; the rest by `_counting_send` on the dispatcher, keyed on status via
+  `REFUSAL_STATUS_KEYS`. Both read the gate from `app.state.mcp_settings.enabled`, so nothing is counted
+  while it is closed. `contract/openapi.yaml` was regenerated (the `/metrics` model grew); the version
+  stays 1.9.0 until US-006. `tests/test_contract_metrics.py` now expects `mcp` after `policy`.
+- US-005 (attempt 2): `bench/config.yaml` gained the same `mcp` block as `config.yaml` (US-002 added it
+  only to the shipped config, so `test_benchmark_config_is_full_valid_reference_copy` failed on the key
+  set). `mcp` is not a hashed config input, so `sanitizer_revision` is unchanged.
+- US-005 (attempt 2) deviation: the `/health` `capabilities` field description is **not** updated here.
+  `tests/golden/contract_1_9_0.json` pins `HealthResponse.model_json_schema()`, descriptions included, and
+  is keyed to `CONTRACT_VERSION`, so any description change fails the golden until the 1.10.0 bump writes
+  `contract_1_10_0.json`. US-006 owns that bump and should make the description edit (a fifth key, `'mcp'`
+  (contract 1.10.0), present when the gate resolved open, untouched by the break-glass override). The
+  `mcp` key itself is served now. `/metrics` is pinned by `test_contract_metrics`, not the golden.
+
 ### Scope Adjustments
 
 - 2026-12-27 validation round 1:

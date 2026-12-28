@@ -24,6 +24,7 @@ from starlette.datastructures import State
 from starlette.types import ASGIApp
 
 from models import RetrievedContent, RetrieveRequest, SearchRequest, SearchResponse
+from pipeline import contract
 from pipeline.orchestrator import PipelineError
 
 if TYPE_CHECKING:
@@ -229,6 +230,35 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
 
 TOOL_ERROR_KINDS = ("invalid_arguments", "unknown_tool", "internal")
 
+#: Every ``/metrics.mcp.tool_errors`` key, in wire order: the three kinds above,
+#: then each ``PipelineError`` code ``perform_retrieve`` / ``perform_search`` can
+#: raise, read from the contract's constant sets and never from runtime strings.
+METRIC_TOOL_ERROR_KEYS: tuple[str, ...] = (
+    *TOOL_ERROR_KINDS,
+    *sorted(contract.RETRIEVE_ERROR_CODES | contract.SEARCH_ERROR_CODES),
+)
+
+#: ``/metrics.mcp.calls`` keys: the tool names, in wire order.
+METRIC_CALL_KEYS: tuple[str, ...] = ("search", "retrieve")
+
+#: HTTP status -> ``/metrics.mcp.refusals`` key, for statuses the surface itself
+#: answers. ``auth`` (401) is counted by the bearer middleware instead.
+REFUSAL_STATUS_KEYS: dict[int, str] = {
+    413: "too_large",
+    400: "bad_request",
+    421: "host",
+    403: "origin",
+    405: "method_not_allowed",
+    406: "not_acceptable",
+    404: "not_found",
+}
+
+#: ``/metrics.mcp.refusals`` keys, in wire order.
+METRIC_REFUSAL_KEYS: tuple[str, ...] = (
+    "auth",
+    *REFUSAL_STATUS_KEYS.values(),
+)
+
 _TEXT_UNKNOWN_TOOL = "unknown tool"
 _TEXT_INVALID_ARGUMENTS = "invalid arguments"
 _TEXT_INTERNAL_ERROR = "internal error"
@@ -268,13 +298,15 @@ def build_mcp_server(
     state: State,
     *,
     on_tool_error: Callable[[str], None] | None = None,
+    on_call: Callable[[str], None] | None = None,
 ) -> Server[Any]:
     """Build the low-level MCP ``Server`` that serves ``search`` and ``retrieve``.
 
     ``mcp`` is imported here, never at module level. Listing tools never
     touches ``state``. ``on_tool_error`` receives the closed kind of each
     tool-level error (``invalid_arguments``, ``unknown_tool``, ``internal``, or
-    a pipeline error code) so the caller owns the counters.
+    a pipeline error code) so the caller owns the counters. ``on_call``
+    receives the name of every call to a known tool, at dispatch.
     """
     from mcp import types
     from mcp.server.context import ServerRequestContext
@@ -297,6 +329,8 @@ def build_mcp_server(
             count("unknown_tool")
             return _error_result(_TEXT_UNKNOWN_TOOL)
         route, request_model, _response_model = entry
+        if on_call is not None:
+            on_call(params.name)
         try:
             body = request_model.model_validate(params.arguments or {})
         except ValidationError as exc:
@@ -468,7 +502,16 @@ async def start_mcp_surface(
     """
     from mcp.server.transport_security import TransportSecuritySettings
 
-    server = build_mcp_server(state)
+    metrics: Any = getattr(state, "mcp_metrics", None)
+    server = (
+        build_mcp_server(state)
+        if metrics is None
+        else build_mcp_server(
+            state,
+            on_tool_error=metrics.record_tool_error,
+            on_call=metrics.record_call,
+        )
+    )
     sub_app = server.streamable_http_app(
         streamable_http_path=MCP_STREAMABLE_PATH,
         stateless_http=True,
