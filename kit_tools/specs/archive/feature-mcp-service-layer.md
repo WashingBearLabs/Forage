@@ -1,6 +1,6 @@
 ---
 feature: mcp-service-layer
-status: active
+status: completed
 session_ready: true
 depends_on: []
 vision_ref: "T4.2 — MCP surface: one policy path for HTTP and MCP"
@@ -10,7 +10,8 @@ epic: forage-mcp-surface
 epic_seq: 1
 epic_final: false
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Feature Spec: Shared Search/Retrieve Service Functions
