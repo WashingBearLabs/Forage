@@ -3222,6 +3222,87 @@ async def extract(
             spool.path.unlink(missing_ok=True)
 
 
+async def perform_search(state: State, body: SearchRequest) -> SearchResponse:
+    """Run one search call: the single path for every surface that serves it.
+
+    Owns provider-chain request policy, domain normalization, policy
+    resolution, metrics and the effective-policy stamp. A ``PipelineError``
+    is counted here and propagates; mapping it to a status belongs to the
+    caller.
+    """
+    search_metrics: SearchMetrics = state.search_metrics
+    search_metrics.requests += 1
+    search_targets: SearchTargets = state.search_targets
+    configured_chain = _resolved_search_providers(state)
+    effective_chain, ignored_count = apply_request_policy(configured_chain, body)
+    search_metrics.policy_unknown_provider += ignored_count
+    try:
+        budget: int = state.policy_domain_entries_max_bytes
+        if domain_list_bytes(body.blocked_domains) > budget:
+            raise PipelineError(
+                error="search_unavailable",
+                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
+                request_id=uuid.uuid4().hex,
+            )
+        blocked_domains, blocked_dropped = normalize_domain_entries(
+            body.blocked_domains, denylist=True, budget_bytes=None
+        )
+        search_metrics.policy_invalid_domain_entry += blocked_dropped
+        # `/search` has no trust lists; the operator's do not apply to it.
+        policy = resolve(
+            state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="search",
+        )
+        # The policy 422 is raised inside the same `try` as the pipeline's
+        # own, so one `except` records every `search_unavailable` from the
+        # exception's typed `error` — there is no second, string-literal
+        # recording path to drift from `ErrorCode`.
+        if not effective_chain:
+            raise PipelineError(
+                error="search_unavailable",
+                reason=POLICY_EXCLUDED_ALL_PROVIDERS,
+                request_id=uuid.uuid4().hex,
+            )
+        response = await run_search_pipeline(
+            body,
+            providers=effective_chain,
+            configured_chain=configured_chain,
+            blocked_domains=blocked_domains,
+            config=state.config,
+            classifier=state.classifier,
+            policy=policy,
+            promptguard_settings=state.promptguard_settings,
+            search_metrics=search_metrics,
+            classification_semaphore=state.classification_semaphore,
+            classification_wait_seconds=(
+                state.retrieve_settings.promptguard_wait_seconds
+            ),
+            promptguard_latency_target_ms=search_targets.promptguard_latency_target_ms,
+            first_token_target_ms=search_targets.first_token_target_ms,
+        )
+    except PipelineError as exc:
+        search_metrics.record_error(exc.error)
+        raise
+    search_metrics.record_response(response)
+    policy_metrics: PolicyMetrics = state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    policy_metrics.record_served_flagged("search", response.flagged_results)
+    return response.model_copy(
+        update={
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
+        }
+    )
+
+
 @app.post(
     "/search",
     response_model=SearchResponse,
@@ -3253,74 +3334,4 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
-    search_metrics: SearchMetrics = request.app.state.search_metrics
-    search_metrics.requests += 1
-    search_targets: SearchTargets = request.app.state.search_targets
-    configured_chain = _resolved_search_providers(request.app.state)
-    effective_chain, ignored_count = apply_request_policy(configured_chain, body)
-    search_metrics.policy_unknown_provider += ignored_count
-    try:
-        budget: int = request.app.state.policy_domain_entries_max_bytes
-        if domain_list_bytes(body.blocked_domains) > budget:
-            raise PipelineError(
-                error="search_unavailable",
-                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
-                request_id=uuid.uuid4().hex,
-            )
-        blocked_domains, blocked_dropped = normalize_domain_entries(
-            body.blocked_domains, denylist=True, budget_bytes=None
-        )
-        search_metrics.policy_invalid_domain_entry += blocked_dropped
-        # `/search` has no trust lists; the operator's do not apply to it.
-        policy = resolve(
-            request.app.state.operator_policy,
-            RequestPolicyInputs(
-                fail_closed=body.promptguard_fail_closed,
-                threshold=body.promptguard_threshold,
-                blocked_domains=blocked_domains,
-                require_enforcement=body.require_enforcement,
-            ),
-            route="search",
-        )
-        # The policy 422 is raised inside the same `try` as the pipeline's
-        # own, so one `except` records every `search_unavailable` from the
-        # exception's typed `error` — there is no second, string-literal
-        # recording path to drift from `ErrorCode`.
-        if not effective_chain:
-            raise PipelineError(
-                error="search_unavailable",
-                reason=POLICY_EXCLUDED_ALL_PROVIDERS,
-                request_id=uuid.uuid4().hex,
-            )
-        response = await run_search_pipeline(
-            body,
-            providers=effective_chain,
-            configured_chain=configured_chain,
-            blocked_domains=blocked_domains,
-            config=request.app.state.config,
-            classifier=request.app.state.classifier,
-            policy=policy,
-            promptguard_settings=request.app.state.promptguard_settings,
-            search_metrics=search_metrics,
-            classification_semaphore=request.app.state.classification_semaphore,
-            classification_wait_seconds=(
-                request.app.state.retrieve_settings.promptguard_wait_seconds
-            ),
-            promptguard_latency_target_ms=search_targets.promptguard_latency_target_ms,
-            first_token_target_ms=search_targets.first_token_target_ms,
-        )
-    except PipelineError as exc:
-        search_metrics.record_error(exc.error)
-        raise
-    search_metrics.record_response(response)
-    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
-    policy_metrics.record_ignored(policy.ignored)
-    policy_metrics.record_served_flagged("search", response.flagged_results)
-    return response.model_copy(
-        update={
-            "effective_promptguard_fail_closed": policy.fail_closed,
-            "effective_promptguard_threshold": policy.threshold,
-            "ignored_policy_inputs": list(policy.ignored),
-            "enforcement": policy.enforcement,
-        }
-    )
+    return await perform_search(request.app.state, body)
