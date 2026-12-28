@@ -749,7 +749,8 @@ jobs:
             --base-url "http://127.0.0.1:8020" \
             --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
             --image "${IMAGE_REF}" \
-            --expect-transport impersonate
+            --expect-transport impersonate \
+            --expect-mcp-closed
 
       - name: Transport run - httpx opt-out on the image
         # The default run above boots the shipped `impersonate` path; this one
@@ -778,6 +779,42 @@ jobs:
             --base-url "http://127.0.0.1:8023" \
             --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
             --expect-auth
+
+      - name: MCP run - the image serves exactly the anchored tools behind its controls
+        # The default run above proved `/mcp` is closed with no environment.
+        # This container opens the gate and carries a token, made here and
+        # handed over by bare name: never on an argv, never printed. The boot
+        # WARNING is logged only when MCP is on without a token, so none is
+        # expected and none is grepped. `--expect-mcp` lists the tools through
+        # the SDK, compares them with this tree's committed `mcp-tools.json`,
+        # and sends a foreign-Host probe (421) and a tokenless one (401).
+        run: |
+          set -euo pipefail
+          FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"
+          export FORAGE_API_TOKEN
+          docker run -d --name "${SMOKE_CONTAINER}-mcp" -p 8024:8020 \
+            -e FORAGE_MCP_ENABLED=1 -e FORAGE_API_TOKEN "${IMAGE_REF}"
+          uv run python contract_smoke.py \
+            --base-url "http://127.0.0.1:8024" \
+            --timeout-seconds "${SMOKE_TIMEOUT_SECONDS}" \
+            --expect-mcp
+
+      - name: MCP relay - python -m mcp_relay in the image lists exactly the tools
+        # The docs lead with `docker exec -i ... python -m mcp_relay`, so it is
+        # proven here. The exec'd process inherits the container's own
+        # FORAGE_API_TOKEN; nothing secret is on this step's argv. The sleep
+        # keeps stdin open until the relay has answered tools/list.
+        run: |
+          set -euo pipefail
+          relay_out="$(mktemp)"
+          {
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"0"}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+            sleep 10
+          } | docker exec -i "${SMOKE_CONTAINER}-mcp" \
+            python -m mcp_relay --url http://127.0.0.1:8020/mcp > "${relay_out}"
+          uv run python contract_smoke.py --expect-relay-output "${relay_out}"
 
       - name: Failover run 2 - cuda requested, no GPU, fallback to cpu (default policy)
         # This runner has no GPU, so `FORAGE_DEVICE=cuda` exercises the install
@@ -904,7 +941,7 @@ jobs:
           docker inspect --format '{{json .State}}' "${SMOKE_CONTAINER}" || true
           echo "--- docker logs ${SMOKE_CONTAINER} ---"
           docker logs "${SMOKE_CONTAINER}" 2>&1 || true
-          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token"; do
+          for name in "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token" "${SMOKE_CONTAINER}-mcp"; do
             echo "--- docker logs ${name} ---"
             docker logs "${name}" 2>&1 || true
           done
@@ -913,7 +950,7 @@ jobs:
       - name: Remove the smoke container
         if: always()
         run: |
-          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token"; do
+          for name in "${SMOKE_CONTAINER}" "${SMOKE_CONTAINER}-cuda-cpu" "${SMOKE_CONTAINER}-cuda-refuse" "${SMOKE_CONTAINER}-httpx" "${SMOKE_CONTAINER}-token" "${SMOKE_CONTAINER}-mcp"; do
             docker rm -f "${name}" > /dev/null 2>&1 || true
           done
 

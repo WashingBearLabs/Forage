@@ -137,6 +137,7 @@ test_mapping:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import re
@@ -148,7 +149,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml
 from pydantic import ValidationError
@@ -170,8 +171,12 @@ from scripts.export_contract import (
     CONTRACT_PATH,
     MCP_TOOLS_ANCHOR_PATH,
     MCP_TOOLS_PATH,
+    project_tools,
     render_anchor,
 )
+
+if TYPE_CHECKING:
+    import httpx2
 
 # The model the golden-schema test pins. Bound to a name here so
 # tests/test_contract_smoke.py can assert it is the *same object*, which is
@@ -272,6 +277,28 @@ class CommandResult:
 Fetcher = Callable[[str], HttpResponse]
 Logger = Callable[[str], None]
 Runner = Callable[[Sequence[str]], CommandResult]
+# Builds an httpx2 client carrying the given default headers. `mcp` and
+# `httpx2` are optional-extra dependencies, so the default factory imports
+# httpx2 lazily and only the MCP checks ever call it.
+McpClientFactory = Callable[[dict[str, str]], "httpx2.AsyncClient"]
+
+MCP_PATH = "/mcp"
+# A Host no operator allowlist names: the probe's 421 is the Host check, and
+# nothing else, answering.
+FOREIGN_HOST = "evil.example"
+# Auth runs first and Content-Type before Host (`mcp_surface.py`), so the
+# Host probe carries the token, the JSON content type and a valid body.
+_MCP_PROBE_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/event-stream",
+}
+_MCP_PROBE_BODY: dict[str, Any] = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {},
+}
+_UNKNOWN_ROUTE = "/no-such-route"
 
 
 def http_get(url: str, *, token: str | None = None) -> HttpResponse:
@@ -871,6 +898,245 @@ def _check_image_mcp_tools(
     )
 
 
+def _default_mcp_client(headers: dict[str, str]) -> httpx2.AsyncClient:
+    import httpx2
+
+    return httpx2.AsyncClient(headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _health_capabilities(health: HttpResponse) -> dict[str, object] | None:
+    try:
+        payload: object = json.loads(health.body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    capabilities = cast(dict[str, object], payload).get("capabilities")
+    if not isinstance(capabilities, dict):
+        return None
+    return cast(dict[str, object], capabilities)
+
+
+def _committed_tools(path: Path, failures: list[str]) -> list[dict[str, Any]] | None:
+    try:
+        document: object = json.loads(path.read_text(encoding="utf-8"))
+        tools = cast(dict[str, object], document)["tools"]
+        if not isinstance(tools, list):
+            raise TypeError("tools is not a list")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        failures.append(
+            f"could not read the tools of {path}: {type(exc).__name__}: {exc}"
+        )
+        return None
+    return cast(list[dict[str, Any]], tools)
+
+
+def _tool_names(tools: Sequence[dict[str, Any]]) -> list[str]:
+    return sorted(str(tool.get("name")) for tool in tools)
+
+
+def _describe_tool_drift(
+    served: Sequence[dict[str, Any]],
+    committed: Sequence[dict[str, Any]],
+    tools_path: Path,
+) -> str:
+    """One finding naming exactly how the served tools differ from the anchor.
+
+    Missing and extra tool names first; when the names agree, the tools whose
+    definitions differ. Duplicate names or a reordering fall through to a
+    whole-listing statement so a difference is never reported as "none".
+    """
+    served_by_name = {str(tool.get("name")): tool for tool in served}
+    committed_by_name = {str(tool.get("name")): tool for tool in committed}
+    missing = sorted(committed_by_name.keys() - served_by_name.keys())
+    extra = sorted(served_by_name.keys() - committed_by_name.keys())
+    details: list[str] = []
+    if missing:
+        details.append(f"missing from the served listing: {missing}")
+    if extra:
+        details.append(f"served but not committed: {extra}")
+    if not details:
+        changed = sorted(
+            name
+            for name, tool in served_by_name.items()
+            if tool != committed_by_name[name]
+        )
+        if changed:
+            details.append(f"definitions differ for: {changed}")
+        else:
+            details.append(
+                f"served {_tool_names(served)} vs committed "
+                f"{_tool_names(committed)} (order or duplicates differ)"
+            )
+    return (
+        f"the tools served at {MCP_PATH} differ from the committed "
+        f"{tools_path.name} (--expect-mcp): {'; '.join(details)}; "
+        "the image is not serving the anchored tools"
+    )
+
+
+async def probe_mcp(
+    base_url: str,
+    *,
+    health: HttpResponse,
+    client_factory: McpClientFactory = _default_mcp_client,
+    tools_path: Path = MCP_TOOLS_PATH,
+) -> list[str]:
+    """``--expect-mcp``: the MCP-on image serves exactly the anchored tools.
+
+    Lists the tools through the SDK's high-level client (which negotiates
+    2026-07-28), compares the projection with this tree's committed
+    ``mcp-tools.json``, checks ``/health`` ``capabilities.mcp == 1``, and sends
+    two raw POSTs: a foreign Host with everything else valid (421) and a valid
+    Host with no token (401).
+    """
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    failures: list[str] = []
+    url = f"{base_url.rstrip('/')}{MCP_PATH}"
+    committed = _committed_tools(tools_path, failures)
+
+    capabilities = _health_capabilities(health)
+    advertised = None if capabilities is None else capabilities.get("mcp")
+    if advertised != 1:
+        failures.append(
+            f"/health capabilities.mcp is {advertised!r}, expected 1 (--expect-mcp)"
+        )
+
+    # Read from the environment, never an argument: same rule as --expect-auth.
+    token = os.environ.get(API_TOKEN_ENV_VAR, "").strip(" \t\n")
+    authorization = {"Authorization": f"Bearer {token}"}
+    try:
+        async with client_factory(authorization) as client:
+            transport = streamable_http_client(url, http_client=client)
+            async with Client(transport, mode="auto") as session:
+                listing = await session.list_tools()
+        served = project_tools(listing.tools)
+    except Exception as exc:
+        failures.append(
+            f"listing the tools at {MCP_PATH} failed: {type(exc).__name__}: "
+            f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+        )
+    else:
+        if committed is not None and served != committed:
+            failures.append(_describe_tool_drift(served, committed, tools_path))
+
+    probes: tuple[tuple[str, dict[str, str], dict[str, str], int], ...] = (
+        (
+            "a foreign Host",
+            authorization,
+            {**_MCP_PROBE_HEADERS, "Host": FOREIGN_HOST},
+            421,
+        ),
+        ("no token", {}, dict(_MCP_PROBE_HEADERS), 401),
+    )
+    for label, default_headers, headers, expected in probes:
+        try:
+            async with client_factory(default_headers) as client:
+                response = await client.post(url, headers=headers, json=_MCP_PROBE_BODY)
+        except Exception as exc:
+            failures.append(
+                f"POST {MCP_PATH} with {label} failed: {type(exc).__name__}: "
+                f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+            )
+            continue
+        if response.status_code != expected:
+            failures.append(
+                f"POST {MCP_PATH} with {label} returned HTTP "
+                f"{response.status_code}, expected {expected} (--expect-mcp)"
+            )
+    return failures
+
+
+async def probe_mcp_closed(
+    base_url: str,
+    *,
+    health: HttpResponse,
+    client_factory: McpClientFactory = _default_mcp_client,
+) -> list[str]:
+    """``--expect-mcp-closed``: the default image has no ``/mcp`` at all.
+
+    ``POST /mcp`` must be the unknown-route 404 (status and body identical to a
+    route that does not exist) and ``/health`` must not advertise
+    ``capabilities.mcp``. Passed only on the default run, which starts with no
+    environment; the token run correctly answers an anonymous ``/mcp`` with 401.
+    """
+    failures: list[str] = []
+    base = base_url.rstrip("/")
+    capabilities = _health_capabilities(health)
+    if capabilities is not None and "mcp" in capabilities:
+        failures.append(
+            f"/health capabilities.mcp is {capabilities['mcp']!r} on a container "
+            "that should keep MCP closed (--expect-mcp-closed)"
+        )
+    try:
+        async with client_factory({}) as client:
+            mcp = await client.post(
+                f"{base}{MCP_PATH}", headers=_MCP_PROBE_HEADERS, json=_MCP_PROBE_BODY
+            )
+            unknown = await client.post(
+                f"{base}{_UNKNOWN_ROUTE}",
+                headers=_MCP_PROBE_HEADERS,
+                json=_MCP_PROBE_BODY,
+            )
+    except Exception as exc:
+        failures.append(
+            f"POST {MCP_PATH} failed: {type(exc).__name__}: "
+            f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+        )
+        return failures
+    if mcp.status_code != 404 or mcp.text != unknown.text:
+        failures.append(
+            f"POST {MCP_PATH} returned HTTP {mcp.status_code}, expected the "
+            f"unknown-route 404 (--expect-mcp-closed). Body: "
+            f"{mcp.text[:_BODY_EXCERPT_CHARS]!r}"
+        )
+    return failures
+
+
+def evaluate_relay_output(text: str, *, tools_path: Path = MCP_TOOLS_PATH) -> list[str]:
+    """``--expect-relay-output``: stdout of ``python -m mcp_relay`` is protocol only.
+
+    Every non-blank line must be a JSON-RPC message, and the ``tools/list``
+    response (id 2) must name exactly the committed tools.
+    """
+    failures: list[str] = []
+    expected_tools = _committed_tools(tools_path, failures)
+    if expected_tools is None:
+        return failures
+    listed: list[str] | None = None
+    initialized = False
+    lines = [line for line in text.splitlines() if line.strip()]
+    for number, line in enumerate(lines, start=1):
+        try:
+            message: object = json.loads(line)
+        except json.JSONDecodeError:
+            failures.append(f"relay stdout line {number} is not JSON: {line[:80]!r}")
+            continue
+        if not isinstance(message, dict) or (
+            cast(dict[str, object], message).get("jsonrpc") != "2.0"
+        ):
+            failures.append(f"relay stdout line {number} is not a JSON-RPC message")
+            continue
+        body = cast(dict[str, Any], message)
+        result = body.get("result")
+        if body.get("id") == 1 and isinstance(result, dict):
+            initialized = True
+        if body.get("id") == 2 and isinstance(result, dict):
+            tools = cast(dict[str, Any], result).get("tools")
+            if isinstance(tools, list):
+                listed = _tool_names(cast(list[dict[str, Any]], tools))
+    if not initialized:
+        failures.append("relay stdout has no initialize result (id 1)")
+    if listed != _tool_names(expected_tools):
+        failures.append(
+            f"relay tools/list named {listed!r}, expected "
+            f"{_tool_names(expected_tools)!r}"
+        )
+    return failures
+
+
 def run_smoke(
     base_url: str,
     *,
@@ -879,6 +1145,9 @@ def run_smoke(
     expect_device: str | None = None,
     expect_transport: str | None = None,
     expect_auth: bool = False,
+    expect_mcp: bool = False,
+    expect_mcp_closed: bool = False,
+    mcp_client_factory: McpClientFactory | None = None,
     anchor_path: Path = ANCHOR_PATH,
     mcp_anchor_path: Path = MCP_TOOLS_ANCHOR_PATH,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
@@ -933,6 +1202,25 @@ def run_smoke(
         refused = anonymous_fetch(f"{base_url.rstrip('/')}/metrics")
         log(f"--- GET /metrics without a token -> {refused.status} ---")
         failures.extend(evaluate_unauthenticated(refused))
+
+    if expect_mcp or expect_mcp_closed:
+        factory = mcp_client_factory or _default_mcp_client
+        if expect_mcp:
+            failures.extend(
+                asyncio.run(
+                    probe_mcp(
+                        base_url,
+                        health=health,
+                        client_factory=factory,
+                    )
+                )
+            )
+        if expect_mcp_closed:
+            failures.extend(
+                asyncio.run(
+                    probe_mcp_closed(base_url, health=health, client_factory=factory)
+                )
+            )
 
     if image is not None:
         # The --anchor file is the trust root the image is judged against, so
@@ -1051,6 +1339,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--expect-mcp",
+        action="store_true",
+        help=(
+            "Assert an MCP-on container serves exactly the tools committed in "
+            "contract/mcp-tools.json, advertises /health capabilities.mcp == 1, "
+            "refuses a foreign Host (421) and a missing token (401). Needs the "
+            f"`mcp` extra and {API_TOKEN_ENV_VAR} in the environment."
+        ),
+    )
+    parser.add_argument(
+        "--expect-mcp-closed",
+        action="store_true",
+        help=(
+            "Assert the container keeps MCP closed: POST /mcp is the "
+            "unknown-route 404 and /health has no capabilities.mcp. Pass it only "
+            "on the default (no environment) run."
+        ),
+    )
+    parser.add_argument(
+        "--expect-relay-output",
+        type=Path,
+        default=None,
+        help=(
+            "Check a file holding the stdout of `python -m mcp_relay`: JSON-RPC "
+            "lines only, tools/list naming exactly the committed tools. Runs on "
+            "its own — no service is contacted."
+        ),
+    )
+    parser.add_argument(
         "--anchor",
         type=Path,
         default=ANCHOR_PATH,
@@ -1088,6 +1405,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     anchor_path: Path = args.anchor
     mcp_anchor_path: Path = args.mcp_anchor
     expect_auth: bool = args.expect_auth
+    expect_mcp: bool = args.expect_mcp
+    expect_mcp_closed: bool = args.expect_mcp_closed
+    relay_output: Path | None = args.expect_relay_output
+
+    if relay_output is not None:
+        try:
+            relay_text = relay_output.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"::error::could not read {relay_output}: {type(exc).__name__}")
+            return 1
+        relay_failures = evaluate_relay_output(relay_text)
+        for failure in relay_failures:
+            print(f"::error::{failure}")
+        if relay_failures:
+            print(f"Relay output FAILED with {len(relay_failures)} violation(s).")
+            return 1
+        print("Relay output PASSED: JSON-RPC only, tools listed as committed.")
+        return 0
+
+    if expect_mcp and expect_mcp_closed:
+        parser.error("--expect-mcp and --expect-mcp-closed contradict each other")
 
     # Stripped as the service strips it. A value the service would refuse is
     # rejected here without being quoted: `http.client` puts an invalid header
@@ -1097,6 +1435,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"{API_TOKEN_ENV_VAR} must be printable ASCII without spaces")
     if expect_auth and not token:
         parser.error(f"--expect-auth needs {API_TOKEN_ENV_VAR} in the environment")
+    if expect_mcp and not token:
+        parser.error(f"--expect-mcp needs {API_TOKEN_ENV_VAR} in the environment")
 
     failures = run_smoke(
         base_url,
@@ -1110,6 +1450,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         poll_interval_seconds=poll_interval_seconds,
         image=image,
         expect_auth=expect_auth,
+        expect_mcp=expect_mcp,
+        expect_mcp_closed=expect_mcp_closed,
         fetch=partial(http_get, token=token or None),
     )
 

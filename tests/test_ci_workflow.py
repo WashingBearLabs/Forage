@@ -1845,6 +1845,62 @@ class TestSmokeFailoverRuns:
         for printer in ("echo", "printf", "set -x", "xtrace", "printenv"):
             assert printer not in run, printer
 
+    def test_the_default_run_proves_mcp_closed_and_only_the_default_run(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Assert the degraded /health contract")
+        assert "--expect-mcp-closed" in run
+        for step in _steps(jobs, "smoke"):
+            if "Assert the degraded /health contract" in str(step.get("name", "")):
+                continue
+            assert "--expect-mcp-closed" not in str(step.get("run", ""))
+
+    def test_the_mcp_run_serves_the_anchored_tools_behind_a_bare_name_token(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "MCP run")
+        assert 'FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"' in run
+        assert "export FORAGE_API_TOKEN" in run
+        assert "-e FORAGE_MCP_ENABLED=1" in run
+        assert '-e FORAGE_API_TOKEN "${IMAGE_REF}"' in run
+        assert "--expect-mcp" in run and "--expect-mcp-closed" not in run
+        assert "-p 8024:8020" in run
+        assert '--name "${SMOKE_CONTAINER}-mcp"' in run
+        assert '--base-url "http://127.0.0.1:8024"' in run
+        assert "${FORAGE_API_TOKEN" not in run and "$FORAGE_API_TOKEN" not in run
+        assert "--token" not in run
+        for printer in ("echo", "printf", "set -x", "xtrace", "printenv"):
+            assert printer not in run, printer
+
+    def test_the_relay_is_exec_d_in_the_mcp_container_and_its_output_checked(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "MCP relay")
+        assert (
+            'docker exec -i "${SMOKE_CONTAINER}-mcp" \\\n'
+            "  python -m mcp_relay --url http://127.0.0.1:8020/mcp"
+        ) in run
+        assert '"method":"initialize"' in run and '"method":"tools/list"' in run
+        assert '--expect-relay-output "${relay_out}"' in run
+        assert "FORAGE_API_TOKEN" not in run, "the container's own token is inherited"
+
+    def test_the_mcp_container_is_in_the_dump_and_cleanup_loops(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        for marker in ("docker logs", "docker rm"):
+            text = "\n".join(
+                str(step.get("run", ""))
+                for step in _steps(jobs, "smoke")
+                if marker in str(step.get("run", ""))
+                and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
+            )
+            assert '"${SMOKE_CONTAINER}-mcp"' in text, marker
+
+    def test_smoke_arm64_stays_out_of_the_mcp_checks(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        assert "--expect-mcp" not in _run_text(jobs, "smoke-arm64")
+
     def test_run_3_requires_a_nonzero_exit_within_the_budget(
         self, jobs: dict[str, Any]
     ) -> None:

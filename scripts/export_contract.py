@@ -86,7 +86,7 @@ import argparse
 import difflib
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -185,6 +185,23 @@ def render_anchor(text: str, filename: str) -> str:
     return f"{digest}  {filename}\n"
 
 
+def project_tools(tools: Iterable[Any]) -> list[dict[str, Any]]:
+    """The ``tools`` list of ``mcp-tools.json``: tool objects, sorted by name.
+
+    One projection shared by the export and ``contract_smoke.py --expect-mcp``,
+    so the document and the served listing can never disagree about what "the
+    tools" means. *tools* are ``mcp.types.Tool`` objects, from
+    ``mcp_surface.tool_definitions()`` or from a client's ``list_tools``.
+    """
+    return sorted(
+        (
+            tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+            for tool in tools
+        ),
+        key=lambda tool: str(tool["name"]),
+    )
+
+
 def render_mcp_tools() -> str:
     """Render ``contract/mcp-tools.json``: the MCP tools Forage serves.
 
@@ -200,13 +217,7 @@ def render_mcp_tools() -> str:
             "rendering contract/mcp-tools.json needs the optional `mcp` extra — "
             "install it with: uv sync --extra mcp"
         ) from exc
-    tools = sorted(
-        (
-            tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-            for tool in mcp_surface.tool_definitions()
-        ),
-        key=lambda tool: str(tool["name"]),
-    )
+    tools = project_tools(mcp_surface.tool_definitions())
     document = {
         "contract_version": CONTRACT_VERSION,
         "protocol_versions": sorted(mcp_version.SUPPORTED_PROTOCOL_VERSIONS),
