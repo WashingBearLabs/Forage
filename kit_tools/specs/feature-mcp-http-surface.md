@@ -514,17 +514,17 @@ tests and `tests/test_governance_docs.py`.
   the rotation count.
 
 **Acceptance Criteria:**
-- [ ] `CONTRACT_VERSION` is `1.10.0` with a held entry
-- [ ] The export, anchor and `contract_1_10_0.json` are regenerated, and `tests/test_contract_export.py`
+- [x] `CONTRACT_VERSION` is `1.10.0` with a held entry
+- [x] The export, anchor and `contract_1_10_0.json` are regenerated, and `tests/test_contract_export.py`
       passes
-- [ ] GOVERNANCE carries ruling (q) covering the points above, and the current-version sentence says
+- [x] GOVERNANCE carries ruling (q) covering the points above, and the current-version sentence says
       1.10.0
-- [ ] The `sanitizer_revision` rotation is recorded in both places with reversal controls, stating no
+- [x] The `sanitizer_revision` rotation is recorded in both places with reversal controls, stating no
       sanitization-behaviour change
-- [ ] CLAUDE.md's contract version, live revision value and rotation count are current
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] CLAUDE.md's contract version, live revision value and rotation count are current
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
