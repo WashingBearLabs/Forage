@@ -461,17 +461,17 @@ open, after a mix of good calls, tool errors and each kind of refusal.
   metrics record whatever outcome `perform_*` reached.
 
 **Acceptance Criteria:**
-- [ ] `/health` `capabilities` contains `mcp: 1` exactly when the gate is open
-- [ ] `/metrics.mcp` exists with exactly the keys above, all zero with the gate closed (test)
-- [ ] With the gate open, `/metrics.mcp` counts calls, each tool-error member, and each refusal kind
+- [x] `/health` `capabilities` contains `mcp: 1` exactly when the gate is open
+- [x] `/metrics.mcp` exists with exactly the keys above, all zero with the gate closed (test)
+- [x] With the gate open, `/metrics.mcp` counts calls, each tool-error member, and each refusal kind
       (401, 413, 400, 421, 403, 405, 406, 404) (tests)
-- [ ] With the gate closed and a token set, a tokenless `/mcp` request gets 401 and every `mcp` counter
+- [x] With the gate closed and a token set, a tokenless `/mcp` request gets 401 and every `mcp` counter
       stays zero (test)
-- [ ] A request with an unknown tool name, or a `PipelineError` with an unknown code, adds no new key
+- [x] A request with an unknown tool name, or a `PipelineError` with an unknown code, adds no new key
       (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-006: Open contract 1.10.0 with GOVERNANCE ruling (q)
 
