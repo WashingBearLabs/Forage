@@ -3265,3 +3265,15 @@ description (`retrieval_app.py`, not hashed). `contract/openapi.yaml` is regener
 `5eeaf723…` → `7dd14dcb…` (`7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1`) across the four quoted copies. GOVERNANCE ruling (q)
 records the classification. Not replayed to Poppy.
 
+### The eighty-sixth rotation: contract 1.10.0 closes (`mcp-docs-posture` US-003)
+
+`6b8aec59…` → `894ee4c3…` (`894ee4c3eb1ccfbce6f3837b862697fc66d63d6f1dded419434e3cf9978cbb20`).
+One hashed source moves: `pipeline/contract.py` (a closing continuation on the `1.10.0` entry covering
+`contract/mcp-tools.json` and its anchor, ending "This entry is closed"). No hashed input changed. A
+read-only whole-file reversal of `contract.py` against `HEAD`, run on the tree, is also the
+all-reverted control and reproduces `6b8aec59…` under default, `config.yaml` and `bench/config.yaml`.
+With `FORAGE_DEVICE=cuda` the value is `e5329cf0…`
+(`e5329cf0ca726b030d2b85bd1d2e3b693c4a1965e3c9b1dac5efdfb9e2673084`; reverted: `00d98d9a…`).
+**No sanitization-behaviour change**: docstring text only. The docstring is not in the exported
+document, so `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.
+Hand-checked at this close: rotation count eighty-six, 8286 tests collected, eighteen GOVERNANCE rulings.

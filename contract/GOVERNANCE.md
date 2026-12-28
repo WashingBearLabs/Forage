@@ -76,17 +76,14 @@ carries 1.6.0, 1.7.0 and 1.8.0 too (none was published separately). Before it, i
 carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10). Before that,
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
-**No compatibility window is open.** A process built from this tree reports `1.10.0` on
-`/health` (four unpublished MINORs: `1.6.0`, `extract-route-env`, where `/extract`'s 404 gains
-`error: route_disabled` and `/health` capabilities gains `extract_route`; and `1.7.0`,
-`fetch-outcome`, where `RetrievedContent` gains `upstream_status` and `challenge_signals`; and
-`1.8.0`, `fetch-transport-surface`, where `/health` gains `fetch_transport` and
-`fetch_impersonation_version`; and `1.9.0`, `policy-core`, where `RetrievedContent`
-gains `ignored_policy_inputs` and request trust lists stop granting tiers (ruling (n));
-and `1.10.0`, `mcp-surface` (held open), where `/health` capabilities gains `mcp` and
-`/metrics` gains an `mcp` section (ruling (q));
-`contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
-`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json`, `contract_1_9_0.json` and `contract_1_10_0.json`).
+**No compatibility window is open.** A process built from this tree reports contract
+`1.10.0` on `/health`: `1.10.0` is on `main`, unreleased, and `1.9.0` ships in image `v1.5.0`.
+The `1.10.0` entry (`mcp-surface`) is closed: `/health` capabilities gains `mcp`, `/metrics`
+gains an `mcp` section, and `contract/mcp-tools.json` joins the governed artifacts (ruling (q)).
+Contract `1.6.0` (`extract-route-env`), `1.7.0` (`fetch-outcome`), `1.8.0`
+(`fetch-transport-surface`) and `1.9.0` (`policy-core`, ruling (n)) were published together
+in `v1.5.0`. `contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
+`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json`, `contract_1_9_0.json` and `contract_1_10_0.json`.
 Image `v1.0.0` serving contract `1.10.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
 

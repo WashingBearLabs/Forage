@@ -336,6 +336,13 @@ MINOR when fields are only added.
   ``openapi.yaml``; the tool schemas are governed by this same version (ruling
   (q)). Additive: a consumer that ignores the key and the section keeps working,
   and the default (gate closed) serves nothing new but the zeroed section.
+  Final continuation (``mcp-tool-contract``): ``contract/mcp-tools.json`` (the
+  full ``tools/list`` tool objects Forage serves) and its committed anchor
+  ``contract/mcp-tools.json.sha256`` join the governed surface beside
+  ``openapi.yaml``, and ship in the same three places (the git tag, the image's
+  ``/app/contract/`` and the ``v*`` Release assets). The artifact documents the
+  surface rather than changing a shape, so it needs no bump beyond this held
+  MINOR. This entry is closed.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
