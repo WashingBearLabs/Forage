@@ -65,6 +65,21 @@ tier is a direction, not shipped; once it ships, a known bypass of its **egress 
 **release-blocking**. A report that a downstream agent trusted Forage's output belongs to
 that agent.
 
+## MCP surface
+
+The optional `/mcp` surface (off by default; see [`docs/mcp.md`](docs/mcp.md)) adds these
+points to the posture:
+
+- **Host and Origin allowlist.** `mcp.allowed_hosts` and `mcp.allowed_origins` are the
+  DNS-rebinding defence and are always on. Adding a broad or public name weakens a guarantee.
+- **One shared token.** `FORAGE_API_TOKEN` is the only credential: any MCP client holding it
+  can use the whole API, not just the two tools.
+- **No OAuth.** There is no per-client identity, scope or revocation.
+- **The private network is the primary control.** The token is defence in depth.
+- **Output trust.** Tool results are third-party web content. Forage's content verdicts are
+  detection, not a guarantee, so a client must still treat results as untrusted input to the
+  model.
+
 ## In scope
 
 - A bypass of a network control: any way to make Forage, or (once it ships) the

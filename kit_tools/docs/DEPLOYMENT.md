@@ -390,6 +390,16 @@ What the exploration supports about state across a rollback:
 
 ---
 
+## MCP surface
+
+Off by default. To serve `/mcp`, set `FORAGE_MCP_ENABLED=1` in the container environment and a
+`FORAGE_API_TOKEN` (without a token boot logs a WARNING). A client reaching Forage by a compose
+service name needs that name in `mcp.allowed_hosts`, added through `FORAGE_CONFIG_OVERLAY`. The
+stdio relay runs inside the container with `docker exec -i`. Full procedure:
+[`docs/mcp.md`](../../docs/mcp.md).
+
+---
+
 ## Secrets
 
 Secrets enter at **runtime only**. The `Dockerfile` declares no `ARG` of any kind, because

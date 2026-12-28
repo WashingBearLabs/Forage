@@ -1450,8 +1450,8 @@ and serve until their TTL after a switch.
 
 The optional MCP surface at `/mcp`. It exists only when the gate is open and needs the `mcp`
 extra. Every value is validated at startup, closed gate or not; a malformed value refuses boot
-without echoing it. A misspelled key instead warns and is ignored. Spec 5 of the MCP epic writes the
-full operator page around these keys.
+without echoing it. A misspelled key instead warns and is ignored. [`docs/mcp.md`](mcp.md) is the
+operator page: enabling, the allowlist, the token and client setup.
 
 | Key | Default | Allowed range | Purpose |
 |-----|---------|---------------|---------|

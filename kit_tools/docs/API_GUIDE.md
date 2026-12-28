@@ -409,6 +409,16 @@ Status codes on this route, in the order a request meets them:
 
 ---
 
+## MCP surface
+
+With `FORAGE_MCP_ENABLED=1`, `/mcp` serves the `search` and `retrieve` tools over Streamable
+HTTP (never `/extract`), under the same operator policy as `POST /search` and `POST /retrieve`.
+Host and Origin checks are always on and the bearer token applies. The tool schemas are in
+`contract/mcp-tools.json`. Enabling, the allowlist, client setup and the stdio relay are in
+[`docs/mcp.md`](../../docs/mcp.md).
+
+---
+
 ## Reading a response safely
 
 Forage reports evidence, and the operator (not the caller) sets enforcement policy; the consumer still owns its own trust decisions. A `healthy` Forage and a
