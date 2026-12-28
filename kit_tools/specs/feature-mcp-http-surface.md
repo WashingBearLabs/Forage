@@ -106,18 +106,18 @@ an image build where `python -c "import mcp"` succeeds.
   saying why.
 
 **Acceptance Criteria:**
-- [ ] `pyproject.toml` declares the `mcp` extra; `uv.lock` resolves it, and `uv lock --check` passes
-- [ ] Every `ci.yml` lane that runs pyright, pytest, `contract_smoke.py` or the export syncs with
+- [x] `pyproject.toml` declares the `mcp` extra; `uv.lock` resolves it, and `uv lock --check` passes
+- [x] Every `ci.yml` lane that runs pyright, pytest, `contract_smoke.py` or the export syncs with
       `--extra mcp`; `tests/test_ci_workflow.py` asserts it; actionlint passes
-- [ ] The Dockerfile installs `--extra mcp` with the architecture's torch extra and copies
+- [x] The Dockerfile installs `--extra mcp` with the architecture's torch extra and copies
       `mcp_surface.py`, still with no `ARG`; `tests/test_dockerfile.py` asserts both
-- [ ] `dependency-audit.yml` audits the `mcp` extra
-- [ ] The dev bootstrap command includes `--extra mcp` in `kit_tools/worktree.yaml`, `CLAUDE.md` and
+- [x] `dependency-audit.yml` audits the `mcp` extra
+- [x] The dev bootstrap command includes `--extra mcp` in `kit_tools/worktree.yaml`, `CLAUDE.md` and
       `LOCAL_DEV.md`
-- [ ] Any enumerating lock/image check lists the new packages explicitly (no wildcard)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Any enumerating lock/image check lists the new packages explicitly (no wildcard)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Resolve the MCP gate and transport allowlists once at boot
 
