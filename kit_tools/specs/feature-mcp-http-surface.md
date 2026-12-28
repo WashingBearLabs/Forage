@@ -279,28 +279,28 @@ result, and compare with `perform_*` output.
 - **Tool names** are exactly `search` and `retrieve`. MCP clients namespace tools by server.
 
 **Acceptance Criteria:**
-- [ ] `tools/list` returns exactly `search` and `retrieve` (test), and:
+- [x] `tools/list` returns exactly `search` and `retrieve` (test), and:
   - [ ] each `inputSchema` equals its request model's `model_json_schema(mode="validation")`
   - [ ] each `outputSchema` equals its response model's `model_json_schema(mode="serialization")`
-- [ ] With the pipeline patched to return a fixed result (test):
+- [x] With the pipeline patched to return a fixed result (test):
   - [ ] each tool's `structuredContent` equals `perform_*(...).model_dump(mode="json")` in full,
         including `ignored_policy_inputs`, `enforcement` and `effective_promptguard_threshold`
   - [ ] the text block parses to the same JSON
-- [ ] A quarantined `retrieve` result and a signals-only flagged `search` result return `isError: false`
-- [ ] A `PipelineError` returns `isError: true` with the same `error`/`reason` as the HTTP 422 body for
+- [x] A quarantined `retrieve` result and a signals-only flagged `search` result return `isError: false`
+- [x] A `PipelineError` returns `isError: true` with the same `error`/`reason` as the HTTP 422 body for
       the same input (tests for `busy` and one policy refusal)
-- [ ] A unique sentinel appears nowhere in the result (structured content, text blocks or Forage log
+- [x] A unique sentinel appears nowhere in the result (structured content, text blocks or Forage log
       lines) when it is placed in (tests):
   - [ ] a rejected argument value
   - [ ] an unknown argument key
   - [ ] an unknown tool name
   - [ ] an unknown JSON-RPC method
-- [ ] An unexpected exception returns the fixed `internal error` text; the log line carries only the
+- [x] An unexpected exception returns the fixed `internal error` text; the log line carries only the
       exception type
-- [ ] The tool descriptions are covered by the posture-wording test
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The tool descriptions are covered by the posture-wording test
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Serve `/mcp` exactly, per lifespan, behind Host/Origin and the token
 
