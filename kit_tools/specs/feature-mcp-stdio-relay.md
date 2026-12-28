@@ -146,10 +146,10 @@ a subprocess harness (US-001 hints). No sockets are opened.
 - [x] After a simulated upstream network error, the failed call returns an MCP error, and the next call
       succeeds without restarting the relay (test)
 - [x] The subprocess harness test shows:
-  - [ ] every stdout line is a JSON-RPC message, including after stray writes via `print`,
+  - [x] every stdout line is a JSON-RPC message, including after stray writes via `print`,
         `sys.stdout.buffer` and `os.write(1)`, and at exit
-  - [ ] the stray output lands on stderr
-  - [ ] closing stdin exits 0
+  - [x] the stray output lands on stderr
+  - [x] closing stdin exits 0
 - [x] The HTTP client the relay builds has `trust_env=False`, a 30 s / 300 s-read timeout and no
       redirect following (test)
 - [x] A `--url` with userinfo, a query string or a fragment is refused with a fixed message that does
