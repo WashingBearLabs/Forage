@@ -633,6 +633,7 @@ class TestRuntimeSourceIsCopied:
             "model_fetcher.py",
             "weights_manifest.json",
             "mcp_surface.py",
+            "mcp_relay.py",
         ],
     )
     def test_runtime_file_is_copied(
