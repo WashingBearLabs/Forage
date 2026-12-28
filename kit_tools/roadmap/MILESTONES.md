@@ -132,6 +132,12 @@ Poppy.
       snapshot T4.3 carries, and the guarantee/detection posture rewrite. Poppy handoff: trusted/verified lists move
       to operator config. Wrapper `../specs/epic-forage-policy-core.md`.
 
+- [ ] **MCP surface / T4.2 / contract 1.10.0**: planned 2026-12-27 (`epic-forage-mcp-surface`, five specs /
+      twenty stories; P1, Phase 8, before T4.3). `search`/`retrieve` as MCP tools over Streamable HTTP at `/mcp`
+      (opt-in, Host/Origin allowlist, bearer token) on the shared HTTP policy path, a stdio relay, and tool schemas
+      anchored in the contract. `mcp` SDK approved as an optional extra shipped in the image. Wrapper
+      `../specs/epic-forage-mcp-surface.md`.
+
 ## Exit Criteria for `v1.0.0`
 
 - [x] Published image contains **no HF token and no baked weights** — `docker history`
