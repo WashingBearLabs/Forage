@@ -10,7 +10,7 @@ entries, bounded providers, an operator-sizable envelope, and model-selection to
 at contract **1.3.0**. At v1.2.1 only the 22M was allowlisted.
 **Status:** Shipped and verified (2026-09-23). v1.2.0 was withdrawn after its
 default-model failure. [Handoff](../specs/archive/feature-hardening-release.md).
-**Current release:** MINOR `v1.5.0` / contract `1.9.0` (policy core, TLS impersonation, web fidelity, config overlay; carries 1.6.0–1.8.0), **published 2026-12-27 and verified**.
+**Current release:** MINOR `v1.5.0` / contract `1.9.0` (policy core, TLS impersonation, web fidelity, config overlay; carries 1.6.0–1.8.0), **published 2026-12-27 and verified**. `main` carries contract `1.10.0` (T4.2 MCP surface), unreleased.
 **Previous release:** MINOR `v1.4.0` / contract `1.5.0`, **published 2026-10-11 and verified** (`epic-forage-inference-backends` with the never-published v1.3.0 folded in, owner ruling 2026-10-10). Previously published: PATCH `v1.2.2` (`epic-forage-injection-corpus` spec 0) makes the 86M
 selectable via `FORAGE_MODEL_ID` with the 22M default, contract 1.3.0 unchanged;
 published 2026-10-04 and verified (index `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`).
@@ -132,10 +132,11 @@ Poppy.
       snapshot T4.3 carries, and the guarantee/detection posture rewrite. Poppy handoff: trusted/verified lists move
       to operator config. Wrapper `../specs/epic-forage-policy-core.md`.
 
-- [ ] **MCP surface / T4.2 / contract 1.10.0**: planned 2026-12-27 (`epic-forage-mcp-surface`, five specs /
+- [x] **MCP surface / T4.2 / contract 1.10.0**: built 2026-12-27, unreleased (`epic-forage-mcp-surface`, five specs /
       twenty stories; P1, Phase 8, before T4.3). `search`/`retrieve` as MCP tools over Streamable HTTP at `/mcp`
       (opt-in, Host/Origin allowlist, bearer token) on the shared HTTP policy path, a stdio relay, and tool schemas
-      anchored in the contract. `mcp` SDK approved as an optional extra shipped in the image. Wrapper
+      anchored in the contract (`contract/mcp-tools.json`). `mcp` SDK is an optional extra shipped in the image; the
+      built image is smoke-proven closed by default and serving the anchored tools when enabled. Wrapper
       `../specs/epic-forage-mcp-surface.md`.
 
 ## Exit Criteria for `v1.0.0`

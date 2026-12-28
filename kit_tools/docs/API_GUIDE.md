@@ -42,7 +42,7 @@ reasoning; `docs/configuration.md` "Deployment posture" is the operator statemen
 `POST /extract` takes `multipart/form-data`. Datetimes are ISO 8601 in UTC.
 
 **Versioning signal.** The response contract has a hand-bumped semver, `contract_version`,
-currently **1.9.0** (`pipeline/contract.py`). It appears on `/health`, on `/metrics`, and
+currently **1.10.0** (`pipeline/contract.py`). It appears on `/health`, on `/metrics`, and
 as `info.version` in `/openapi.json`. Consumers compare the MAJOR component and refuse to
 activate on a mismatch; a MINOR difference is additive and safe. `/health` also carries
 `sanitizer_revision`, a hash of pipeline *behaviour*; never compare it for compatibility
@@ -115,7 +115,7 @@ Fields to read (all present; `degraded_reasons` defaults to `[]`):
 | `cache_backend` | `"valkey"` or `"memory"` | Which storage was selected at start (added in 1.1.0). `memory` means `VALKEY_URL` was fully unset |
 | `capabilities` | dict of str to int | Presence map, three keys as of 1.3.0: `search_sanitization` present when the model is loaded (or break-glass advertising is armed), `brave_api_key` when this start resolved a usable `FORAGE_BRAVE_API_KEY`, and `cache_hmac_key` only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` on Valkey (even if disconnected; absent in memory mode). Credential-presence keys are independent of sanitization and untouched by break-glass; values are `1` or the key is omitted |
 | `search_providers` | list of str | The resolved provider chain's names, in traversal order, after key-gated skips (added in 1.2.0). Configuration echo, not a liveness probe |
-| `contract_version` | str | `1.9.0`; the compatibility signal |
+| `contract_version` | str | `1.10.0`; the compatibility signal |
 | `sanitizer_revision` | str | Hash of pipeline behaviour; a cache-key input, not a compatibility signal |
 
 `/health` never probes SearXNG: a missing search backend surfaces per request on

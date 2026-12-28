@@ -9,7 +9,7 @@
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
 > Last updated: 2026-12-27
-> Updated by: Claude (2026-12-27: policy core entry, forward pointers)
+> Updated by: Claude (2026-12-27: MCP surface entry; policy core entry, forward pointers)
 
 This file records significant architectural and technical decisions.
 
@@ -1534,3 +1534,32 @@ earlier stories of this epic, not in this entry.
 
 **Source:** `kit_tools/specs/epic-forage-policy-core.md`; `kit_tools/PRODUCT_VISION.md` T4.1 and
 "Honest posture"; `pipeline/policy_core.py`, `pipeline/session_policy.py`, `pipeline/auth.py`.
+
+### 2026-12-27: The MCP surface — one policy path, one versioned contract, one place for policy
+
+**Context:** T4.2 exposes `search` and `retrieve` to MCP clients. The risks were a second policy path
+that drifts from the HTTP routes, tool schemas outside the versioned contract, and stdio clients
+pulling policy into a second process.
+
+**Decision:**
+1. **Topology.** Streamable HTTP is served inside the main process at `/mcp`, opt-in through
+   `FORAGE_MCP_ENABLED` (off by default; invalid refuses boot), with Host/Origin validation always on
+   and the T4.1 bearer token guarding it. Enabling MCP without a token is allowed with a boot
+   WARNING. Stdio-only clients use `mcp_relay.py`, a thin process that forwards to the running
+   service; it loads no model and holds no policy, so policy, sanitization, the token and metrics stay
+   in one place. Run it through `docker exec -i` so no secret crosses a command line.
+2. **One service layer.** `perform_search` / `perform_retrieve` are the handler bodies, called by the
+   HTTP routes and the MCP tools alike. Every MCP tool must mirror an HTTP route in its models and in
+   the function it calls.
+3. **Governance.** Tool schemas are part of the one versioned contract (ruling (q), contract 1.10.0).
+   `contract/mcp-tools.json` is generated from the tools served, anchored by `mcp-tools.json.sha256`,
+   drift-gated like `openapi.yaml`, and shipped in the tag, the image and the Release assets; CI
+   checks the image and Release copies against the anchor.
+4. **Optional dependency.** The `mcp` SDK (2.4.x, low-level `Server`) is an optional extra, never a core
+   dependency, imported lazily and only from `mcp_surface.py`. The image carries the extra.
+
+**Consequences:** `/health` `capabilities.mcp` and a `/metrics` `mcp` section are additive. `/mcp` is
+not an OpenAPI route. Later browser tools (T4.4/T4.5) go through the same surface and governance.
+
+**Source:** `kit_tools/specs/epic-forage-mcp-surface.md`; `contract/GOVERNANCE.md` ruling (q);
+`mcp_surface.py`, `mcp_relay.py`, `docs/mcp.md`.
