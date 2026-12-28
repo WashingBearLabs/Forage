@@ -401,28 +401,28 @@ which was measured working. Raw `httpx` posts are used only for the header-refus
 - **GET.** In stateless mode the SDK answers GET and DELETE with 405 at once (measured).
 
 **Acceptance Criteria:**
-- [ ] Gate closed, no token: `POST /mcp` and `POST /mcp/` return the unknown-route 404 (test)
-- [ ] No request under `/mcp` is answered with a 3xx: `/mcp`, `/mcp/`, `/mcp//`, `/mcp/x`, POST and
+- [x] Gate closed, no token: `POST /mcp` and `POST /mcp/` return the unknown-route 404 (test)
+- [x] No request under `/mcp` is answered with a 3xx: `/mcp`, `/mcp/`, `/mcp//`, `/mcp/x`, POST and
       GET, `Host: evil.example` (test)
-- [ ] A JSON-RPC request with an unknown method containing a sentinel gets an error whose body
+- [x] A JSON-RPC request with an unknown method containing a sentinel gets an error whose body
       contains no sentinel, in both protocol eras (test)
-- [ ] `docs/configuration.md`'s served-path guards pass with `/mcp` documented
-- [ ] Gate open (tests):
+- [x] `docs/configuration.md`'s served-path guards pass with `/mcp` documented
+- [x] Gate open (tests):
   - [ ] the SDK `Client` lists tools and calls `retrieve` successfully in `auto` mode (2026-07-28)
   - [ ] the same succeeds in `legacy` mode
   - [ ] with the lifespan run twice in the same process, a tool call succeeds each time
   - [ ] after lifespan exit the dispatcher 404s again
-- [ ] Host and Origin checks (tests):
+- [x] Host and Origin checks (tests):
   - [ ] `Host: evil.example` → 421
   - [ ] `Origin: http://evil.example` → 403
   - [ ] no `Origin` → allowed
   - [ ] `Host: 127.0.0.1` (no port) → allowed by default
   - [ ] an operator-listed host or origin → allowed
-- [ ] With a token set, `/mcp` without it → 401 with the existing body; with it → served (tests)
-- [ ] A body over 4 MiB → 413 (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] With a token set, `/mcp` without it → 401 with the existing body; with it → served (tests)
+- [x] A body over 4 MiB → 413 (test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-005: Advertise MCP in `/health` and count it in `/metrics`
 
