@@ -247,13 +247,13 @@ its anchor, checked by the publish job, failing closed if either is missing.
   actions and `persist-credentials: false`.
 
 **Acceptance Criteria:**
-- [ ] The publish job attaches `mcp-tools.json` and its anchor
-- [ ] The publish job fails if either asset is missing or differs from the committed anchor
-- [ ] `tests/test_ci_workflow.py` asserts the attachment, the verification and the existence check
-- [ ] actionlint passes on the workflow
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] The publish job attaches `mcp-tools.json` and its anchor
+- [x] The publish job fails if either asset is missing or differs from the committed anchor
+- [x] `tests/test_ci_workflow.py` asserts the attachment, the verification and the existence check
+- [x] actionlint passes on the workflow
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-005: Govern the MCP artifact in GOVERNANCE and the release docs
 
