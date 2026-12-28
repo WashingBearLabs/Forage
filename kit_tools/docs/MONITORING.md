@@ -442,7 +442,7 @@ A token-less container logs `weights_fetch_skipped`, `weights_mirror_skipped`, `
 **MCP (`/mcp`, contract 1.10.0)** — fixed WARNING lines; no request body, header value, token or exception message is ever logged:
 
 - `mcp_tool_internal_error — <ExceptionType>` (`mcp_surface`): a tool failed unexpectedly; the call ends `isError` and counts under `/metrics.mcp.tool_errors.internal`.
-- `mcp_response_replaced — invalid JSON body` (`mcp_surface`) and `mcp_response_replaced — non-JSON content type, status <code>` (`retrieval_app`): the response scrub could not read an SDK response and served the fixed `-32603` body instead (fail closed).
+- `mcp_response_replaced — invalid JSON body` and `mcp_response_replaced — non-JSON content type, status <code>` (`mcp_surface`): the response scrub could not read an SDK response and served the fixed `-32603` body instead (fail closed).
 - `Invalid Host header` / `Invalid Origin header` (`mcp.server.transport_security`, the SDK): a Host/Origin refusal, with the caller's value stripped by `mcp_surface.TransportSecurityLogFilter`.
 
 ### Per-request lines on a degraded container

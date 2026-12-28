@@ -310,6 +310,24 @@ statements, and a read-through.
 
 ## Implementation Notes
 
+- **US-003 hand-check (recorded after the run, finding 2026-12-27-087).** At the close of US-003:
+  rotation count eighty-six, 8286 tests collected, eighteen GOVERNANCE rulings (also in
+  `docs/bootstrap-notes.md`). The PR #71 pre-merge findings pass then moved them to eighty-seven
+  rotations (`35fcaf83…`, the 1.10.0 entry's `/metrics` wording) and 8293 collected.
+- **US-004 1.9.0 sweep.** `grep -rln "1\.9\.0" --include='*.md' --exclude-dir=.venv
+  --exclude-dir=archive --exclude-dir=.git .` (2026-12-28). Every remaining mention is the published
+  `v1.5.0` / contract 1.9.0 pin or historical contract behaviour, so all are kept: `README.md`
+  (99, 107, 304, 307), `kit_tools/AGENT_README.md:76`, `kit_tools/docs/API_GUIDE.md:201` (the
+  1.9.0 field's introduction), `docs/configuration.md:418`, `kit_tools/docs/DEPLOYMENT.md`
+  (89, 120, 242, 266), `kit_tools/arch/INFRA_ARCH.md` (161, 202), `kit_tools/arch/SERVICE_MAP.md:196`,
+  `kit_tools/docs/CI_CD.md` (417, 662), plus the history files (`contract/GOVERNANCE.md`,
+  `docs/bootstrap-notes.md`, `docs/releases.md`, `kit_tools/arch/DECISIONS.md`,
+  `kit_tools/docs/GOTCHAS.md`, `kit_tools/PRODUCT_VISION.md`, `kit_tools/roadmap/`,
+  `kit_tools/SESSION_LOG.md`, `kit_tools/specs/epic-forage-policy-core.md`, `kit_tools/SYNOPSIS.md`).
+- **Epic-wide validation.** One critical (the relay log filter missed the SDK's `client` logger),
+  fixed in `e7bd9cc`; the doc-drift warnings and the info findings were fixed in the pre-merge
+  findings pass on PR #71.
+
 ## Refinement Notes
 
 ### Research Findings

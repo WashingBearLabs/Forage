@@ -2151,40 +2151,9 @@ def _scrubbing_send(send: Send) -> Send:
         chunks.append(message.get("body", b""))
         if message.get("more_body", False):
             return
-        body = b"".join(chunks)
-        headers = [
-            (k, v)
-            for k, v in start["headers"]
-            if k.lower() not in (b"content-length", b"content-type")
-        ]
-        content_type = next(
-            (
-                v.split(b";", 1)[0].strip().lower()
-                for k, v in start["headers"]
-                if k.lower() == b"content-type"
-            ),
-            b"",
+        headers, out = mcp_surface.scrubbed_response(
+            start["status"], start["headers"], b"".join(chunks)
         )
-        if not body and start["status"] in (202, 204):
-            out, ctype = body, None
-        elif content_type != mcp_surface.JSON_CONTENT_TYPE.encode():
-            # Status only: no body or header bytes reach the log.
-            logger.warning(
-                "mcp_response_replaced — non-JSON content type, status %d",
-                start["status"],
-            )
-            out, ctype = (
-                mcp_surface.fixed_internal_error_body(),
-                mcp_surface.JSON_CONTENT_TYPE,
-            )
-        else:
-            out, ctype = (
-                mcp_surface.scrub_response_body(body),
-                (mcp_surface.JSON_CONTENT_TYPE),
-            )
-        headers.append((b"content-length", str(len(out)).encode()))
-        if ctype is not None:
-            headers.append((b"content-type", ctype.encode()))
         await send({**start, "headers": headers})
         await send({"type": "http.response.body", "body": out})
 

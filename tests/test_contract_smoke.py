@@ -907,6 +907,13 @@ def _document_at(version: str) -> str:
     return f"openapi: 3.1.0\ninfo:\n  version: {version}\n"
 
 
+def _write_anchor(directory: Path, text: str, filename: str) -> Path:
+    """Write the anchor for *text* (covering *filename*) under *directory*."""
+    path = directory / f"{filename}.sha256"
+    path.write_text(render_anchor(text, filename), encoding="utf-8")
+    return path
+
+
 class TestImageMcpTools:
     """The version-gated MCP leg: US-003 of mcp-tool-contract."""
 
@@ -937,20 +944,24 @@ class TestImageMcpTools:
         assert "could not read /app/contract/mcp-tools.json" in _joined(failures)
         assert "COPY contract/" in _joined(failures)
 
-    def test_a_tools_version_that_disagrees_with_the_document_fails(self) -> None:
+    def test_a_tools_version_that_disagrees_with_the_document_fails(
+        self, tmp_path: Path
+    ) -> None:
         payload = json.loads(_committed_mcp_tools())
         payload["contract_version"] = "9.9.9"
         text = json.dumps(payload)
         runner = _RecordingRunner(mcp=_cat(text))
         failures = _run_image(
             runner,
-            mcp_anchor_path=_write_anchor(text),
+            mcp_anchor_path=_write_anchor(tmp_path, text, "mcp-tools.json"),
         )
         joined = _joined(failures)
         assert "9.9.9" in joined
         assert "disagree" in joined
 
-    def test_an_older_image_without_the_files_passes_and_says_so(self) -> None:
+    def test_an_older_image_without_the_files_passes_and_says_so(
+        self, tmp_path: Path
+    ) -> None:
         absent = CommandResult(1, "", "No such file")
         runner = _RecordingRunner(
             contract=_cat(_document_at("1.9.0")),
@@ -962,12 +973,13 @@ class TestImageMcpTools:
             _health_response(contract_version="1.9.0"),
             HttpResponse(200, _metrics_body()),
         )
-        old_anchor = render_anchor(_document_at("1.9.0"), "openapi.yaml")
-        runner.by_path["anchor"] = _cat(old_anchor)
+        old_document = _document_at("1.9.0")
+        anchor_path = _write_anchor(tmp_path, old_document, "openapi.yaml")
+        runner.by_path["anchor"] = _cat(anchor_path.read_text(encoding="utf-8"))
         failures = run_smoke(
             "http://host:8020",
             image=_IMAGE,
-            anchor_path=_write_anchor(old_anchor),
+            anchor_path=anchor_path,
             fetch=fetch,
             run=runner,
             sleep=lambda _: None,
@@ -1014,22 +1026,6 @@ class TestImageMcpTools:
         target = tmp_path / "a.sha256"
         assert contract_smoke.main(["--mcp-anchor", str(target)]) == 0
         assert seen["mcp_anchor_path"] == target
-
-
-def _write_anchor(text: str) -> Path:
-    """An anchor for *text*, as a temp file, named for whichever it covers."""
-    import tempfile
-
-    directory = Path(tempfile.mkdtemp())
-    path = directory / "anchor.sha256"
-    path.write_text(
-        render_anchor(
-            text,
-            "mcp-tools.json" if text.lstrip().startswith("{") else "openapi.yaml",
-        ),
-        encoding="utf-8",
-    )
-    return path
 
 
 class TestAnchorFlag:

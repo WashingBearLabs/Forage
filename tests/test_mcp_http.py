@@ -21,6 +21,7 @@ from mcp_surface import (
     ERROR_TEXTS,
     fixed_internal_error_body,
     scrub_response_body,
+    scrubbed_response,
 )
 from models import (
     RetrievedContent,
@@ -442,6 +443,43 @@ def test_scrub_fails_closed_on_non_json(caplog: pytest.LogCaptureFixture) -> Non
     assert [r.getMessage() for r in caplog.records] == [
         "mcp_response_replaced — invalid JSON body"
     ]
+
+
+def test_scrubbed_response_keeps_a_bodyless_202_untouched() -> None:
+    headers, body = scrubbed_response(202, [(b"x-keep", b"1")], b"")
+    assert body == b""
+    assert headers == [(b"x-keep", b"1"), (b"content-length", b"0")]
+
+
+def test_scrubbed_response_replaces_a_non_json_body_and_logs_the_status_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    headers, body = scrubbed_response(
+        200,
+        [(b"Content-Type", b"text/plain"), (b"content-length", b"99")],
+        _SENTINEL.encode(),
+    )
+    assert body == fixed_internal_error_body()
+    assert headers == [
+        (b"content-length", str(len(body)).encode()),
+        (b"content-type", b"application/json"),
+    ]
+    assert _SENTINEL not in caplog.text
+    assert [r.getMessage() for r in caplog.records] == [
+        "mcp_response_replaced — non-JSON content type, status 200"
+    ]
+
+
+def test_scrubbed_response_rebuilds_a_json_error_and_fixes_the_length() -> None:
+    raw = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": _SENTINEL}}
+    ).encode()
+    headers, body = scrubbed_response(
+        400, [(b"content-type", b"application/json; charset=utf-8")], raw
+    )
+    assert _SENTINEL.encode() not in body
+    assert (b"content-length", str(len(body)).encode()) in headers
 
 
 async def _run_scrubbed(

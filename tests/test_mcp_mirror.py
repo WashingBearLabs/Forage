@@ -21,8 +21,15 @@ from starlette.routing import BaseRoute
 import retrieval_app
 from mcp_surface import TOOL_ROUTES, build_mcp_server, tool_definitions
 from models import RetrieveRequest, SearchRequest, SearchResponse
-from tests.test_mcp_tools import _content  # fixture
-from tests.test_mcp_tools import state as state
+from tests.mcp_support import make_content as _content
+from tests.mcp_support import make_tool_state
+
+
+@pytest.fixture
+def state() -> State:
+    """The slice of ``app.state`` the two ``perform_*`` functions read."""
+    return make_tool_state()
+
 
 ToolRoutes = Mapping[str, tuple[str, type[BaseModel], type[BaseModel]]]
 

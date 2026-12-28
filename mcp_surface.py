@@ -14,7 +14,7 @@ import ipaddress
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -521,6 +521,48 @@ def install_transport_security_log_filter() -> None:
     sdk_logger = logging.getLogger(TRANSPORT_SECURITY_LOGGER)
     if not any(isinstance(f, TransportSecurityLogFilter) for f in sdk_logger.filters):
         sdk_logger.addFilter(TransportSecurityLogFilter())
+
+
+def scrubbed_response(
+    status: int, headers: Iterable[tuple[bytes, bytes]], body: bytes
+) -> tuple[list[tuple[bytes, bytes]], bytes]:
+    """Return the headers and body to send in place of one buffered response.
+
+    A body-less 202/204 passes. Anything else must be ``application/json``
+    holding valid JSON (then its errors are rebuilt by
+    :func:`scrub_response_body`), or it is replaced by the fixed ``-32603``
+    error with the status kept. ``Content-Length`` and ``Content-Type`` are
+    rebuilt; every other header is kept in order.
+    """
+    original = list(headers)
+    kept = [
+        (k, v)
+        for k, v in original
+        if k.lower() not in (b"content-length", b"content-type")
+    ]
+    content_type = next(
+        (
+            v.split(b";", 1)[0].strip().lower()
+            for k, v in original
+            if k.lower() == b"content-type"
+        ),
+        b"",
+    )
+    ctype: str | None = JSON_CONTENT_TYPE
+    if not body and status in (202, 204):
+        out, ctype = body, None
+    elif content_type != JSON_CONTENT_TYPE.encode():
+        # Status only: no body or header bytes reach the log.
+        logger.warning(
+            "mcp_response_replaced — non-JSON content type, status %d", status
+        )
+        out = fixed_internal_error_body()
+    else:
+        out = scrub_response_body(body)
+    kept.append((b"content-length", str(len(out)).encode()))
+    if ctype is not None:
+        kept.append((b"content-type", ctype.encode()))
+    return kept, out
 
 
 async def start_mcp_surface(
