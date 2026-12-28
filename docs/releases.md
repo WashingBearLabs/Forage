@@ -914,12 +914,15 @@ Consumers should use the effective field as policy, not proof of scanning.
 
 ### The Release carries the contract itself
 
-Since `feature-forage-contract` US-004 every `v*` Release has two assets:
+Since `feature-forage-contract` US-004 every `v*` Release carries the OpenAPI pair, and
+since contract 1.10.0 (`mcp-tool-contract`) it carries the MCP tool pair too — four assets:
 
 | Asset | What it is |
 |---|---|
 | `openapi.yaml` | the frozen wire contract at that tag |
 | `openapi.yaml.sha256` | its committed anchor — a `sha256sum`-format line naming the basename, so it verifies from any directory |
+| `mcp-tools.json` | the served MCP `tools/list` tool objects and accepted protocol versions at that tag |
+| `mcp-tools.json.sha256` | its committed anchor, same format |
 
 They are attached by `gh release create` itself, not by a later upload step, so a
 Release that exists without them is a failed step rather than a quietly
@@ -939,6 +942,9 @@ document and anchor replaced together verify perfectly against each other.
 The third copy — `/app/contract/openapi.yaml` inside the image — is checked by
 the `smoke` job on every run, against the same anchor and against the running
 container's own `contract_version`.
+The same holds for the MCP pair: the publish job downloads and verifies both
+assets against the anchors committed at the tag, and `smoke` checks
+`/app/contract/mcp-tools.json` in the image (images older than 1.10.0 are skipped).
 
 ## Reproducible builds
 
