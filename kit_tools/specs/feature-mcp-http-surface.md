@@ -181,33 +181,33 @@ unimportable in a subprocess.
   `tests/test_compose_fragments.py` asserts those lists.
 
 **Acceptance Criteria:**
-- [ ] Gate resolution:
+- [x] Gate resolution:
   - [ ] unset → disabled (`source=default`)
   - [ ] `config.yaml` `mcp.enabled: true` → enabled (`source=config`)
   - [ ] env `1`/`0` override config (`source=env`)
-- [ ] Boot is refused, with a closed reason that does not contain the offending value (test with a
+- [x] Boot is refused, with a closed reason that does not contain the offending value (test with a
       sentinel), for each of:
   - [ ] any other env value
   - [ ] a non-bool `mcp.enabled`
   - [ ] each malformed `allowed_hosts`/`allowed_origins` form listed in the hints: bare `*`, wildcard
         subdomain, scheme wildcard, path, too many, too long
   - [ ] an empty `allowed_hosts` with the gate open
-- [ ] Config handling (tests):
+- [x] Config handling (tests):
   - [ ] the shipped `config.yaml` boots with no `config_unknown_key` warning
   - [ ] `docs/configuration.md` documents the four `mcp` keys and `tests/test_contract_metrics.py`
         passes
   - [ ] the `mcp:` block merges through `FORAGE_CONFIG_OVERLAY`, with lists replacing
   - [ ] an unknown `mcp.*` leaf in an overlay is refused
-- [ ] Gate open with `mcp` not importable refuses boot with a fixed message naming the extra
+- [x] Gate open with `mcp` not importable refuses boot with a fixed message naming the extra
       (subprocess test)
-- [ ] Gate closed → `mcp` is absent from `sys.modules` after boot and lifespan (subprocess test)
-- [ ] Gate open without a token logs exactly one `mcp_enabled_without_token` WARNING; with a token,
+- [x] Gate closed → `mcp` is absent from `sys.modules` after boot and lifespan (subprocess test)
+- [x] Gate open without a token logs exactly one `mcp_enabled_without_token` WARNING; with a token,
       none
-- [ ] Compose fragments pass `FORAGE_MCP_ENABLED` through as a bare name;
+- [x] Compose fragments pass `FORAGE_MCP_ENABLED` through as a bare name;
       `tests/test_compose_fragments.py` asserts it
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Define the `search` and `retrieve` tools on the SDK's low-level `Server`
 
