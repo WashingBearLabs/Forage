@@ -139,25 +139,25 @@ a subprocess harness (US-001 hints). No sockets are opened.
   `mcp.allowed_hosts` must include it (spec 2). The 421 message says so (US-002).
 
 **Acceptance Criteria:**
-- [ ] `python -m mcp_relay --url <u>` lists exactly the upstream's tools and forwards calls. Results
+- [x] `python -m mcp_relay --url <u>` lists exactly the upstream's tools and forwards calls. Results
       (structured content, `isError`, text content) equal a direct `/mcp` call for the same arguments
       (test)
-- [ ] An upstream tool error (`isError: true`) passes through unchanged (test)
-- [ ] After a simulated upstream network error, the failed call returns an MCP error, and the next call
+- [x] An upstream tool error (`isError: true`) passes through unchanged (test)
+- [x] After a simulated upstream network error, the failed call returns an MCP error, and the next call
       succeeds without restarting the relay (test)
-- [ ] The subprocess harness test shows:
+- [x] The subprocess harness test shows:
   - [ ] every stdout line is a JSON-RPC message, including after stray writes via `print`,
         `sys.stdout.buffer` and `os.write(1)`, and at exit
   - [ ] the stray output lands on stderr
   - [ ] closing stdin exits 0
-- [ ] The HTTP client the relay builds has `trust_env=False`, a 30 s / 300 s-read timeout and no
+- [x] The HTTP client the relay builds has `trust_env=False`, a 30 s / 300 s-read timeout and no
       redirect following (test)
-- [ ] A `--url` with userinfo, a query string or a fragment is refused with a fixed message that does
+- [x] A `--url` with userinfo, a query string or a fragment is refused with a fixed message that does
       not echo it (test)
-- [ ] `mcp_relay.py` is in the Dockerfile `COPY` list, and `tests/test_dockerfile.py` asserts it
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `mcp_relay.py` is in the Dockerfile `COPY` list, and `tests/test_dockerfile.py` asserts it
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Carry the token safely and fail loudly on the upstream
 
