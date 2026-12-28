@@ -268,12 +268,12 @@ statements, and a read-through.
   Leave historical records alone.
 
 **Acceptance Criteria:**
-- [ ] `docs/releases.md` has an Unreleased entry for contract 1.10.0
-- [ ] The vision, SYNOPSIS, CODE_ARCH, SERVICE_MAP, INFRA_ARCH, DECISIONS and MILESTONES describe T4.2
+- [x] `docs/releases.md` has an Unreleased entry for contract 1.10.0
+- [x] The vision, SYNOPSIS, CODE_ARCH, SERVICE_MAP, INFRA_ARCH, DECISIONS and MILESTONES describe T4.2
       as built
-- [ ] No doc that states the current contract version still says 1.9.0 (grep listed in Implementation
+- [x] No doc that states the current contract version still says 1.9.0 (grep listed in Implementation
       Notes)
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
