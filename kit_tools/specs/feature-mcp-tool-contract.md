@@ -148,17 +148,17 @@ functions patched.
   are not tools. The mirror rule runs tool → route, not route → tool.
 
 **Acceptance Criteria:**
-- [ ] `check_tool_mirrors` passes for the real app and the real `TOOL_ROUTES`
-- [ ] It reports a problem for each negative case (tests):
+- [x] `check_tool_mirrors` passes for the real app and the real `TOOL_ROUTES`
+- [x] It reports a problem for each negative case (tests):
   - [ ] a tool without a route
   - [ ] a route with a different request model
   - [ ] a different response model
   - [ ] a listed schema that differs from its model
   - [ ] a served tool that is missing from `TOOL_ROUTES`
-- [ ] Each tool's call reaches the patched shared function (test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Each tool's call reaches the patched shared function (test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Verify the in-image copy in `contract_smoke.py`, staying compatible with older images
 
