@@ -2582,30 +2582,28 @@ app.add_middleware(BearerAuthMiddleware)
 # -- Error handler --
 
 
-@app.exception_handler(RequestValidationError)
-async def request_validation_error_handler(
-    request: Request,
-    exc: RequestValidationError,
-) -> JSONResponse:
-    """Never let validation input escape through a body or chained traceback.
+def redact_validation_errors(
+    errors: Sequence[object], route: str
+) -> list[dict[str, object]]:
+    """Reduce validation errors to ``loc``/``msg``/``type`` with allowlisted locs.
 
-    Request validators must keep messages and error codes content-free.
-    Locations are guarded here against the owned models and route signature.
-    The description-admitted window keys and constants retire at the next
-    MINOR (GOVERNANCE ruling (l)).
+    Shared by the HTTP 422 handler and non-HTTP callers (the MCP surface).
+    ``route`` must be a key of ``_ROUTE_LOC_ALLOWLIST`` or ``"other"``; any
+    other value returns ``[]`` and logs a fixed line, never the value. Owns the
+    100-entry cap, both log lines and the fail-closed fallback: it never
+    raises, and a malformed entry yields ``[]`` with only the exception type
+    logged, so no caller bytes can be chained into an exception.
     """
+    if route != "other" and route not in _ROUTE_LOC_ALLOWLIST:
+        logger.warning("validation_errors_unknown_route")
+        return []
     try:
-        path = getattr(request.scope.get("route"), "path", None)
-        route = (
-            path if isinstance(path, str) and path in _ROUTE_LOC_ALLOWLIST else "other"
-        )
         allowed = _FRAMEWORK_LOC_SEGMENTS | _ROUTE_LOC_ALLOWLIST.get(route, frozenset())
-        errors = exc.errors()
         items: list[dict[str, object]] = []
         dropped = 0
         for error in errors[:_MAX_VALIDATION_ERRORS]:
             if not isinstance(error, Mapping):
-                continue
+                raise TypeError("malformed validation entry")
             entry = cast(Mapping[str, Any], error)
             loc: list[str | int] = []
             for segment in entry.get("loc", ()):
@@ -2622,7 +2620,6 @@ async def request_validation_error_handler(
                     "type": str(entry.get("type", "")),
                 }
             )
-        response = JSONResponse(status_code=422, content={"detail": items})
         if len(errors) > _MAX_VALIDATION_ERRORS:
             logger.warning(
                 "validation_422_truncated — count=%d route=%s", len(errors), route
@@ -2631,7 +2628,33 @@ async def request_validation_error_handler(
             logger.warning(
                 "validation_422_loc_dropped — dropped=%d route=%s", dropped, route
             )
-        return response
+        return items
+    except Exception as exc:
+        # Log the type only: the message may carry caller bytes.
+        logger.warning("validation_errors_redaction_failed — %s", type(exc).__name__)
+        return []
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Never let validation input escape through a body or chained traceback.
+
+    Request validators must keep messages and error codes content-free.
+    Locations are guarded by :func:`redact_validation_errors` against the
+    owned models and route signature.
+    The description-admitted window keys and constants retire at the next
+    MINOR (GOVERNANCE ruling (l)).
+    """
+    try:
+        path = getattr(request.scope.get("route"), "path", None)
+        route = (
+            path if isinstance(path, str) and path in _ROUTE_LOC_ALLOWLIST else "other"
+        )
+        items = redact_validation_errors(exc.errors(), route)
+        return JSONResponse(status_code=422, content={"detail": items})
     except Exception:
         # Raising here chains exc, whose string/repr and body carry caller bytes.
         return JSONResponse(status_code=422, content={"detail": []})
