@@ -1,6 +1,6 @@
 ---
 feature: mcp-tool-contract
-status: active
+status: completed
 session_ready: true
 depends_on: [mcp-http-surface]
 vision_ref: "T4.2 — MCP surface: tool schemas versioned and drift-gated like contract/openapi.yaml"
@@ -10,7 +10,8 @@ epic: forage-mcp-surface
 epic_seq: 3
 epic_final: false
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Feature Spec: MCP Tool Schemas as a Governed Contract Artifact
