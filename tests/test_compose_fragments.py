@@ -567,6 +567,7 @@ class TestSearchProviderPassthrough:
         "FORAGE_MODEL_ID",
         "FORAGE_MODEL_REVISION",
         "FORAGE_EXTRACT_ROUTE_ENABLED",
+        "FORAGE_MCP_ENABLED",
         "FORAGE_FETCH_TRANSPORT",
         "FORAGE_API_TOKEN",
     ],

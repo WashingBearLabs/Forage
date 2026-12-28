@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import State
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+import mcp_surface
 import model_fetcher
 from cache import (
     CacheConfigurationError,
@@ -550,6 +551,10 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "search_brave_chunk_max_chars",
         "search_brave_query_max_chars",
         "extract_route_enabled",
+        "mcp",
+        "mcp.enabled",
+        "mcp.allowed_hosts",
+        "mcp.allowed_origins",
         "cache",
         "cache.max_entries",
         "cache.max_bytes",
@@ -655,6 +660,8 @@ CAPABILITY_BRAVE_API_KEY = "brave_api_key"
 CAPABILITY_CACHE_HMAC_KEY = "cache_hmac_key"
 # Contract 1.6.0: a consumer reads it once instead of probing POST /extract.
 CAPABILITY_EXTRACT_ROUTE = "extract_route"
+# Contract 1.10.0: present only while the `/mcp` gate is open.
+CAPABILITY_MCP = "mcp"
 
 
 class HealthResponse(BaseModel):
@@ -707,8 +714,8 @@ class HealthResponse(BaseModel):
         description=(
             "Capabilities this deployment advertises, as a presence map: a "
             "key is present with the value 1 when the capability is "
-            "available and absent otherwise. Four keys are defined in "
-            "contract 1.6.0. 'search_sanitization' (contract 1.1.0) is a "
+            "available and absent otherwise. Five keys are defined as of "
+            "contract 1.10.0. 'search_sanitization' (contract 1.1.0) is a "
             "runtime claim, present when PromptGuard is loaded — or when "
             "the break-glass override is armed; see docs/configuration.md, "
             "which only ever forces this key. 'brave_api_key' (contract "
@@ -724,7 +731,10 @@ class HealthResponse(BaseModel):
             "/extract's release gate open — FORAGE_EXTRACT_ROUTE_ENABLED, else "
             "config.yaml's extract_route_enabled — and absent when the route "
             "answers 404 'route_disabled'; untouched by the break-glass "
-            "override. Deliberately a dict "
+            "override. 'mcp' (contract 1.10.0) is present when this start "
+            "resolved the MCP surface's release gate open — FORAGE_MCP_ENABLED, "
+            "else config.yaml's mcp.enabled — and absent when '/mcp' is not "
+            "served; untouched by the break-glass override. Deliberately a dict "
             "rather than an enum: a consumer reads the keys it knows and "
             "ignores the rest, so a future capability is an additive-safe "
             "MINOR change."
@@ -1291,6 +1301,90 @@ class PolicyMetricsResponse(BaseModel):
     )
 
 
+class McpCallsMetricsResponse(BaseModel):
+    """``mcp.calls``: calls to a known tool, counted at dispatch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    search: int = Field(
+        description="`search` tool calls, whether they ended in success or `isError`."
+    )
+    retrieve: int = Field(
+        description="`retrieve` tool calls, whether they ended in success or `isError`."
+    )
+
+
+class McpToolErrorsMetricsResponse(BaseModel):
+    """``mcp.tool_errors``: tool calls that ended `isError`, by closed kind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invalid_arguments: int = Field(
+        description="Arguments that failed the mirrored route's request model."
+    )
+    unknown_tool: int = Field(description="A call naming no served tool.")
+    internal: int = Field(
+        description=(
+            "An unexpected failure inside a tool, or a pipeline error code "
+            "this section does not list."
+        )
+    )
+    blocked_domain: int = Field(description="Pipeline error `blocked_domain`.")
+    busy: int = Field(description="Pipeline error `busy`.")
+    content_too_large: int = Field(description="Pipeline error `content_too_large`.")
+    extraction_failed: int = Field(description="Pipeline error `extraction_failed`.")
+    fetch_error: int = Field(description="Pipeline error `fetch_error`.")
+    fetch_timeout: int = Field(description="Pipeline error `fetch_timeout`.")
+    invalid_url: int = Field(description="Pipeline error `invalid_url`.")
+    private_ip: int = Field(description="Pipeline error `private_ip`.")
+    search_unavailable: int = Field(description="Pipeline error `search_unavailable`.")
+    searxng_error: int = Field(description="Pipeline error `searxng_error`.")
+    searxng_unavailable: int = Field(
+        description="Pipeline error `searxng_unavailable`."
+    )
+
+
+class McpRefusalsMetricsResponse(BaseModel):
+    """``mcp.refusals``: requests under `/mcp` refused before a tool ran."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: int = Field(description="401 from the bearer token, with the gate open.")
+    too_large: int = Field(description="413: body over the size cap.")
+    bad_request: int = Field(description="400: malformed request.")
+    host: int = Field(description="421: `Host` not in the allowlist.")
+    origin: int = Field(description="403: `Origin` not in the allowlist.")
+    method_not_allowed: int = Field(description="405: method not served.")
+    not_acceptable: int = Field(description="406: `Accept` not satisfiable.")
+    not_found: int = Field(description="404: unknown method or unknown path.")
+
+
+class McpMetricsResponse(BaseModel):
+    """The ``mcp`` section: MCP calls, tool errors and refusals.
+
+    Every key is fixed; none is derived from anything a caller sends. All zero
+    while the `/mcp` gate is closed. Added in contract 1.10.0.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    calls: McpCallsMetricsResponse = Field(
+        description="Calls to a known tool, counted at dispatch, one per tool."
+    )
+    tool_errors: McpToolErrorsMetricsResponse = Field(
+        description=(
+            "Tool calls that ended `isError`, one counter per member of a "
+            "fixed set. An unrecognised pipeline error code counts as `internal`."
+        )
+    )
+    refusals: McpRefusalsMetricsResponse = Field(
+        description=(
+            "Requests under `/mcp` refused before a tool ran, one counter per "
+            "kind, each request under the first check that refused it."
+        )
+    )
+
+
 # ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
@@ -1327,6 +1421,7 @@ class MetricsResponse(BaseModel):
     cache: CacheMetricsResponse
     model: ModelMetricsResponse
     policy: PolicyMetricsResponse
+    mcp: McpMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -1732,6 +1827,37 @@ class PolicyMetrics:
                 self.ignored[token] += 1
 
 
+class McpMetrics:
+    """``mcp`` counters over closed key sets; nothing a caller sends is a key.
+
+    Each recorder drops a key outside its set (a tool error code outside the
+    set lands in ``internal``), so cardinality cannot grow.
+    """
+
+    def __init__(self) -> None:
+        self.calls: dict[str, int] = dict.fromkeys(mcp_surface.METRIC_CALL_KEYS, 0)
+        self.tool_errors: dict[str, int] = dict.fromkeys(
+            mcp_surface.METRIC_TOOL_ERROR_KEYS, 0
+        )
+        self.refusals: dict[str, int] = dict.fromkeys(
+            mcp_surface.METRIC_REFUSAL_KEYS, 0
+        )
+
+    def record_call(self, tool: str) -> None:
+        """Count one call to a known tool; an unknown name is never counted."""
+        if tool in self.calls:
+            self.calls[tool] += 1
+
+    def record_tool_error(self, kind: str) -> None:
+        """Count one tool error; an unrecognised kind lands in ``internal``."""
+        self.tool_errors[kind if kind in self.tool_errors else "internal"] += 1
+
+    def record_refusal(self, kind: str) -> None:
+        """Count one refused request; an unknown kind is never counted."""
+        if kind in self.refusals:
+            self.refusals[kind] += 1
+
+
 class ExtractionAdmissionController:
     """Bound active extraction work and pre-multipart waiting requests."""
 
@@ -1926,6 +2052,114 @@ def _route_path(scope: Scope) -> str:
     return path
 
 
+MCP_PREFIX = "/mcp"
+
+
+def _is_mcp_path(scope: Scope) -> bool:
+    """Whether the request is under ``/mcp``, as routing (not the proxy) sees it.
+
+    The one predicate both the dispatcher and the auth-refusal accounting read,
+    so they cannot disagree behind a prefixing proxy.
+    """
+    path = _route_path(scope)
+    return path == MCP_PREFIX or path.startswith(MCP_PREFIX + "/")
+
+
+class McpDispatchMiddleware:
+    """Claim every ``/mcp`` request before routing and serve it exactly.
+
+    Never ``app.mount``: Starlette would 307 ``POST /mcp`` to ``/mcp/`` with a
+    ``Location`` built from the caller's ``Host``, ahead of the SDK's own Host
+    check. A claimed request never reaches the router, so ``redirect_slashes``
+    cannot fire. ``/mcp`` and ``/mcp/`` go to the sub-app on ``app.state``; every
+    other path under the prefix, and every path while no sub-app is installed,
+    gets the unknown-route 404. Runs inside ``BearerAuthMiddleware``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Forward, refuse or pass on."""
+        if scope["type"] != "http" or not _is_mcp_path(scope):
+            await self._app(scope, receive, send)
+            return
+        state: State | None = getattr(scope.get("app"), "state", None)
+        sub_app: ASGIApp | None = getattr(state, "mcp_app", None)
+        if sub_app is None or _route_path(scope) not in (MCP_PREFIX, MCP_PREFIX + "/"):
+            await JSONResponse(
+                status_code=404,
+                content={"detail": "Not Found"},
+            )(scope, receive, _counting_send(send, state))
+            return
+        forwarded = dict(scope)
+        forwarded["path"] = mcp_surface.MCP_STREAMABLE_PATH
+        forwarded["raw_path"] = mcp_surface.MCP_STREAMABLE_PATH.encode()
+        forwarded["root_path"] = ""
+        await sub_app(
+            cast(Scope, forwarded),
+            receive,
+            _scrubbing_send(_counting_send(send, state)),
+        )
+
+
+def _mcp_gate_open(state: State | None) -> bool:
+    """Whether this start resolved the ``/mcp`` gate open (false with no verdict)."""
+    settings: mcp_surface.McpSettings | None = getattr(state, "mcp_settings", None)
+    return settings is not None and settings.enabled
+
+
+def _count_mcp_refusal(state: State | None, kind: str) -> None:
+    """Count one refused ``/mcp`` request, only while the gate is open."""
+    metrics: McpMetrics | None = getattr(state, "mcp_metrics", None)
+    if metrics is not None and _mcp_gate_open(state):
+        metrics.record_refusal(kind)
+
+
+def _counting_send(send: Send, state: State | None) -> Send:
+    """Count the refusal kind of the response's status, once per response."""
+
+    async def wrapper(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            kind = mcp_surface.REFUSAL_STATUS_KEYS.get(message["status"])
+            if kind is not None:
+                _count_mcp_refusal(state, kind)
+        await send(message)
+
+    return wrapper
+
+
+def _scrubbing_send(send: Send) -> Send:
+    """Buffer the sub-app's response and rebuild its JSON-RPC errors.
+
+    The sub-app runs with ``json_response=True``, so a response is one complete
+    body. A body-less 202/204 passes. Anything else must be ``application/json``
+    holding valid JSON, or it is replaced by the fixed ``-32603`` error with the
+    status kept. ``Content-Length`` is fixed after any rewrite.
+    """
+    start: Message | None = None
+    chunks: list[bytes] = []
+
+    async def wrapper(message: Message) -> None:
+        nonlocal start
+        if message["type"] == "http.response.start":
+            start = message
+            return
+        if message["type"] != "http.response.body" or start is None:
+            await send(message)
+            return
+        chunks.append(message.get("body", b""))
+        if message.get("more_body", False):
+            return
+        headers, out = mcp_surface.scrubbed_response(
+            start["status"], start["headers"], b"".join(chunks)
+        )
+        await send({**start, "headers": headers})
+        await send({"type": "http.response.body", "body": out})
+
+    return wrapper
+
+
 class BearerAuthMiddleware:
     """Require the bearer token on everything but ``/health``, when one is set.
 
@@ -1955,6 +2189,8 @@ class BearerAuthMiddleware:
         ):
             await self._app(scope, receive, send)
             return
+        if _is_mcp_path(scope):
+            _count_mcp_refusal(state, "auth")
         response = JSONResponse(
             status_code=401,
             content=Unauthorized401Response(
@@ -2310,6 +2546,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.search_metrics = SearchMetrics()
     app.state.retrieve_metrics = RetrieveMetrics()
     app.state.policy_metrics = PolicyMetrics()
+    app.state.mcp_metrics = McpMetrics()
     app.state.retrieve_admission = ExtractionAdmissionController.from_retrieve_settings(
         retrieve_settings,
         app.state.retrieve_metrics,
@@ -2332,6 +2569,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     api_token_digest = _resolve_api_token_digest()
     app.state.api_token_digest = api_token_digest
     app.state.auth_required = api_token_digest is not None
+
+    # The MCP gate and transport allowlists are resolved once, here, after the
+    # token so the no-token warning reads the same flag the middleware does.
+    # A closed gate never imports the SDK.
+    mcp_settings = mcp_surface.resolve_mcp_settings(config, os.environ)
+    app.state.mcp_settings = mcp_settings
+    logger.info(
+        "mcp_resolved — enabled=%d source=%s",
+        int(mcp_settings.enabled),
+        mcp_settings.source,
+    )
+    if mcp_settings.enabled:
+        mcp_surface.require_sdk()
+        if not app.state.auth_required:
+            logger.warning(
+                "mcp_enabled_without_token — /mcp is open to anything that can "
+                "reach this port; set FORAGE_API_TOKEN or keep the network private"
+            )
 
     # Resolved unconditionally, on the same posture as
     # `cache_settings_from_config` below: whether or not "brave" is in the
@@ -2462,7 +2717,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.model_acquisition = acquisition
     app.state.model_task = asyncio.create_task(acquisition.run())
 
-    yield
+    # The MCP sub-app is built per lifespan entry: a session manager's `run()`
+    # is single-use. The stack closes it on every exit, including a failure
+    # between here and the yield.
+    mcp_stack = AsyncExitStack()
+    app.state.mcp_app = None
+    try:
+        if mcp_settings.enabled:
+            app.state.mcp_app = await mcp_surface.start_mcp_surface(
+                app.state, mcp_stack, mcp_settings
+            )
+        yield
+    finally:
+        app.state.mcp_app = None
+        await mcp_stack.aclose()
 
     # Shutdown. The acquisition loop has no ending of its own short of a loaded
     # classifier, so cancelling it is not tidiness — it is the only thing that
@@ -2546,6 +2814,7 @@ app.state.extraction_admission = ExtractionAdmissionController(
 app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
 app.state.policy_metrics = PolicyMetrics()
+app.state.mcp_metrics = McpMetrics()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.
@@ -2570,9 +2839,13 @@ app.state.classification_semaphore = asyncio.Semaphore(
 )
 app.state.cache_metrics = CacheMetrics()
 app.state.cache_signing_active = False
+# `None` means "no sub-app installed": `/mcp` answers the unknown-route 404.
+app.state.mcp_app = None
 # Lifespan-free fallbacks: auth off, no digest.
 app.state.api_token_digest = None
 app.state.auth_required = False
+# Innermost: runs after auth and claims `/mcp` before the router sees it.
+app.add_middleware(McpDispatchMiddleware)
 app.add_middleware(DocumentSizeLimitMiddleware)
 app.add_middleware(ExtractionAdmissionMiddleware)
 # Last added is outermost: authentication runs before the two above.
@@ -2582,30 +2855,28 @@ app.add_middleware(BearerAuthMiddleware)
 # -- Error handler --
 
 
-@app.exception_handler(RequestValidationError)
-async def request_validation_error_handler(
-    request: Request,
-    exc: RequestValidationError,
-) -> JSONResponse:
-    """Never let validation input escape through a body or chained traceback.
+def redact_validation_errors(
+    errors: Sequence[object], route: str
+) -> list[dict[str, object]]:
+    """Reduce validation errors to ``loc``/``msg``/``type`` with allowlisted locs.
 
-    Request validators must keep messages and error codes content-free.
-    Locations are guarded here against the owned models and route signature.
-    The description-admitted window keys and constants retire at the next
-    MINOR (GOVERNANCE ruling (l)).
+    Shared by the HTTP 422 handler and non-HTTP callers (the MCP surface).
+    ``route`` must be a key of ``_ROUTE_LOC_ALLOWLIST`` or ``"other"``; any
+    other value returns ``[]`` and logs a fixed line, never the value. Owns the
+    100-entry cap, both log lines and the fail-closed fallback: it never
+    raises, and a malformed entry yields ``[]`` with only the exception type
+    logged, so no caller bytes can be chained into an exception.
     """
+    if route != "other" and route not in _ROUTE_LOC_ALLOWLIST:
+        logger.warning("validation_errors_unknown_route")
+        return []
     try:
-        path = getattr(request.scope.get("route"), "path", None)
-        route = (
-            path if isinstance(path, str) and path in _ROUTE_LOC_ALLOWLIST else "other"
-        )
         allowed = _FRAMEWORK_LOC_SEGMENTS | _ROUTE_LOC_ALLOWLIST.get(route, frozenset())
-        errors = exc.errors()
         items: list[dict[str, object]] = []
         dropped = 0
         for error in errors[:_MAX_VALIDATION_ERRORS]:
             if not isinstance(error, Mapping):
-                continue
+                raise TypeError("malformed validation entry")
             entry = cast(Mapping[str, Any], error)
             loc: list[str | int] = []
             for segment in entry.get("loc", ()):
@@ -2622,7 +2893,6 @@ async def request_validation_error_handler(
                     "type": str(entry.get("type", "")),
                 }
             )
-        response = JSONResponse(status_code=422, content={"detail": items})
         if len(errors) > _MAX_VALIDATION_ERRORS:
             logger.warning(
                 "validation_422_truncated — count=%d route=%s", len(errors), route
@@ -2631,7 +2901,33 @@ async def request_validation_error_handler(
             logger.warning(
                 "validation_422_loc_dropped — dropped=%d route=%s", dropped, route
             )
-        return response
+        return items
+    except Exception as exc:
+        # Log the type only: the message may carry caller bytes.
+        logger.warning("validation_errors_redaction_failed — %s", type(exc).__name__)
+        return []
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Never let validation input escape through a body or chained traceback.
+
+    Request validators must keep messages and error codes content-free.
+    Locations are guarded by :func:`redact_validation_errors` against the
+    owned models and route signature.
+    The description-admitted window keys and constants retire at the next
+    MINOR (GOVERNANCE ruling (l)).
+    """
+    try:
+        path = getattr(request.scope.get("route"), "path", None)
+        route = (
+            path if isinstance(path, str) and path in _ROUTE_LOC_ALLOWLIST else "other"
+        )
+        items = redact_validation_errors(exc.errors(), route)
+        return JSONResponse(status_code=422, content={"detail": items})
     except Exception:
         # Raising here chains exc, whose string/repr and body carry caller bytes.
         return JSONResponse(status_code=422, content={"detail": []})
@@ -2745,6 +3041,8 @@ async def health(request: Request) -> HealthResponse:
         extraction_settings.route_enabled
     ):
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
+    if _mcp_gate_open(request.app.state):
+        capabilities[CAPABILITY_MCP] = 1
 
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state
@@ -2796,6 +3094,7 @@ async def metrics(request: Request) -> dict[str, Any]:
     cache_metrics: CacheMetrics = request.app.state.cache_metrics
     model_metrics: ModelMetrics = request.app.state.model_metrics
     policy_metrics: PolicyMetrics = request.app.state.policy_metrics
+    mcp_metrics: McpMetrics = request.app.state.mcp_metrics
     device = _device_snapshot(getattr(request.app.state, "classifier", None))
     return {
         "contract_version": CONTRACT_VERSION,
@@ -2904,6 +3203,13 @@ async def metrics(request: Request) -> dict[str, Any]:
             "ignored": dict(policy_metrics.ignored),
             "served_flagged": dict(policy_metrics.served_flagged),
         },
+        # Closed key sets; all zero while the `/mcp` gate is closed
+        # (contract 1.10.0).
+        "mcp": {
+            "calls": dict(mcp_metrics.calls),
+            "tool_errors": dict(mcp_metrics.tool_errors),
+            "refusals": dict(mcp_metrics.refusals),
+        },
     }
 
 
@@ -2942,6 +3248,83 @@ def promptguard_threshold_is_valid(config: dict[str, Any]) -> bool:
     return 0.0 <= threshold <= 1.0
 
 
+async def perform_retrieve(state: State, body: RetrieveRequest) -> RetrievedContent:
+    """Run one retrieve call: the single path for every surface that serves it.
+
+    Owns domain normalization, policy resolution, metrics and the
+    effective-policy stamp. A ``PipelineError`` is counted here and
+    propagates; mapping it to a status belongs to the caller.
+    """
+    retrieve_metrics: RetrieveMetrics = state.retrieve_metrics
+    retrieve_metrics.requests += 1
+    try:
+        retrieve_settings: RetrieveSettings = state.retrieve_settings
+        budget: int = state.policy_domain_entries_max_bytes
+        # Refuse the entire denylist before canonicalising any caller entry.
+        if domain_list_bytes(body.blocked_domains) > budget:
+            raise PipelineError(
+                error="content_too_large",
+                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
+                request_id=uuid.uuid4().hex,
+            )
+        requested_trusted, trusted_dropped = normalize_domain_entries(
+            body.trusted_domains, denylist=False, budget_bytes=budget
+        )
+        requested_verified, verified_dropped = normalize_domain_entries(
+            body.verified_domains, denylist=False, budget_bytes=budget
+        )
+        blocked_domains, blocked_dropped = normalize_domain_entries(
+            body.blocked_domains, denylist=True, budget_bytes=None
+        )
+        retrieve_metrics.policy_invalid_domain_entry += (
+            trusted_dropped + verified_dropped + blocked_dropped
+        )
+        policy = resolve(
+            state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                trusted_domains=requested_trusted,
+                verified_domains=requested_verified,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="retrieve",
+        )
+        content = await run_retrieve_pipeline(
+            body,
+            cache=state.cache,
+            classifier=state.classifier,
+            config=state.config,
+            sanitizer_revision=_resolved_sanitizer_revision(state),
+            policy=policy,
+            promptguard_settings=state.promptguard_settings,
+            settings=retrieve_settings,
+            retrieve_metrics=retrieve_metrics,
+            classification_semaphore=state.classification_semaphore,
+            extraction_settings=state.extraction_settings,
+            admission=state.retrieve_admission,
+        )
+    except PipelineError as exc:
+        retrieve_metrics.record_error(exc.error)
+        if exc.reason == contract.PROMPTGUARD_BUDGET:
+            retrieve_metrics.promptguard_budget_refusals += 1
+        raise
+    retrieve_metrics.record_content(content)
+    policy_metrics: PolicyMetrics = state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    if content.quarantine_waived:
+        policy_metrics.record_served_flagged("retrieve")
+    return content.model_copy(
+        update={
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
+        }
+    )
+
+
 @app.post(
     "/retrieve",
     response_model=RetrievedContent,
@@ -2972,74 +3355,7 @@ async def retrieve(request: Request, body: RetrieveRequest) -> RetrievedContent:
     (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
-    retrieve_metrics: RetrieveMetrics = request.app.state.retrieve_metrics
-    retrieve_metrics.requests += 1
-    try:
-        retrieve_settings: RetrieveSettings = request.app.state.retrieve_settings
-        budget: int = request.app.state.policy_domain_entries_max_bytes
-        # Refuse the entire denylist before canonicalising any caller entry.
-        if domain_list_bytes(body.blocked_domains) > budget:
-            raise PipelineError(
-                error="content_too_large",
-                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
-                request_id=uuid.uuid4().hex,
-            )
-        requested_trusted, trusted_dropped = normalize_domain_entries(
-            body.trusted_domains, denylist=False, budget_bytes=budget
-        )
-        requested_verified, verified_dropped = normalize_domain_entries(
-            body.verified_domains, denylist=False, budget_bytes=budget
-        )
-        blocked_domains, blocked_dropped = normalize_domain_entries(
-            body.blocked_domains, denylist=True, budget_bytes=None
-        )
-        retrieve_metrics.policy_invalid_domain_entry += (
-            trusted_dropped + verified_dropped + blocked_dropped
-        )
-        policy = resolve(
-            request.app.state.operator_policy,
-            RequestPolicyInputs(
-                fail_closed=body.promptguard_fail_closed,
-                threshold=body.promptguard_threshold,
-                trusted_domains=requested_trusted,
-                verified_domains=requested_verified,
-                blocked_domains=blocked_domains,
-                require_enforcement=body.require_enforcement,
-            ),
-            route="retrieve",
-        )
-        content = await run_retrieve_pipeline(
-            body,
-            cache=request.app.state.cache,
-            classifier=request.app.state.classifier,
-            config=request.app.state.config,
-            sanitizer_revision=_resolved_sanitizer_revision(request.app.state),
-            policy=policy,
-            promptguard_settings=request.app.state.promptguard_settings,
-            settings=retrieve_settings,
-            retrieve_metrics=retrieve_metrics,
-            classification_semaphore=request.app.state.classification_semaphore,
-            extraction_settings=request.app.state.extraction_settings,
-            admission=request.app.state.retrieve_admission,
-        )
-    except PipelineError as exc:
-        retrieve_metrics.record_error(exc.error)
-        if exc.reason == contract.PROMPTGUARD_BUDGET:
-            retrieve_metrics.promptguard_budget_refusals += 1
-        raise
-    retrieve_metrics.record_content(content)
-    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
-    policy_metrics.record_ignored(policy.ignored)
-    if content.quarantine_waived:
-        policy_metrics.record_served_flagged("retrieve")
-    return content.model_copy(
-        update={
-            "effective_promptguard_fail_closed": policy.fail_closed,
-            "effective_promptguard_threshold": policy.threshold,
-            "ignored_policy_inputs": list(policy.ignored),
-            "enforcement": policy.enforcement,
-        }
-    )
+    return await perform_retrieve(request.app.state, body)
 
 
 @app.post(
@@ -3212,6 +3528,87 @@ async def extract(
             spool.path.unlink(missing_ok=True)
 
 
+async def perform_search(state: State, body: SearchRequest) -> SearchResponse:
+    """Run one search call: the single path for every surface that serves it.
+
+    Owns provider-chain request policy, domain normalization, policy
+    resolution, metrics and the effective-policy stamp. A ``PipelineError``
+    is counted here and propagates; mapping it to a status belongs to the
+    caller.
+    """
+    search_metrics: SearchMetrics = state.search_metrics
+    search_metrics.requests += 1
+    search_targets: SearchTargets = state.search_targets
+    configured_chain = _resolved_search_providers(state)
+    effective_chain, ignored_count = apply_request_policy(configured_chain, body)
+    search_metrics.policy_unknown_provider += ignored_count
+    try:
+        budget: int = state.policy_domain_entries_max_bytes
+        if domain_list_bytes(body.blocked_domains) > budget:
+            raise PipelineError(
+                error="search_unavailable",
+                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
+                request_id=uuid.uuid4().hex,
+            )
+        blocked_domains, blocked_dropped = normalize_domain_entries(
+            body.blocked_domains, denylist=True, budget_bytes=None
+        )
+        search_metrics.policy_invalid_domain_entry += blocked_dropped
+        # `/search` has no trust lists; the operator's do not apply to it.
+        policy = resolve(
+            state.operator_policy,
+            RequestPolicyInputs(
+                fail_closed=body.promptguard_fail_closed,
+                threshold=body.promptguard_threshold,
+                blocked_domains=blocked_domains,
+                require_enforcement=body.require_enforcement,
+            ),
+            route="search",
+        )
+        # The policy 422 is raised inside the same `try` as the pipeline's
+        # own, so one `except` records every `search_unavailable` from the
+        # exception's typed `error` — there is no second, string-literal
+        # recording path to drift from `ErrorCode`.
+        if not effective_chain:
+            raise PipelineError(
+                error="search_unavailable",
+                reason=POLICY_EXCLUDED_ALL_PROVIDERS,
+                request_id=uuid.uuid4().hex,
+            )
+        response = await run_search_pipeline(
+            body,
+            providers=effective_chain,
+            configured_chain=configured_chain,
+            blocked_domains=blocked_domains,
+            config=state.config,
+            classifier=state.classifier,
+            policy=policy,
+            promptguard_settings=state.promptguard_settings,
+            search_metrics=search_metrics,
+            classification_semaphore=state.classification_semaphore,
+            classification_wait_seconds=(
+                state.retrieve_settings.promptguard_wait_seconds
+            ),
+            promptguard_latency_target_ms=search_targets.promptguard_latency_target_ms,
+            first_token_target_ms=search_targets.first_token_target_ms,
+        )
+    except PipelineError as exc:
+        search_metrics.record_error(exc.error)
+        raise
+    search_metrics.record_response(response)
+    policy_metrics: PolicyMetrics = state.policy_metrics
+    policy_metrics.record_ignored(policy.ignored)
+    policy_metrics.record_served_flagged("search", response.flagged_results)
+    return response.model_copy(
+        update={
+            "effective_promptguard_fail_closed": policy.fail_closed,
+            "effective_promptguard_threshold": policy.threshold,
+            "ignored_policy_inputs": list(policy.ignored),
+            "enforcement": policy.enforcement,
+        }
+    )
+
+
 @app.post(
     "/search",
     response_model=SearchResponse,
@@ -3243,74 +3640,4 @@ async def search(request: Request, body: SearchRequest) -> SearchResponse:
     (shipped as 0.85), then
     `promptguard_threshold_ceiling` bounds the requested or default value.
     """
-    search_metrics: SearchMetrics = request.app.state.search_metrics
-    search_metrics.requests += 1
-    search_targets: SearchTargets = request.app.state.search_targets
-    configured_chain = _resolved_search_providers(request.app.state)
-    effective_chain, ignored_count = apply_request_policy(configured_chain, body)
-    search_metrics.policy_unknown_provider += ignored_count
-    try:
-        budget: int = request.app.state.policy_domain_entries_max_bytes
-        if domain_list_bytes(body.blocked_domains) > budget:
-            raise PipelineError(
-                error="search_unavailable",
-                reason=POLICY_DOMAIN_LIST_TOO_LARGE,
-                request_id=uuid.uuid4().hex,
-            )
-        blocked_domains, blocked_dropped = normalize_domain_entries(
-            body.blocked_domains, denylist=True, budget_bytes=None
-        )
-        search_metrics.policy_invalid_domain_entry += blocked_dropped
-        # `/search` has no trust lists; the operator's do not apply to it.
-        policy = resolve(
-            request.app.state.operator_policy,
-            RequestPolicyInputs(
-                fail_closed=body.promptguard_fail_closed,
-                threshold=body.promptguard_threshold,
-                blocked_domains=blocked_domains,
-                require_enforcement=body.require_enforcement,
-            ),
-            route="search",
-        )
-        # The policy 422 is raised inside the same `try` as the pipeline's
-        # own, so one `except` records every `search_unavailable` from the
-        # exception's typed `error` — there is no second, string-literal
-        # recording path to drift from `ErrorCode`.
-        if not effective_chain:
-            raise PipelineError(
-                error="search_unavailable",
-                reason=POLICY_EXCLUDED_ALL_PROVIDERS,
-                request_id=uuid.uuid4().hex,
-            )
-        response = await run_search_pipeline(
-            body,
-            providers=effective_chain,
-            configured_chain=configured_chain,
-            blocked_domains=blocked_domains,
-            config=request.app.state.config,
-            classifier=request.app.state.classifier,
-            policy=policy,
-            promptguard_settings=request.app.state.promptguard_settings,
-            search_metrics=search_metrics,
-            classification_semaphore=request.app.state.classification_semaphore,
-            classification_wait_seconds=(
-                request.app.state.retrieve_settings.promptguard_wait_seconds
-            ),
-            promptguard_latency_target_ms=search_targets.promptguard_latency_target_ms,
-            first_token_target_ms=search_targets.first_token_target_ms,
-        )
-    except PipelineError as exc:
-        search_metrics.record_error(exc.error)
-        raise
-    search_metrics.record_response(response)
-    policy_metrics: PolicyMetrics = request.app.state.policy_metrics
-    policy_metrics.record_ignored(policy.ignored)
-    policy_metrics.record_served_flagged("search", response.flagged_results)
-    return response.model_copy(
-        update={
-            "effective_promptguard_fail_closed": policy.fail_closed,
-            "effective_promptguard_threshold": policy.threshold,
-            "ignored_policy_inputs": list(policy.ignored),
-            "enforcement": policy.enforcement,
-        }
-    )
+    return await perform_search(request.app.state, body)

@@ -12,7 +12,32 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-Nothing yet: everything merged so far is in the v1.5.0 entry below.
+**Contract 1.10.0 (MINOR), the T4.2 MCP surface** (`epic-forage-mcp-surface`). Not yet tagged; the
+next tag carries it. A consumer on `v1.5.0` (contract 1.9.0) takes the 1.10.0 entry in
+`pipeline/contract.py` alone.
+
+- **The MCP surface.** `search` and `retrieve` are served as MCP tools over stateless Streamable HTTP
+  at `/mcp`, inside the main process, behind `FORAGE_MCP_ENABLED=1` (off by default; with it unset
+  `/mcp` answers 404 and the only wire change is the additive fields below). Host and Origin
+  validation is always on (`mcp.allowed_hosts` and `mcp.allowed_origins`, loopback by default) and the
+  existing bearer token guards `/mcp`. Both tools call the same `perform_search` / `perform_retrieve`
+  functions as the HTTP routes, so operator policy, sanitization, admission and metrics are unchanged.
+  The `mcp` SDK is an optional extra, shipped in the image and never in the core dependencies.
+- **Additive wire fields.** `/health` `capabilities.mcp` (present only when the gate is open) and a
+  `/metrics` `mcp` section of closed-key counters (always present, zeroed while closed). GOVERNANCE
+  ruling (q).
+- **The artifact.** `contract/mcp-tools.json` (the full `tools/list` tool objects, generated from the
+  tools actually served) with its `mcp-tools.json.sha256` anchor, governed by the same version. It
+  ships in the git tag, the image (`/app/contract/`) and the `v*` Release assets; CI's `smoke` job
+  checks the image copy and the `publish` job checks the Release copy against the committed anchor.
+  The smoke also proves the default container keeps `/mcp` closed and an MCP-on container with a token
+  serves exactly the anchored tools and refuses a bad Host and a missing token.
+- **The relay.** `python -m mcp_relay --url http://127.0.0.1:8020/mcp` speaks stdio to a client and
+  Streamable HTTP to a running Forage; it loads no model and holds no policy. Run it with
+  `docker exec -i <container> …` so the token stays in the container environment, never on a command
+  line. stdout carries protocol messages only.
+- Operator docs: [`docs/mcp.md`](mcp.md). Sanitizer revision at close: `35fcaf83…` (default model).
+
 
 ## Released versions
 
@@ -914,12 +939,15 @@ Consumers should use the effective field as policy, not proof of scanning.
 
 ### The Release carries the contract itself
 
-Since `feature-forage-contract` US-004 every `v*` Release has two assets:
+Since `feature-forage-contract` US-004 every `v*` Release carries the OpenAPI pair, and
+since contract 1.10.0 (`mcp-tool-contract`) it carries the MCP tool pair too — four assets:
 
 | Asset | What it is |
 |---|---|
 | `openapi.yaml` | the frozen wire contract at that tag |
 | `openapi.yaml.sha256` | its committed anchor — a `sha256sum`-format line naming the basename, so it verifies from any directory |
+| `mcp-tools.json` | the served MCP `tools/list` tool objects and accepted protocol versions at that tag |
+| `mcp-tools.json.sha256` | its committed anchor, same format |
 
 They are attached by `gh release create` itself, not by a later upload step, so a
 Release that exists without them is a failed step rather than a quietly
@@ -939,6 +967,9 @@ document and anchor replaced together verify perfectly against each other.
 The third copy — `/app/contract/openapi.yaml` inside the image — is checked by
 the `smoke` job on every run, against the same anchor and against the running
 container's own `contract_version`.
+The same holds for the MCP pair: the publish job downloads and verifies both
+assets against the anchors committed at the tag, and `smoke` checks
+`/app/contract/mcp-tools.json` in the image (images older than 1.10.0 are skipped).
 
 ## Reproducible builds
 

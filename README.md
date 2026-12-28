@@ -90,11 +90,12 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 | `GET /metrics` | Extraction, search, retrieve, and cache counters. |
 | `POST /search` | Finds and returns provider-extracted content for a query across sources — snippets or chunks, per result `content_kind` — from the configured provider chain, every result sanitized, never cached. Only `/search` honours `allow_paid_fallback`, `num_results` and `providers`; every result is scanned at trust tier `standard`. Shared by both routes: `blocked_domains`, `promptguard_threshold`, `promptguard_fail_closed` and `require_enforcement`. An omitted or null threshold uses the validated `config.yaml` default (shipped as 0.85); `promptguard_threshold_ceiling` bounds either choice on both routes. |
 | `POST /retrieve` | Fetches and sanitizes one caller-named URL through the full pipeline, cached by `sanitizer_revision`. Only `/retrieve` honours `cache_ttl_hours`, `extract_mode`, `trusted_domains` and `verified_domains`; the shared knobs are listed above. |
+| `/mcp` (optional) | The `search` and `retrieve` tools over MCP, same policy as HTTP; off by default (`FORAGE_MCP_ENABLED=1`). See [`docs/mcp.md`](docs/mcp.md). |
 | `POST /extract` | Extract from an uploaded document (off by default: enable with `FORAGE_EXTRACT_ROUTE_ENABLED=1`, or `extract_route_enabled` in `config.yaml`). |
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.9.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.10.0** on `main`;
 the published v1.5.0 image serves 1.9.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
@@ -201,7 +202,7 @@ key, start**, never a mixed-key rolling restart.
 Local development:
 
 ```bash
-uv sync --extra dev --extra cpu --group spike
+uv sync --extra dev --extra cpu --extra mcp --group spike
 uv run pytest
 uv run ruff check .
 ```
@@ -345,7 +346,7 @@ no client-header trust) — behind its own hermetic cross-container smoke.
 went public at the 2026-09-10 US-008 flip**; anonymous pulls verified at the gate.
 
 The optional in-memory cache shipped with contract `1.1.0` (the current contract is
-`1.9.0`), and the **frozen OpenAPI
+`1.10.0`), and the **frozen OpenAPI
 contract** is in the tree: [`contract/openapi.yaml`](contract/openapi.yaml), generated and
 checked against a committed `openapi.yaml.sha256` anchor, with the versioning rules — what
 counts as MAJOR, MINOR, PATCH or no bump, and how to vendor a verified copy — in

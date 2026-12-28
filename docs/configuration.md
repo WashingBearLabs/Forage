@@ -26,6 +26,7 @@ is set, every endpoint but `GET /health` answers 401 without
 | `POST /search` | optional bearer token (off by default) |
 | `POST /retrieve` | optional bearer token (off by default) |
 | `POST /extract` | optional bearer token (off by default); also gated off by default — see `extract_route_enabled` |
+| `POST /mcp` (and `/mcp/`) | optional bearer token (off by default); only with `FORAGE_MCP_ENABLED=1` — otherwise the unknown-route 404 (after the token check, when one is set) |
 
 <!-- boundary-text:start -->
 
@@ -118,6 +119,7 @@ instance is private-network-only and Forage is its only client.
 | `HF_TOKEN` | unset | Hugging Face access token for the **gated** repository of the selected model — `meta-llama/Llama-Prompt-Guard-2-86M` by default, `meta-llama/Llama-Prompt-Guard-2-22M` if `FORAGE_MODEL_ID` selects it. Meta grants access per repository: the token needs the grant for the model you actually run. Optional — see "Weights acquisition" below. **Carries a credential**; supply it the same way as `VALKEY_URL`. |
 | `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `impersonate`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network unless `FORAGE_API_TOKEN` is set** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
+| `FORAGE_MCP_ENABLED` | unset | Opens (`1`) or closes (`0`) the optional MCP surface at `/mcp`, overriding `config.yaml`'s [`mcp.enabled`](#the-mcp-block). Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `McpConfigurationError`, never echoing the value. Boot logs `mcp_resolved — enabled=<0/1> source=<env/config/default>`; open without `FORAGE_API_TOKEN` also logs one `mcp_enabled_without_token` WARNING. Open with the `mcp` extra missing refuses boot. Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_CONFIG_OVERLAY` | unset | Path of a YAML file merged over the base `config.yaml` (the baked file, or a full replacement mounted at `/app/config.yaml`), so changing one key needs a file with only that key. **Recommended over copying the whole file** — see [Delivering `config.yaml` through the fragments](#delivering-configyaml-through-the-fragments). Surrounding whitespace is stripped and unset or blank means no overlay. Any defect refuses boot with `ConfigOverlayError` and one of six tokens (`overlay_missing`, `overlay_unreadable`, `overlay_not_mapping`, `overlay_unknown_key`, `overlay_null_value`, `overlay_shape_mismatch`), never echoing the path, a value or operator text. One WARNING per boot, `config_overlay_applied — keys=<dotted,keys> count=<n>`, names the keys it set. Read once at start — restart to apply. Mount the file `:ro`. |
 | `FORAGE_DEVICE` | `cpu` | Where the classifier runs: `cpu` or `cuda`, case-insensitive; blank is unset. Invalid values refuse boot with `DeviceConfigurationError`, never echoing the value. See [Device selection](#device-selection). |
 | `FORAGE_DEVICE_FALLBACK` | `cpu` | Failover policy when `FORAGE_DEVICE=cuda`: `cpu` or `refuse`. Ignored, with an INFO log, when the device is `cpu`. See [Device selection](#device-selection). |
@@ -1064,6 +1066,7 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `cache` | mapping | `{}` (all defaults) | all three keys at their defaults | Bounds for individual values on both backends and total in-memory content-cache storage — see below. |
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
+| `mcp` | mapping | `{}` (gate closed, loopback hosts) | all three keys at their defaults | The optional MCP surface at `/mcp` — see [the `mcp:` block](#the-mcp-block). |
 | `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
 | `promptguard_fail_closed_floor` | boolean | `true` | `true` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 | `promptguard_threshold_ceiling` | float | `0.85` (absent) | absent | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. The shipped files carry **no** key, so the operator policy's ceiling equals `promptguard_threshold` (0.85); an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
@@ -1442,6 +1445,19 @@ a PEM bundle that contains the CA. Under `httpx`, nothing changes.
 **Cache.** The transport is not a cache-key or `cache_policy_fingerprint` input. Web fidelity
 caches only 2xx responses without challenge signals, so entries cached under `httpx` stay valid
 and serve until their TTL after a switch.
+
+### The `mcp:` block
+
+The optional MCP surface at `/mcp`. It exists only when the gate is open and needs the `mcp`
+extra. Every value is validated at startup, closed gate or not; a malformed value refuses boot
+without echoing it. A misspelled key instead warns and is ignored. [`docs/mcp.md`](mcp.md) is the
+operator page: enabling, the allowlist, the token and client setup.
+
+| Key | Default | Allowed range | Purpose |
+|-----|---------|---------------|---------|
+| `enabled` | `false` | boolean | Release gate for `/mcp`. `FORAGE_MCP_ENABLED` overrides it in either direction; a non-boolean here refuses boot even under that override. |
+| `allowed_hosts` | `127.0.0.1`, `127.0.0.1:*`, `localhost`, `localhost:*`, `[::1]`, `[::1]:*` | list of up to 64 strings, each up to 300 characters | `Host` header allowlist. An entry is `host`, `host:port` or `host:*` (port 1–65535), where `host` is a DNS name, an IPv4 literal or a bracketed IPv6 literal. Entries match only exactly or as `host:*`, so keep the bare forms for clients that send no port. `*`, `*.example`, schemes and paths are refused. Empty with the gate open refuses boot. |
+| `allowed_origins` | `[]` | list of up to 64 strings, each up to 300 characters | `Origin` header allowlist: `http` or `https` `scheme://host`, `scheme://host:port` or `scheme://host:*`. Scheme wildcards and paths are refused. A request with no `Origin` header (every non-browser client) passes. |
 
 ### The `policy:` block
 

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.9.0"
+CONTRACT_VERSION = "1.10.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -324,6 +324,25 @@ MINOR when fields are only added.
   Release note (``v1.5.0``): 1.6.0, 1.7.0, 1.8.0 and 1.9.0 were never published
   separately. A consumer moving from 1.5.0 (image ``v1.4.0``) takes the 1.6.0,
   1.7.0, 1.8.0 and 1.9.0 entries together: all four ship in the same image.
+* ``1.10.0`` — ``mcp-surface``.
+  ``GET /health``'s ``capabilities`` presence map gains the optional key ``mcp``
+  (value 1), present only when this start resolved the MCP release gate open
+  (``FORAGE_MCP_ENABLED``, else ``config.yaml``'s ``mcp.enabled``) and absent
+  otherwise. ``GET /metrics`` gains an ``mcp`` section of closed-key counters
+  (tool calls by tool name, tool errors by kind, refusals by kind), always
+  present and zeroed while the gate is closed.
+  ``POST /mcp`` (Streamable HTTP, tools ``search`` and ``retrieve``) is served by
+  a dispatcher middleware, not a registered route, so it never appears in
+  ``openapi.yaml``; the tool schemas are governed by this same version (ruling
+  (q)). Additive: a consumer that ignores the key and the section keeps working,
+  and the default (gate closed) serves nothing new but the zeroed section.
+  Final continuation (``mcp-tool-contract``): ``contract/mcp-tools.json`` (the
+  full ``tools/list`` tool objects Forage serves) and its committed anchor
+  ``contract/mcp-tools.json.sha256`` join the governed surface beside
+  ``openapi.yaml``, and ship in the same three places (the git tag, the image's
+  ``/app/contract/`` and the ``v*`` Release assets). The artifact documents the
+  surface rather than changing a shape, so it needs no bump beyond this held
+  MINOR. This entry is closed.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

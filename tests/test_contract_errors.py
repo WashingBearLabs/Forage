@@ -1374,3 +1374,88 @@ async def test_no_error_declaration_changed_a_success_body() -> None:
     assert metrics.status_code == 200
     assert json.loads(health.text)["contract_version"] == contract.CONTRACT_VERSION
     assert json.loads(metrics.text)["contract_version"] == contract.CONTRACT_VERSION
+
+
+# -- redact_validation_errors (non-HTTP callers) --
+
+_SENTINEL = "SENTINEL-7f3a9c"
+
+
+@pytest.mark.parametrize(
+    ("model", "route", "bad"),
+    [
+        (RetrieveRequest, "/retrieve", {"url": 123, "query": _SENTINEL}),
+        (SearchRequest, "/search", {"query": 123, "max_results": _SENTINEL}),
+    ],
+)
+def test_redact_validation_errors_strips_caller_bytes_from_model_errors(
+    model: Any, route: str, bad: dict[str, object]
+) -> None:
+    from pydantic import ValidationError
+
+    from retrieval_app import redact_validation_errors
+
+    with pytest.raises(ValidationError) as info:
+        model.model_validate(bad)
+    out = redact_validation_errors(info.value.errors(), route)
+    assert out
+    assert _SENTINEL not in json.dumps(out)
+    assert all(set(e) == {"loc", "msg", "type"} for e in out)
+
+
+def test_redact_validation_errors_drops_unknown_locs_keeps_indices_and_caps(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from retrieval_app import redact_validation_errors
+
+    errors: list[object] = [
+        {"loc": ("body", _SENTINEL, 3), "msg": "m", "type": "t", "input": _SENTINEL}
+    ]
+    with caplog.at_level("WARNING"):
+        out = redact_validation_errors(errors, "/search")
+    assert out == [{"loc": ["body", 3], "msg": "m", "type": "t"}]
+    assert _SENTINEL not in caplog.text
+    assert "validation_422_loc_dropped — dropped=1 route=/search" in caplog.text
+    many: list[object] = [{"loc": (), "msg": "m", "type": "t"}] * 150
+    assert len(redact_validation_errors(many, "/search")) == 100
+
+
+class _RaisingLoc:
+    def __iter__(self) -> Any:
+        raise RuntimeError(_SENTINEL)
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [["not-a-dict"], [{"loc": _RaisingLoc(), "msg": "m", "type": "t"}]],
+)
+def test_redact_validation_errors_fails_closed_on_malformed_entries(
+    errors: list[object], caplog: pytest.LogCaptureFixture
+) -> None:
+    from retrieval_app import redact_validation_errors
+
+    with caplog.at_level("WARNING"):
+        assert redact_validation_errors(errors, "/retrieve") == []
+    assert _SENTINEL not in caplog.text
+
+
+def test_redact_validation_errors_unknown_route_is_fixed_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from retrieval_app import redact_validation_errors
+
+    with caplog.at_level("WARNING"):
+        assert redact_validation_errors([{"loc": ("x",)}], _SENTINEL) == []
+    assert _SENTINEL not in caplog.text
+
+
+async def test_handler_answers_422_empty_detail_on_malformed_errors(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _malformed(self: RequestValidationError) -> list[Any]:
+        return ["not-a-dict"]
+
+    monkeypatch.setattr(RequestValidationError, "errors", _malformed)
+    resp = await client.post("/retrieve", json={"url": 123})
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": []}

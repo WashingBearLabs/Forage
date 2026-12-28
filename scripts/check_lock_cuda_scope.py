@@ -78,6 +78,10 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "dev+cpu": ("dev", "cpu"),
     "cpu": ("cpu",),
     "cuda": ("cuda",),
+    # The `mcp` extra combines with either torch extra (it is not in `conflicts`),
+    # so the two profiles CI and the image actually install are named explicitly.
+    "dev+cpu+mcp": ("dev", "cpu", "mcp"),
+    "cuda+mcp": ("cuda", "mcp"),
 }
 
 _PYTHONS = ("3.12.0", "3.14.0")
@@ -190,13 +194,14 @@ def _check_exports(root: Path) -> list[str]:
             if not is_payload(req.name):
                 continue
             name = normalise(req.name)
-            if profile != "cuda":
+            if not profile.startswith("cuda"):
                 found.append(f"[{profile}] payload package {name} is exported")
                 continue
             for platform, env in envs:
                 if platform is not LINUX_X86 and _active(req, env):
                     found.append(
-                        f"[cuda] payload package {name} is active on {platform.label}"
+                        f"[{profile}] payload package {name} is active on "
+                        f"{platform.label}"
                     )
         torch = [r for r in reqs if normalise(r.name) == "torch"]
         for platform, env in envs:
@@ -216,7 +221,7 @@ def _check_exports(root: Path) -> list[str]:
                 continue
             if not platform.linux:
                 want = ""
-            elif profile == "cuda" and platform is LINUX_X86:
+            elif profile.startswith("cuda") and platform is LINUX_X86:
                 want = "cu130"
             else:
                 want = "cpu"

@@ -1047,7 +1047,7 @@ async def test_metrics_retrieve_records_cache_hit_and_promptguard_state(
 
 
 def test_retrieve_resolves_once_and_comparison_sites_never_normalize() -> None:
-    source = inspect.getsource(retrieval_app.retrieve)
+    source = inspect.getsource(retrieval_app.perform_retrieve)
     tree = ast.parse(source)
     calls = [
         node.func.id
@@ -1055,6 +1055,13 @@ def test_retrieve_resolves_once_and_comparison_sites_never_normalize() -> None:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     ]
     assert calls.count("resolve") == 1
+    route = ast.parse(inspect.getsource(retrieval_app.retrieve))
+    route_calls = [
+        node.func.id
+        for node in ast.walk(route)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert route_calls == ["perform_retrieve"]
     # The request is never copied back with resolved values: the resolved
     # policy is a parameter of the pipeline instead.
     assert "model_copy" not in source.replace("content.model_copy", "")
@@ -1066,6 +1073,148 @@ def test_retrieve_resolves_once_and_comparison_sites_never_normalize() -> None:
     assert (root / "url_validator.py").read_text().count(
         "normalize_domain_entries("
     ) == 1
+
+
+async def test_retrieve_route_body_equals_a_direct_perform_retrieve_call(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state, "policy_metrics", retrieval_app.PolicyMetrics())
+    content = RetrievedContent(
+        request_id="req-fixed",
+        source_url="https://example.com/a",
+        final_url="https://example.com/a",
+        cache_hit=False,
+        title="Example",
+        body="Hello",
+        word_count=1,
+        content_type="html",
+        trust_score=0.7,
+        trust_tier=TrustTier.STANDARD,
+        stage2_verdict=Stage2Verdict.CLEAN,
+        stage3_verdict=Stage3Verdict.SAFE,
+        promptguard_state="scanned",
+        domain="example.com",
+    )
+    request_json: dict[str, Any] = {
+        "url": "https://example.com/a",
+        "promptguard_threshold": 0.4,
+        "trusted_domains": ["example.com"],
+    }
+    with patch(
+        "retrieval_app.run_retrieve_pipeline", new=AsyncMock(return_value=content)
+    ):
+        resp = await client.post("/retrieve", json=request_json)
+        direct = await retrieval_app.perform_retrieve(
+            app.state, RetrieveRequest.model_validate(request_json)
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == direct.model_dump(mode="json")
+    assert direct.effective_promptguard_threshold == 0.4
+    assert direct.ignored_policy_inputs == ["trusted_not_granted"]
+    assert direct.enforcement == resp.json()["enforcement"]
+    # One count per call: the route adds none of its own.
+    assert app.state.retrieve_metrics.requests == 2
+    assert app.state.retrieve_metrics.promptguard_state == {"scanned": 2}
+
+
+async def test_perform_retrieve_propagates_and_counts_a_pipeline_error_once(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del client  # requested for the app.state it populates
+    monkeypatch.setattr(app.state, "policy_metrics", retrieval_app.PolicyMetrics())
+    error = PipelineError(
+        error="fetch_failed", reason="upstream refused", request_id="req-1"
+    )
+    with (
+        patch("retrieval_app.run_retrieve_pipeline", new=AsyncMock(side_effect=error)),
+        pytest.raises(PipelineError) as raised,
+    ):
+        await retrieval_app.perform_retrieve(
+            app.state, RetrieveRequest(url="https://example.com/a")
+        )
+
+    assert raised.value is error
+    assert app.state.retrieve_metrics.requests == 1
+    assert app.state.retrieve_metrics.errors == {"fetch_failed": 1}
+
+
+def test_search_resolves_once_and_the_route_only_calls_perform_search() -> None:
+    tree = ast.parse(inspect.getsource(retrieval_app.perform_search))
+    calls = [
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert calls.count("resolve") == 1
+    route = ast.parse(inspect.getsource(retrieval_app.search))
+    route_calls = [
+        node.func.id
+        for node in ast.walk(route)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert route_calls == ["perform_search"]
+
+
+async def test_search_route_body_equals_a_direct_perform_search_call(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signals-only `/search`: the route serves what `perform_search` returns."""
+    monkeypatch.setattr(app.state, "policy_metrics", retrieval_app.PolicyMetrics())
+    monkeypatch.setattr(
+        app.state,
+        "operator_policy",
+        OperatorPolicy(route_enforcement={"search": "signals_only"}),
+    )
+    fixed = SearchResponse(
+        results=[],
+        request_id="s-fixed",
+        query="q",
+        provider_used="searxng",
+        flagged_results=2,
+    )
+    request_json: dict[str, Any] = {"query": "q", "promptguard_threshold": 0.4}
+    with patch(
+        "retrieval_app.run_search_pipeline", new=AsyncMock(return_value=fixed)
+    ) as pipeline:
+        resp = await client.post("/search", json=request_json)
+        direct = await retrieval_app.perform_search(
+            app.state, SearchRequest.model_validate(request_json)
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == direct.model_dump(mode="json")
+    assert direct.enforcement == "signals_only"
+    assert direct.flagged_results == 2
+    assert direct.effective_promptguard_threshold == 0.4
+    assert pipeline.call_args.kwargs["policy"].enforcement == "signals_only"
+    # One count per call: the route adds none of its own.
+    assert app.state.search_metrics.requests == 2
+    assert app.state.policy_metrics.served_flagged["search"] == 4
+
+
+async def test_perform_search_raises_search_unavailable_when_policy_excludes_all(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del client  # requested for the app.state it populates
+    monkeypatch.setattr(app.state, "policy_metrics", retrieval_app.PolicyMetrics())
+    brave = FakeSearchProvider(name="brave", paid=True)
+    pipeline = AsyncMock()
+    with (
+        _borrowed_search_providers([brave]),
+        patch("retrieval_app.run_search_pipeline", new=pipeline),
+        pytest.raises(PipelineError) as raised,
+    ):
+        await retrieval_app.perform_search(
+            app.state, SearchRequest(query="q", allow_paid_fallback=False)
+        )
+
+    assert raised.value.error == "search_unavailable"
+    assert raised.value.reason == contract.POLICY_EXCLUDED_ALL_PROVIDERS
+    assert pipeline.await_count == 0
+    assert brave.calls == []
+    assert app.state.search_metrics.requests == 1
+    assert app.state.search_metrics.errors == {"search_unavailable": 1}
 
 
 @pytest.mark.parametrize("field", ["trusted_domains", "verified_domains"])

@@ -50,6 +50,7 @@ from pipeline.contract import CONTRACT_VERSION
 from pipeline.sanitizer_revision import (
     _REVISION_SOURCES,
     _ROOT_REVISION_SOURCES,
+    derive_sanitizer_revision,
 )
 from scripts.export_contract import ANCHOR_PATH, CONTRACT_PATH, REGEN_COMMAND
 
@@ -94,7 +95,7 @@ _SIX_EXAMPLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("An urgent security tightening", ("MINOR",)),
 )
 
-# The seventeen rulings the contract and hardening epics recorded, by heading.
+# The eighteen rulings the contract and hardening epics recorded, by heading.
 # (a2) is US-001's verification finding and is listed separately from
 # (a) precisely because it is a different ruling about a different thing.
 _RULING_MARKERS = (
@@ -115,6 +116,7 @@ _RULING_MARKERS = (
     "### (n) ",
     "### (o) ",
     "### (p) ",
+    "### (q) ",
 )
 
 # Counts these documents state in words. Both are read back out of the code —
@@ -443,7 +445,7 @@ class TestTheSixWorkedExamples:
 
 
 class TestTheRecordedRulings:
-    """The seventeen rulings, each with a source a reader can go and check."""
+    """The eighteen rulings, each with a source a reader can go and check."""
 
     def test_ruling_count_matches_the_governance_and_invariant_text(
         self, governance: str
@@ -818,4 +820,40 @@ class TestPullRequestTemplate:
         )
         assert sentence.group(1) == _NUMBER_WORDS[len(gates)], (
             f"The sentence says {sentence.group(1)!r} checks and lists {len(gates)}."
+        )
+
+
+class TestClaudeMdInvariants:
+    """CLAUDE.md's stated contract version and live revision prefix match the tree.
+
+    The rotation and collected-test counts are not asserted (the second moves
+    with every test added); they are checked by hand at each close.
+    """
+
+    @pytest.fixture
+    def claude_md(self) -> str:
+        return (_REPO_ROOT / "CLAUDE.md").read_text()
+
+    def test_every_stated_contract_version_is_the_served_one(
+        self, claude_md: str
+    ) -> None:
+        versions = set(re.findall(r"\*\*(1\.\d+\.\d+)\*\*", claude_md)) | set(
+            re.findall(r"contract (1\.\d+\.\d+)", claude_md)
+        )
+        assert versions == {CONTRACT_VERSION}, (
+            "CLAUDE.md states a contract version that is not "
+            "pipeline.contract.CONTRACT_VERSION; update it."
+        )
+
+    def test_the_quoted_live_revision_prefix_is_the_derived_one(
+        self, claude_md: str
+    ) -> None:
+        match = re.search(r"the live value is\s+`([0-9a-f]{8})…`", claude_md)
+        assert match is not None, "CLAUDE.md no longer quotes the live revision prefix."
+        with open(_REPO_ROOT / "config.yaml") as handle:
+            config: dict[str, Any] = yaml.safe_load(handle) or {}
+        live = derive_sanitizer_revision(config)
+        assert match.group(1) == live[:8], (
+            "CLAUDE.md quotes a stale sanitizer revision prefix; update it to "
+            "the default-config derive_sanitizer_revision() prefix."
         )

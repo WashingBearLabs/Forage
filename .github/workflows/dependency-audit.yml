@@ -72,7 +72,7 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
-          uv export --frozen --extra dev --extra "$PROFILE" --all-groups \
+          uv export --frozen --extra dev --extra mcp --extra "$PROFILE" --all-groups \
             --no-emit-project --format requirements-txt \
             -o "${RUNNER_TEMP}/requirements.txt"
 

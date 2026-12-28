@@ -959,7 +959,7 @@ class TestTypecheckJob:
     def test_typecheck_syncs_against_the_committed_lock(
         self, jobs: dict[str, Any]
     ) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "typecheck"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "typecheck"), (
             "pyright's answers depend on the exact dependency versions it "
             "sees, so the sync must come from the committed lock"
         )
@@ -1119,7 +1119,7 @@ class TestTestJob:
     def test_test_job_syncs_against_the_committed_lock(
         self, jobs: dict[str, Any]
     ) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "test"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "test"), (
             "The suite must run against the versions the lock pins, or a green "
             "run says nothing about what a consumer installs"
         )
@@ -1743,8 +1743,24 @@ class TestSmokeJob:
             "and reads two endpoints; only the publish job (US-007) may write."
         )
 
+    @pytest.mark.parametrize("lane", ["typecheck", "test", "smoke"])
+    def test_every_lane_that_runs_pyright_pytest_or_the_export_carries_the_mcp_extra(
+        self, jobs: dict[str, Any], lane: str
+    ) -> None:
+        """`mcp` is optional, so a lane without it cannot import the SDK.
+
+        `lint` (ruff only) and `searxng-smoke` (the SearXNG driver) run none of
+        pyright, pytest, `contract_smoke.py` or `scripts.export_contract`, so
+        they keep the plain sync.
+        """
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, lane)
+
+    def test_dependency_audit_exports_the_mcp_extra(self) -> None:
+        audit = (_REPO_ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        assert "--extra dev --extra mcp --extra" in audit
+
     def test_smoke_syncs_against_the_committed_lock(self, jobs: dict[str, Any]) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "smoke"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "smoke"), (
             "The smoke's expectations are Python objects imported from this "
             "tree, so they must resolve against the versions the lock pins"
         )
@@ -1828,6 +1844,62 @@ class TestSmokeFailoverRuns:
         assert "$FORAGE_API_TOKEN" not in run
         for printer in ("echo", "printf", "set -x", "xtrace", "printenv"):
             assert printer not in run, printer
+
+    def test_the_default_run_proves_mcp_closed_and_only_the_default_run(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "Assert the degraded /health contract")
+        assert "--expect-mcp-closed" in run
+        for step in _steps(jobs, "smoke"):
+            if "Assert the degraded /health contract" in str(step.get("name", "")):
+                continue
+            assert "--expect-mcp-closed" not in str(step.get("run", ""))
+
+    def test_the_mcp_run_serves_the_anchored_tools_behind_a_bare_name_token(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "MCP run")
+        assert 'FORAGE_API_TOKEN="$(head -c 32 /dev/urandom | base64)"' in run
+        assert "export FORAGE_API_TOKEN" in run
+        assert "-e FORAGE_MCP_ENABLED=1" in run
+        assert '-e FORAGE_API_TOKEN "${IMAGE_REF}"' in run
+        assert "--expect-mcp" in run and "--expect-mcp-closed" not in run
+        assert "-p 8024:8020" in run
+        assert '--name "${SMOKE_CONTAINER}-mcp"' in run
+        assert '--base-url "http://127.0.0.1:8024"' in run
+        assert "${FORAGE_API_TOKEN" not in run and "$FORAGE_API_TOKEN" not in run
+        assert "--token" not in run
+        for printer in ("echo", "printf", "set -x", "xtrace", "printenv"):
+            assert printer not in run, printer
+
+    def test_the_relay_is_exec_d_in_the_mcp_container_and_its_output_checked(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = self._step(jobs, "MCP relay")
+        assert (
+            'docker exec -i "${SMOKE_CONTAINER}-mcp" \\\n'
+            "  python -m mcp_relay --url http://127.0.0.1:8020/mcp"
+        ) in run
+        assert '"method":"initialize"' in run and '"method":"tools/list"' in run
+        assert '--expect-relay-output "${relay_out}"' in run
+        assert "FORAGE_API_TOKEN" not in run, "the container's own token is inherited"
+
+    def test_the_mcp_container_is_in_the_dump_and_cleanup_loops(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        for marker in ("docker logs", "docker rm"):
+            text = "\n".join(
+                str(step.get("run", ""))
+                for step in _steps(jobs, "smoke")
+                if marker in str(step.get("run", ""))
+                and ("failure()" in str(step.get("if", "")) or marker == "docker rm")
+            )
+            assert '"${SMOKE_CONTAINER}-mcp"' in text, marker
+
+    def test_smoke_arm64_stays_out_of_the_mcp_checks(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        assert "--expect-mcp" not in _run_text(jobs, "smoke-arm64")
 
     def test_run_3_requires_a_nonzero_exit_within_the_budget(
         self, jobs: dict[str, Any]
@@ -3012,7 +3084,12 @@ _ASSET_ASSERT_STEP = "Assert the Release assets verify against the committed anc
 # document consumers vendor; the `.sha256` beside it is the committed anchor
 # that makes the mutable asset trustworthy. Uploading one without the other
 # would publish a document with nothing to check it against.
-_RELEASE_ASSETS = ("contract/openapi.yaml", "contract/openapi.yaml.sha256")
+_RELEASE_ASSETS = (
+    "contract/openapi.yaml",
+    "contract/openapi.yaml.sha256",
+    "contract/mcp-tools.json",
+    "contract/mcp-tools.json.sha256",
+)
 
 
 class TestReleaseContractAssets:
@@ -3063,6 +3140,41 @@ class TestReleaseContractAssets:
             "It must then run the same `sha256sum -c openapi.yaml.sha256` that "
             "contract/GOVERNANCE.md tells consumers to run — the gate and the "
             f"documented procedure are one operation. Script was:\n{run}"
+        )
+
+    @pytest.mark.parametrize("name", ("openapi.yaml", "mcp-tools.json"))
+    def test_each_document_is_checked_against_its_anchor(
+        self, jobs: dict[str, Any], name: str
+    ) -> None:
+        run = str(_step_named(jobs, "publish", _ASSET_ASSERT_STEP).get("run", ""))
+        assert f'cmp -s "${{assets}}/{name}.sha256" contract/{name}.sha256' in run, (
+            f"No `cmp -s` of the downloaded {name}.sha256 against the committed "
+            f"anchor. Script was:\n{run}"
+        )
+        assert f"sha256sum -c {name}.sha256" in run, (
+            f"No `sha256sum -c {name}.sha256`. Script was:\n{run}"
+        )
+        assert f"--pattern '{name}'" in run and f"--pattern '{name}.sha256'" in run
+
+    def test_a_missing_asset_fails_the_step(self, jobs: dict[str, Any]) -> None:
+        run = str(_step_named(jobs, "publish", _ASSET_ASSERT_STEP).get("run", ""))
+        download = run.index("gh release download")
+        check = run.index("test -f", download)
+        first_cmp = run.index("cmp -s", download)
+        assert check < first_cmp, (
+            "The existence check must run right after the download, before any "
+            f"comparison. Script was:\n{run}"
+        )
+        for name in (
+            "openapi.yaml",
+            "openapi.yaml.sha256",
+            "mcp-tools.json",
+            "mcp-tools.json.sha256",
+        ):
+            assert name in run[download:first_cmp], f"{name} not existence-checked"
+        loop = run[check : run.index("done", check)]
+        assert "exit 1" in loop, (
+            f"A missing asset must exit 1, not warn. Script was:\n{run}"
         )
 
     def test_the_assets_are_downloaded_outside_the_checkout(

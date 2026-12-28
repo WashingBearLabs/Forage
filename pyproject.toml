@@ -64,6 +64,9 @@ dependencies = [
 # exclusive. A bare `uv sync` installs no torch, and tests/conftest.py says so.
 cpu = ["torch==2.14.0"]
 cuda = ["torch==2.14.0"]
+# The MCP SDK is optional: `/mcp` exists only when FORAGE_MCP_ENABLED=1. It is
+# deliberately NOT in `[tool.uv] conflicts` -- it combines with either torch extra.
+mcp = ["mcp>=2.4.1,<3"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24.0",
@@ -128,6 +131,8 @@ include = [
     "cache.py",
     "url_validator.py",
     "model_fetcher.py",
+    "mcp_surface.py",
+    "mcp_relay.py",
     "weights_manifest.json",
     "pipeline",
     "promptguard",

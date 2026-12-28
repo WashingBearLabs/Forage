@@ -284,6 +284,11 @@ the largest layer. First CI run (2026-10-09, run 37962323278): parity `==` (7 sc
 identical); gzip sum 3,143,866,537 B, uncompressed 5,961,397,760 B, largest layer
 5,751,717,376 B.
 
+The `mcp` extra (US-001 of `forage-mcp-surface`, 2026-12-27) adds the MCP SDK and its ten new
+lock packages to the image; they are pure-Python wheels plus `cryptography`, a few tens of MB
+uncompressed against a 3.14 GB gzip sum, so the 5 GB budget is unchanged. The new compressed
+size is recorded by the next CI run; not measured locally (no image build).
+
 **Real-curl transport smoke** (step `timeout-minutes: 10`). `transport_smoke.py` is mounted
 read-only, never copied into the image, and runs under the image's own interpreter with
 `--network none` (loopback only). The step first generates a throwaway certificate for
@@ -377,7 +382,7 @@ Steps, in order:
    `hf_[A-Za-z0-9]{20,}`, `FORAGE_BRAVE_API_KEY`, `FORAGE_CACHE_HMAC_KEY`), run over the published image config
    JSON for all platforms.
 8. **On `v*` tags only — Release.** `CONTRACT_VERSION` is grepped out of the *tagged tree's*
-   `pipeline/contract.py` (currently `1.9.0`; a non-semver read fails the step), and the
+   `pipeline/contract.py` (currently `1.10.0`; a non-semver read fails the step), and the
    same step copies that version's **per-version entry** — its bullet at column 0 in the
    `CONTRACT_VERSION` docstring plus the two-space-indented lines under it — into
    `${RUNNER_TEMP}/contract-entry.md` with a POSIX `awk` program; an empty file (a contract
@@ -498,7 +503,7 @@ The CI gates are the same four commands developers run, and all of them must go 
 numbers that do not reproduce:
 
 ```bash
-uv sync --extra dev --extra cpu             # once; CI adds --locked
+uv sync --extra dev --extra cpu --extra mcp # once; CI adds --locked
 uv run pytest                   # = the `test` job
 uv run ruff check .             # = half of `lint`
 uv run ruff format --check .    # = the other half of `lint` (fix with: uv run ruff format .)
@@ -534,7 +539,7 @@ of those bytes. The same file also verifies the checker can fail (a committed
 un-regenerated twin under `tests/fixtures/contract/`), that rendering is byte-stable across
 `PYTHONHASHSEED`s, and that `/extract` is in the document even though the route is off by default.
 
-The anchor (`9ed66f99f2e218fc425dabbd863ddd70aa70a27d17ce9eefd81dcae0ff56b8c7` at HEAD) is
+The anchor (`7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1` at HEAD) is
 the trust root every other copy is verified against: `smoke` hashes the in-image copy
 against it, `publish` hashes the Release assets against it, and consumers verify the copy
 they vendor against the anchor *at the same tag*, never against another copy. Whether a

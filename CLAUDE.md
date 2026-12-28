@@ -79,14 +79,14 @@ is now load-bearing for the two consumers above.
 ### 4. A change to a response shape is a contract change.
 
 The response contract is versioned (`pipeline/contract.py`, `contract_version` currently
-**1.9.0**), and consumers are expected to refuse activation on a major mismatch rather
+**1.10.0**), and consumers are expected to refuse activation on a major mismatch rather
 than guess. Changing any response shape means: bump the version, add a golden fixture
 under `tests/golden/` (older ones are retained, never edited), and note the change for the
 consuming repo.
 
 **The bump policy is written down: [`contract/GOVERNANCE.md`](contract/GOVERNANCE.md).**
 Read it before touching `pipeline/contract.py` or the response models in `models.py`. It
-classifies any change, answers the six standing examples, and records the seventeen rulings
+classifies any change, answers the six standing examples, and records the eighteen rulings
 the contract and hardening epics already made — including the one that is not obvious from the code: the
 `/extract` 413 is documented but unreachable (FastAPI turns it into a 400), documenting it
 carried no bump, and *correcting* it is a MAJOR. `.github/pull_request_template.md` is the
@@ -127,8 +127,8 @@ reason. Any new startup or cache code must preserve this.
 ## Development
 
 ```bash
-uv sync --extra dev --extra cpu --group spike  # environment (creates .venv)
-uv run pytest           # hermetic blocking CI gate; 7859 collected, no xfails (count: TESTING_GUIDE.md)
+uv sync --extra dev --extra cpu --extra mcp --group spike  # environment (creates .venv)
+uv run pytest           # hermetic blocking CI gate; 8293 collected, no xfails (count: TESTING_GUIDE.md)
 uv run ruff check .     # must stay clean — blocking CI gate
 uv run ruff format .    # must stay clean — blocking CI gate
 uv run pyright          # strict, ZERO errors — blocking CI gate
@@ -169,7 +169,7 @@ execute here". Record work done here in this repo's Implementation Notes, not in
 originals.
 
 `kit_tools/worktree.yaml` is the environment contract the orchestrator reads
-(`env_bootstrap: uv sync --extra dev --extra cpu --group spike`, `run_prefix: uv run`). Keep it accurate — a missing
+(`env_bootstrap: uv sync --extra dev --extra cpu --extra mcp --group spike`, `run_prefix: uv run`). Keep it accurate — a missing
 `run_prefix` makes the orchestrator run system Python and report false regressions.
 
 ---
@@ -182,8 +182,8 @@ side must be replayed onto the other, with the Poppy source commit recorded in
 `docs/bootstrap-notes.md`'s pin record.
 
 One thing has diverged deliberately: `derive_sanitizer_revision()`. It rotates whenever a
-hashed source or hashed input moves, and has rotated eighty-four times here; the live value is
-`d7509b4e…` (contract 1.9.0). **Do not assume Poppy↔Forage revision parity** — compare
+hashed source or hashed input moves, and has rotated eighty-seven times here; the live value is
+`35fcaf83…` (contract 1.10.0). **Do not assume Poppy↔Forage revision parity** — compare
 contracts, not revisions.
 
 The full record of every rotation lives in `docs/bootstrap-notes.md` (one heading per

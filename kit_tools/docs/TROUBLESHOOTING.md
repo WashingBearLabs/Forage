@@ -236,6 +236,14 @@ Bodies without an error code, all on `/extract` unless noted:
 `/health` and `/metrics` never emit error bodies. A `/metrics` **500** means a counter was
 added to a handler dict without being added to its `extra="forbid"` model.
 
+### MCP client refused (`/mcp`)
+
+**Symptom:** an MCP client gets 401, 421, 403, 404, 413 or a redirect. **Cause and fix:** 401 is
+a missing or wrong bearer token; 421 means the `Host` is not in `mcp.allowed_hosts` (add the
+exact name via `FORAGE_CONFIG_OVERLAY`); 403 is an `Origin` not in `mcp.allowed_origins`; 404 is
+the gate closed (`FORAGE_MCP_ENABLED` not `1`); 413 is an oversized body; `/mcp` never redirects,
+so a 3xx means a proxy in front. Table and relay setup: [`docs/mcp.md`](../../docs/mcp.md).
+
 ---
 
 ## Startup Problems

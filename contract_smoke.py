@@ -68,6 +68,14 @@ or a clean checkout of the tag). Take it from the git history only —
 never from the Release assets and never from the image. Both are mutable
 copies, and a tampered document-plus-anchor pair verifies against itself.
 
+**``--mcp-anchor``** is the same for ``mcp-tools.json.sha256`` (default: this
+checkout's). The MCP pair is checked only when the in-image ``info.version`` is
+at least ``MCP_TOOLS_SINCE``: an older release image has no such file, so the
+check is skipped with one line saying so, and the ``--anchor`` procedure above
+still works unchanged. An ``info.version`` that is not ``MAJOR.MINOR.PATCH``
+fails the run rather than skipping it. Pass the MCP anchor from the same tag
+(``git show vX.Y.Z:contract/mcp-tools.json.sha256``), as for ``--anchor``.
+
 **One source of truth for the field expectations.** The shape check is
 ``HealthResponse.model_validate`` plus a field-name comparison against
 ``HealthResponse.model_fields`` — the very model
@@ -129,8 +137,10 @@ test_mapping:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -139,7 +149,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml
 from pydantic import ValidationError
@@ -153,10 +163,21 @@ from pipeline.fetch_transport import (
 )
 from retrieval_app import (
     API_TOKEN_ENV_VAR,
+    CAPABILITY_MCP,
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
 )
-from scripts.export_contract import ANCHOR_PATH, render_anchor
+from scripts.export_contract import (
+    ANCHOR_PATH,
+    CONTRACT_PATH,
+    MCP_TOOLS_ANCHOR_PATH,
+    MCP_TOOLS_PATH,
+    project_tools,
+    render_anchor,
+)
+
+if TYPE_CHECKING:
+    import httpx2
 
 # The model the golden-schema test pins. Bound to a name here so
 # tests/test_contract_smoke.py can assert it is the *same object*, which is
@@ -206,6 +227,15 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 # this module reads and the path the image writes cannot drift apart.
 IMAGE_CONTRACT_PATH = "/app/contract/openapi.yaml"
 IMAGE_ANCHOR_PATH = "/app/contract/openapi.yaml.sha256"
+IMAGE_MCP_TOOLS_PATH = "/app/contract/mcp-tools.json"
+IMAGE_MCP_ANCHOR_PATH = "/app/contract/mcp-tools.json.sha256"
+
+# The first contract release whose image carries the MCP pair. Kept as an
+# integer tuple, not the string "1.10.0": that string is a wire value this
+# module may not restate (tests/test_contract_smoke.py), and a release image
+# older than this has no MCP file to verify.
+MCP_TOOLS_SINCE: tuple[int, int, int] = (1, 10, 0)
+_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 # Reading a file out of an image, without starting the service in it. `--rm`
 # because this leaves nothing behind, and `--entrypoint cat` because the
@@ -248,6 +278,28 @@ class CommandResult:
 Fetcher = Callable[[str], HttpResponse]
 Logger = Callable[[str], None]
 Runner = Callable[[Sequence[str]], CommandResult]
+# Builds an httpx2 client carrying the given default headers. `mcp` and
+# `httpx2` are optional-extra dependencies, so the default factory imports
+# httpx2 lazily and only the MCP checks ever call it.
+McpClientFactory = Callable[[dict[str, str]], "httpx2.AsyncClient"]
+
+MCP_PATH = "/mcp"
+# A Host no operator allowlist names: the probe's 421 is the Host check, and
+# nothing else, answering.
+FOREIGN_HOST = "evil.example"
+# Auth runs first and Content-Type before Host (`mcp_surface.py`), so the
+# Host probe carries the token, the JSON content type and a valid body.
+_MCP_PROBE_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/event-stream",
+}
+_MCP_PROBE_BODY: dict[str, Any] = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {},
+}
+_UNKNOWN_ROUTE = "/no-such-route"
 
 
 def http_get(url: str, *, token: str | None = None) -> HttpResponse:
@@ -657,7 +709,7 @@ def evaluate_image_contract(
             "the contract"
         )
 
-    rendered = render_anchor(contract.stdout)
+    rendered = render_anchor(contract.stdout, CONTRACT_PATH.name)
     if rendered != committed_anchor:
         failures.append(
             f"the image's {IMAGE_CONTRACT_PATH} hashes to {rendered.strip()!r}, "
@@ -681,6 +733,96 @@ def evaluate_image_contract(
             "the image is serving one contract and shipping another"
         )
 
+    return failures
+
+
+def parse_contract_version(version: str) -> tuple[int, int, int] | None:
+    """``MAJOR.MINOR.PATCH`` as integers, or ``None`` when it is not that."""
+    match = _SEMVER.fullmatch(version)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return (major, minor, patch)
+
+
+def mcp_check_applies(version: str, failures: list[str]) -> bool:
+    """Whether an image at *version* must carry the MCP pair.
+
+    An unparseable version is a failure, never a skip: a check that quietly
+    turns itself off for the input it understands least would be green exactly
+    when it should not be.
+    """
+    parsed = parse_contract_version(version)
+    if parsed is None:
+        failures.append(
+            f"the in-image contract's info.version {version!r} is not "
+            "MAJOR.MINOR.PATCH, so it cannot be decided whether the image must "
+            "carry mcp-tools.json"
+        )
+        return False
+    return parsed >= MCP_TOOLS_SINCE
+
+
+def evaluate_image_mcp_tools(
+    tools: CommandResult,
+    anchor: CommandResult,
+    *,
+    document_version: str,
+    committed_anchor: str,
+) -> list[str]:
+    """Return every way the image's copy of ``mcp-tools.json`` falls short.
+
+    Same claims as :func:`evaluate_image_contract`, for the MCP pair: present,
+    this tree's anchor, hashing to it, and its ``contract_version`` equal to the
+    in-image OpenAPI document's ``info.version``.
+    """
+    failures: list[str] = []
+    for label, result in (
+        (IMAGE_MCP_TOOLS_PATH, tools),
+        (IMAGE_MCP_ANCHOR_PATH, anchor),
+    ):
+        if result.exit_code != 0:
+            failures.append(
+                f"could not read {label} out of the image (exit "
+                f"{result.exit_code}): {result.stderr.strip()[:_BODY_EXCERPT_CHARS]!r}"
+                " — an image at this contract version is expected to carry the "
+                "MCP tool contract; check the Dockerfile's `COPY contract/` and "
+                ".dockerignore"
+            )
+    if failures:
+        return failures
+
+    if anchor.stdout != committed_anchor:
+        failures.append(
+            f"the image's {IMAGE_MCP_ANCHOR_PATH} is {anchor.stdout.strip()!r} "
+            f"but this tree committed {committed_anchor.strip()!r} — the image "
+            "was not built from this commit, or the anchor was not regenerated "
+            "with the tools"
+        )
+    rendered = render_anchor(tools.stdout, MCP_TOOLS_PATH.name)
+    if rendered != committed_anchor:
+        failures.append(
+            f"the image's {IMAGE_MCP_TOOLS_PATH} hashes to {rendered.strip()!r}, "
+            f"which is not the committed anchor {committed_anchor.strip()!r}. "
+            "`sha256sum -c mcp-tools.json.sha256` would refuse this copy."
+        )
+
+    try:
+        payload: object = json.loads(tools.stdout)
+    except json.JSONDecodeError as exc:
+        failures.append(f"the in-image mcp-tools.json is not valid JSON: {exc}")
+        return failures
+    declared = (
+        cast(dict[str, object], payload).get("contract_version")
+        if isinstance(payload, dict)
+        else None
+    )
+    if declared != document_version:
+        failures.append(
+            f"the in-image mcp-tools.json declares contract_version {declared!r} "
+            f"while the in-image openapi.yaml declares info.version "
+            f"{document_version!r} — the two halves of the contract disagree"
+        )
     return failures
 
 
@@ -718,6 +860,284 @@ def evaluate_unauthenticated(response: HttpResponse) -> list[str]:
     ]
 
 
+def _check_image_mcp_tools(
+    image: str,
+    contract: CommandResult,
+    *,
+    mcp_anchor_path: Path,
+    run: Runner,
+    log: Logger,
+) -> list[str]:
+    """The version-gated MCP leg of the image check."""
+    if contract.exit_code != 0:
+        return []  # already reported by evaluate_image_contract
+    version = _document_version(contract.stdout, [])
+    if version is None:
+        return []  # evaluate_image_contract reported why
+    failures: list[str] = []
+    if not mcp_check_applies(version, failures):
+        if not failures:
+            log(
+                f"MCP tool contract check skipped: the image reports contract "
+                f"{version}, which predates the MCP files "
+                f"({'.'.join(map(str, MCP_TOOLS_SINCE))})"
+            )
+        return failures
+    log(f"mcp anchor: {mcp_anchor_path} (--mcp-anchor)")
+    try:
+        committed = mcp_anchor_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            f"could not read the --mcp-anchor file {mcp_anchor_path}: "
+            f"{type(exc).__name__}: {exc}"
+        ]
+    log(f"--- reading {IMAGE_MCP_TOOLS_PATH} out of {image} ---")
+    tools = read_image_file(image, IMAGE_MCP_TOOLS_PATH, run=run)
+    anchor = read_image_file(image, IMAGE_MCP_ANCHOR_PATH, run=run)
+    return evaluate_image_mcp_tools(
+        tools, anchor, document_version=version, committed_anchor=committed
+    )
+
+
+def _default_mcp_client(headers: dict[str, str]) -> httpx2.AsyncClient:
+    import httpx2
+
+    return httpx2.AsyncClient(headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _health_capabilities(health: HttpResponse) -> dict[str, object] | None:
+    try:
+        payload: object = json.loads(health.body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    capabilities = cast(dict[str, object], payload).get("capabilities")
+    if not isinstance(capabilities, dict):
+        return None
+    return cast(dict[str, object], capabilities)
+
+
+def _committed_tools(path: Path, failures: list[str]) -> list[dict[str, Any]] | None:
+    try:
+        document: object = json.loads(path.read_text(encoding="utf-8"))
+        tools = cast(dict[str, object], document)["tools"]
+        if not isinstance(tools, list):
+            raise TypeError("tools is not a list")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        failures.append(
+            f"could not read the tools of {path}: {type(exc).__name__}: {exc}"
+        )
+        return None
+    return cast(list[dict[str, Any]], tools)
+
+
+def _tool_names(tools: Sequence[dict[str, Any]]) -> list[str]:
+    return sorted(str(tool.get("name")) for tool in tools)
+
+
+def _describe_tool_drift(
+    served: Sequence[dict[str, Any]],
+    committed: Sequence[dict[str, Any]],
+    tools_path: Path,
+) -> str:
+    """One finding naming exactly how the served tools differ from the anchor.
+
+    Missing and extra tool names first; when the names agree, the tools whose
+    definitions differ. Duplicate names or a reordering fall through to a
+    whole-listing statement so a difference is never reported as "none".
+    """
+    served_by_name = {str(tool.get("name")): tool for tool in served}
+    committed_by_name = {str(tool.get("name")): tool for tool in committed}
+    missing = sorted(committed_by_name.keys() - served_by_name.keys())
+    extra = sorted(served_by_name.keys() - committed_by_name.keys())
+    details: list[str] = []
+    if missing:
+        details.append(f"missing from the served listing: {missing}")
+    if extra:
+        details.append(f"served but not committed: {extra}")
+    if not details:
+        changed = sorted(
+            name
+            for name, tool in served_by_name.items()
+            if tool != committed_by_name[name]
+        )
+        if changed:
+            details.append(f"definitions differ for: {changed}")
+        else:
+            details.append(
+                f"served {_tool_names(served)} vs committed "
+                f"{_tool_names(committed)} (order or duplicates differ)"
+            )
+    return (
+        f"the tools served at {MCP_PATH} differ from the committed "
+        f"{tools_path.name} (--expect-mcp): {'; '.join(details)}; "
+        "the image is not serving the anchored tools"
+    )
+
+
+async def probe_mcp(
+    base_url: str,
+    *,
+    health: HttpResponse,
+    client_factory: McpClientFactory = _default_mcp_client,
+    tools_path: Path = MCP_TOOLS_PATH,
+) -> list[str]:
+    """``--expect-mcp``: the MCP-on image serves exactly the anchored tools.
+
+    Lists the tools through the SDK's high-level client (which negotiates
+    2026-07-28), compares the projection with this tree's committed
+    ``mcp-tools.json``, checks ``/health`` ``capabilities.mcp == 1``, and sends
+    two raw POSTs: a foreign Host with everything else valid (421) and a valid
+    Host with no token (401).
+    """
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    failures: list[str] = []
+    url = f"{base_url.rstrip('/')}{MCP_PATH}"
+    committed = _committed_tools(tools_path, failures)
+
+    capabilities = _health_capabilities(health)
+    advertised = None if capabilities is None else capabilities.get(CAPABILITY_MCP)
+    if advertised != 1:
+        failures.append(
+            f"/health capabilities.mcp is {advertised!r}, expected 1 (--expect-mcp)"
+        )
+
+    # Read from the environment, never an argument: same rule as --expect-auth.
+    token = os.environ.get(API_TOKEN_ENV_VAR, "").strip(" \t\n")
+    authorization = {"Authorization": f"Bearer {token}"}
+    try:
+        async with client_factory(authorization) as client:
+            transport = streamable_http_client(url, http_client=client)
+            async with Client(transport, mode="auto") as session:
+                listing = await session.list_tools()
+        served = project_tools(listing.tools)
+    except Exception as exc:
+        failures.append(
+            f"listing the tools at {MCP_PATH} failed: {type(exc).__name__}: "
+            f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+        )
+    else:
+        if committed is not None and served != committed:
+            failures.append(_describe_tool_drift(served, committed, tools_path))
+
+    probes: tuple[tuple[str, dict[str, str], dict[str, str], int], ...] = (
+        (
+            "a foreign Host",
+            authorization,
+            {**_MCP_PROBE_HEADERS, "Host": FOREIGN_HOST},
+            421,
+        ),
+        ("no token", {}, dict(_MCP_PROBE_HEADERS), 401),
+    )
+    for label, default_headers, headers, expected in probes:
+        try:
+            async with client_factory(default_headers) as client:
+                response = await client.post(url, headers=headers, json=_MCP_PROBE_BODY)
+        except Exception as exc:
+            failures.append(
+                f"POST {MCP_PATH} with {label} failed: {type(exc).__name__}: "
+                f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+            )
+            continue
+        if response.status_code != expected:
+            failures.append(
+                f"POST {MCP_PATH} with {label} returned HTTP "
+                f"{response.status_code}, expected {expected} (--expect-mcp)"
+            )
+    return failures
+
+
+async def probe_mcp_closed(
+    base_url: str,
+    *,
+    health: HttpResponse,
+    client_factory: McpClientFactory = _default_mcp_client,
+) -> list[str]:
+    """``--expect-mcp-closed``: the default image has no ``/mcp`` at all.
+
+    ``POST /mcp`` must be the unknown-route 404 (status and body identical to a
+    route that does not exist) and ``/health`` must not advertise
+    ``capabilities.mcp``. Passed only on the default run, which starts with no
+    environment; the token run correctly answers an anonymous ``/mcp`` with 401.
+    """
+    failures: list[str] = []
+    base = base_url.rstrip("/")
+    capabilities = _health_capabilities(health)
+    if capabilities is not None and CAPABILITY_MCP in capabilities:
+        failures.append(
+            f"/health capabilities.mcp is {capabilities['mcp']!r} on a container "
+            "that should keep MCP closed (--expect-mcp-closed)"
+        )
+    try:
+        async with client_factory({}) as client:
+            mcp = await client.post(
+                f"{base}{MCP_PATH}", headers=_MCP_PROBE_HEADERS, json=_MCP_PROBE_BODY
+            )
+            unknown = await client.post(
+                f"{base}{_UNKNOWN_ROUTE}",
+                headers=_MCP_PROBE_HEADERS,
+                json=_MCP_PROBE_BODY,
+            )
+    except Exception as exc:
+        failures.append(
+            f"POST {MCP_PATH} failed: {type(exc).__name__}: "
+            f"{str(exc)[:_BODY_EXCERPT_CHARS]}"
+        )
+        return failures
+    if mcp.status_code != 404 or mcp.text != unknown.text:
+        failures.append(
+            f"POST {MCP_PATH} returned HTTP {mcp.status_code}, expected the "
+            f"unknown-route 404 (--expect-mcp-closed). Body: "
+            f"{mcp.text[:_BODY_EXCERPT_CHARS]!r}"
+        )
+    return failures
+
+
+def evaluate_relay_output(text: str, *, tools_path: Path = MCP_TOOLS_PATH) -> list[str]:
+    """``--expect-relay-output``: stdout of ``python -m mcp_relay`` is protocol only.
+
+    Every non-blank line must be a JSON-RPC message, and the ``tools/list``
+    response (id 2) must name exactly the committed tools.
+    """
+    failures: list[str] = []
+    expected_tools = _committed_tools(tools_path, failures)
+    if expected_tools is None:
+        return failures
+    listed: list[str] | None = None
+    initialized = False
+    lines = [line for line in text.splitlines() if line.strip()]
+    for number, line in enumerate(lines, start=1):
+        try:
+            message: object = json.loads(line)
+        except json.JSONDecodeError:
+            failures.append(f"relay stdout line {number} is not JSON: {line[:80]!r}")
+            continue
+        if not isinstance(message, dict) or (
+            cast(dict[str, object], message).get("jsonrpc") != "2.0"
+        ):
+            failures.append(f"relay stdout line {number} is not a JSON-RPC message")
+            continue
+        body = cast(dict[str, Any], message)
+        result = body.get("result")
+        if body.get("id") == 1 and isinstance(result, dict):
+            initialized = True
+        if body.get("id") == 2 and isinstance(result, dict):
+            tools = cast(dict[str, Any], result).get("tools")
+            if isinstance(tools, list):
+                listed = _tool_names(cast(list[dict[str, Any]], tools))
+    if not initialized:
+        failures.append("relay stdout has no initialize result (id 1)")
+    if listed != _tool_names(expected_tools):
+        failures.append(
+            f"relay tools/list named {listed!r}, expected "
+            f"{_tool_names(expected_tools)!r}"
+        )
+    return failures
+
+
 def run_smoke(
     base_url: str,
     *,
@@ -726,7 +1146,11 @@ def run_smoke(
     expect_device: str | None = None,
     expect_transport: str | None = None,
     expect_auth: bool = False,
+    expect_mcp: bool = False,
+    expect_mcp_closed: bool = False,
+    mcp_client_factory: McpClientFactory | None = None,
     anchor_path: Path = ANCHOR_PATH,
+    mcp_anchor_path: Path = MCP_TOOLS_ANCHOR_PATH,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
     image: str | None = None,
@@ -780,6 +1204,25 @@ def run_smoke(
         log(f"--- GET /metrics without a token -> {refused.status} ---")
         failures.extend(evaluate_unauthenticated(refused))
 
+    if expect_mcp or expect_mcp_closed:
+        factory = mcp_client_factory or _default_mcp_client
+        if expect_mcp:
+            failures.extend(
+                asyncio.run(
+                    probe_mcp(
+                        base_url,
+                        health=health,
+                        client_factory=factory,
+                    )
+                )
+            )
+        if expect_mcp_closed:
+            failures.extend(
+                asyncio.run(
+                    probe_mcp_closed(base_url, health=health, client_factory=factory)
+                )
+            )
+
     if image is not None:
         # The --anchor file is the trust root the image is judged against, so
         # it is read first: a bad path or a non-UTF-8 file is reported before
@@ -804,6 +1247,11 @@ def run_smoke(
                 anchor,
                 served_version=served_contract_version(health),
                 committed_anchor=committed_anchor,
+            )
+        )
+        failures.extend(
+            _check_image_mcp_tools(
+                image, contract, mcp_anchor_path=mcp_anchor_path, run=run, log=log
             )
         )
 
@@ -892,6 +1340,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--expect-mcp",
+        action="store_true",
+        help=(
+            "Assert an MCP-on container serves exactly the tools committed in "
+            "contract/mcp-tools.json, advertises /health capabilities.mcp == 1, "
+            "refuses a foreign Host (421) and a missing token (401). Needs the "
+            f"`mcp` extra and {API_TOKEN_ENV_VAR} in the environment."
+        ),
+    )
+    parser.add_argument(
+        "--expect-mcp-closed",
+        action="store_true",
+        help=(
+            "Assert the container keeps MCP closed: POST /mcp is the "
+            "unknown-route 404 and /health has no capabilities.mcp. Pass it only "
+            "on the default (no environment) run."
+        ),
+    )
+    parser.add_argument(
+        "--expect-relay-output",
+        type=Path,
+        default=None,
+        help=(
+            "Check a file holding the stdout of `python -m mcp_relay`: JSON-RPC "
+            "lines only, tools/list naming exactly the committed tools. Runs on "
+            "its own — no service is contacted."
+        ),
+    )
+    parser.add_argument(
         "--anchor",
         type=Path,
         default=ANCHOR_PATH,
@@ -905,6 +1382,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             "itself."
         ),
     )
+    parser.add_argument(
+        "--mcp-anchor",
+        type=Path,
+        default=MCP_TOOLS_ANCHOR_PATH,
+        help=(
+            "The committed anchor the in-image mcp-tools.json is verified "
+            "against (default: this checkout's contract/mcp-tools.json.sha256). "
+            "For a release image, pass the one committed at its tag, as for "
+            "--anchor. Used only when the image's contract is new enough to "
+            "carry the file."
+        ),
+    )
     args = parser.parse_args(argv)
     base_url: str = args.base_url
     timeout_seconds: float = args.timeout_seconds
@@ -915,7 +1404,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     expect_device: str | None = args.expect_device
     expect_transport: str | None = args.expect_transport
     anchor_path: Path = args.anchor
+    mcp_anchor_path: Path = args.mcp_anchor
     expect_auth: bool = args.expect_auth
+    expect_mcp: bool = args.expect_mcp
+    expect_mcp_closed: bool = args.expect_mcp_closed
+    relay_output: Path | None = args.expect_relay_output
+
+    if relay_output is not None:
+        try:
+            relay_text = relay_output.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"::error::could not read {relay_output}: {type(exc).__name__}")
+            return 1
+        relay_failures = evaluate_relay_output(relay_text)
+        for failure in relay_failures:
+            print(f"::error::{failure}")
+        if relay_failures:
+            print(f"Relay output FAILED with {len(relay_failures)} violation(s).")
+            return 1
+        print("Relay output PASSED: JSON-RPC only, tools listed as committed.")
+        return 0
+
+    if expect_mcp and expect_mcp_closed:
+        parser.error("--expect-mcp and --expect-mcp-closed contradict each other")
 
     # Stripped as the service strips it. A value the service would refuse is
     # rejected here without being quoted: `http.client` puts an invalid header
@@ -925,6 +1436,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"{API_TOKEN_ENV_VAR} must be printable ASCII without spaces")
     if expect_auth and not token:
         parser.error(f"--expect-auth needs {API_TOKEN_ENV_VAR} in the environment")
+    if expect_mcp and not token:
+        parser.error(f"--expect-mcp needs {API_TOKEN_ENV_VAR} in the environment")
 
     failures = run_smoke(
         base_url,
@@ -933,10 +1446,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         expect_device=expect_device,
         expect_transport=expect_transport,
         anchor_path=anchor_path,
+        mcp_anchor_path=mcp_anchor_path,
         timeout_seconds=timeout_seconds,
         poll_interval_seconds=poll_interval_seconds,
         image=image,
         expect_auth=expect_auth,
+        expect_mcp=expect_mcp,
+        expect_mcp_closed=expect_mcp_closed,
         fetch=partial(http_get, token=token or None),
     )
 

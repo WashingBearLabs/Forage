@@ -502,8 +502,8 @@ components:
             type: integer
           description: 'Capabilities this deployment advertises, as a presence map: a key
             is present with the value 1 when the capability is available and absent otherwise.
-            Four keys are defined in contract 1.6.0. ''search_sanitization'' (contract 1.1.0)
-            is a runtime claim, present when PromptGuard is loaded — or when the break-glass
+            Five keys are defined as of contract 1.10.0. ''search_sanitization'' (contract
+            1.1.0) is a runtime claim, present when PromptGuard is loaded — or when the break-glass
             override is armed; see docs/configuration.md, which only ever forces this key.
             ''brave_api_key'' (contract 1.2.0) is an environment fact, present when this start
             resolved a usable FORAGE_BRAVE_API_KEY, independently of whether ''brave'' actually
@@ -514,8 +514,11 @@ components:
             ''extract_route'' (contract 1.6.0) is present when this start resolved POST /extract''s
             release gate open — FORAGE_EXTRACT_ROUTE_ENABLED, else config.yaml''s extract_route_enabled
             — and absent when the route answers 404 ''route_disabled''; untouched by the break-glass
-            override. Deliberately a dict rather than an enum: a consumer reads the keys it
-            knows and ignores the rest, so a future capability is an additive-safe MINOR change.'
+            override. ''mcp'' (contract 1.10.0) is present when this start resolved the MCP
+            surface''s release gate open — FORAGE_MCP_ENABLED, else config.yaml''s mcp.enabled
+            — and absent when ''/mcp'' is not served; untouched by the break-glass override.
+            Deliberately a dict rather than an enum: a consumer reads the keys it knows and
+            ignores the rest, so a future capability is an additive-safe MINOR change.'
           title: Capabilities
           type: object
         contract_version:
@@ -642,6 +645,174 @@ components:
       - search_providers
       title: HealthResponse
       type: object
+    McpCallsMetricsResponse:
+      additionalProperties: false
+      description: '``mcp.calls``: calls to a known tool, counted at dispatch.'
+      properties:
+        retrieve:
+          description: '`retrieve` tool calls, whether they ended in success or `isError`.'
+          title: Retrieve
+          type: integer
+        search:
+          description: '`search` tool calls, whether they ended in success or `isError`.'
+          title: Search
+          type: integer
+      required:
+      - search
+      - retrieve
+      title: McpCallsMetricsResponse
+      type: object
+    McpMetricsResponse:
+      additionalProperties: false
+      description: 'The ``mcp`` section: MCP calls, tool errors and refusals.
+
+
+        Every key is fixed; none is derived from anything a caller sends. All zero
+
+        while the `/mcp` gate is closed. Added in contract 1.10.0.'
+      properties:
+        calls:
+          $ref: '#/components/schemas/McpCallsMetricsResponse'
+          description: Calls to a known tool, counted at dispatch, one per tool.
+        refusals:
+          $ref: '#/components/schemas/McpRefusalsMetricsResponse'
+          description: Requests under `/mcp` refused before a tool ran, one counter per kind,
+            each request under the first check that refused it.
+        tool_errors:
+          $ref: '#/components/schemas/McpToolErrorsMetricsResponse'
+          description: Tool calls that ended `isError`, one counter per member of a fixed
+            set. An unrecognised pipeline error code counts as `internal`.
+      required:
+      - calls
+      - tool_errors
+      - refusals
+      title: McpMetricsResponse
+      type: object
+    McpRefusalsMetricsResponse:
+      additionalProperties: false
+      description: '``mcp.refusals``: requests under `/mcp` refused before a tool ran.'
+      properties:
+        auth:
+          description: 401 from the bearer token, with the gate open.
+          title: Auth
+          type: integer
+        bad_request:
+          description: '400: malformed request.'
+          title: Bad Request
+          type: integer
+        host:
+          description: '421: `Host` not in the allowlist.'
+          title: Host
+          type: integer
+        method_not_allowed:
+          description: '405: method not served.'
+          title: Method Not Allowed
+          type: integer
+        not_acceptable:
+          description: '406: `Accept` not satisfiable.'
+          title: Not Acceptable
+          type: integer
+        not_found:
+          description: '404: unknown method or unknown path.'
+          title: Not Found
+          type: integer
+        origin:
+          description: '403: `Origin` not in the allowlist.'
+          title: Origin
+          type: integer
+        too_large:
+          description: '413: body over the size cap.'
+          title: Too Large
+          type: integer
+      required:
+      - auth
+      - too_large
+      - bad_request
+      - host
+      - origin
+      - method_not_allowed
+      - not_acceptable
+      - not_found
+      title: McpRefusalsMetricsResponse
+      type: object
+    McpToolErrorsMetricsResponse:
+      additionalProperties: false
+      description: '``mcp.tool_errors``: tool calls that ended `isError`, by closed kind.'
+      properties:
+        blocked_domain:
+          description: Pipeline error `blocked_domain`.
+          title: Blocked Domain
+          type: integer
+        busy:
+          description: Pipeline error `busy`.
+          title: Busy
+          type: integer
+        content_too_large:
+          description: Pipeline error `content_too_large`.
+          title: Content Too Large
+          type: integer
+        extraction_failed:
+          description: Pipeline error `extraction_failed`.
+          title: Extraction Failed
+          type: integer
+        fetch_error:
+          description: Pipeline error `fetch_error`.
+          title: Fetch Error
+          type: integer
+        fetch_timeout:
+          description: Pipeline error `fetch_timeout`.
+          title: Fetch Timeout
+          type: integer
+        internal:
+          description: An unexpected failure inside a tool, or a pipeline error code this
+            section does not list.
+          title: Internal
+          type: integer
+        invalid_arguments:
+          description: Arguments that failed the mirrored route's request model.
+          title: Invalid Arguments
+          type: integer
+        invalid_url:
+          description: Pipeline error `invalid_url`.
+          title: Invalid Url
+          type: integer
+        private_ip:
+          description: Pipeline error `private_ip`.
+          title: Private Ip
+          type: integer
+        search_unavailable:
+          description: Pipeline error `search_unavailable`.
+          title: Search Unavailable
+          type: integer
+        searxng_error:
+          description: Pipeline error `searxng_error`.
+          title: Searxng Error
+          type: integer
+        searxng_unavailable:
+          description: Pipeline error `searxng_unavailable`.
+          title: Searxng Unavailable
+          type: integer
+        unknown_tool:
+          description: A call naming no served tool.
+          title: Unknown Tool
+          type: integer
+      required:
+      - invalid_arguments
+      - unknown_tool
+      - internal
+      - blocked_domain
+      - busy
+      - content_too_large
+      - extraction_failed
+      - fetch_error
+      - fetch_timeout
+      - invalid_url
+      - private_ip
+      - search_unavailable
+      - searxng_error
+      - searxng_unavailable
+      title: McpToolErrorsMetricsResponse
+      type: object
     MetricsResponse:
       additionalProperties: false
       description: 'Response body for ``GET /metrics``.
@@ -666,6 +837,8 @@ components:
           type: string
         extraction:
           $ref: '#/components/schemas/ExtractionMetricsResponse'
+        mcp:
+          $ref: '#/components/schemas/McpMetricsResponse'
         model:
           $ref: '#/components/schemas/ModelMetricsResponse'
         policy:
@@ -682,6 +855,7 @@ components:
       - cache
       - model
       - policy
+      - mcp
       title: MetricsResponse
       type: object
     ModelMetricsResponse:
@@ -1989,7 +2163,7 @@ info:
     it is known to miss, and a `healthy` Forage is not a promise that the content it returned
     is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.9.0
+  version: 1.10.0
 openapi: 3.1.0
 paths:
   /extract:

@@ -63,6 +63,7 @@ from promptguard.classifier import (
 from retrieval_app import (
     CacheMetricsResponse,
     ExtractionMetricsResponse,
+    McpMetricsResponse,
     MetricsResponse,
     ModelMetricsResponse,
     PolicyIgnoredMetricsResponse,
@@ -89,6 +90,7 @@ _CONFIGURATION_DOC = _REPO_ROOT / "docs" / "configuration.md"
 
 _CONFIG_READER_MODULES = (
     "retrieval_app.py",
+    "mcp_surface.py",
     "cache.py",
     "pipeline/extraction_limits.py",
     "pipeline/search_providers/brave.py",
@@ -129,11 +131,13 @@ _SECTION_MODELS = {
     "cache": CacheMetricsResponse,
     "model": ModelMetricsResponse,
     "policy": PolicyMetricsResponse,
+    "mcp": McpMetricsResponse,
 }
 
 # Sections that did not exist at 1.2.0; each is named by its own entry
-# (``policy`` by 1.9.0, tested below).
-_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy"})
+# (``policy`` by 1.9.0, tested below; ``mcp`` by 1.10.0, tested in
+# ``tests/test_mcp_metrics.py``).
+_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy", "mcp"})
 
 # Field sets from v1.1.0's published contract 1.2.0, without editing old goldens.
 _ONE_TWO_ZERO_SECTION_FIELDS = {
@@ -393,7 +397,8 @@ async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
     client: httpx.AsyncClient,
 ) -> None:
     payload = (await client.get("/metrics")).json()
-    assert list(payload)[-1] == "policy"
+    # `mcp` joined after `policy` (contract 1.10.0).
+    assert list(payload)[-2:] == ["policy", "mcp"]
     assert payload["policy"] == {
         "ignored": dict.fromkeys(IGNORED_TOKENS, 0),
         "served_flagged": {"retrieve": 0, "search": 0, "extract": 0},
@@ -1085,6 +1090,9 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "promptguard_contiguity_windows",
         "promptguard_contiguity_threshold",
         "extract_route_enabled",
+        "mcp.enabled",
+        "mcp.allowed_hosts",
+        "mcp.allowed_origins",
         "seed_blocklist",
         "promptguard_fail_closed_floor",
         "promptguard_threshold_ceiling",
@@ -1121,6 +1129,7 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "search_brave_chunk_max_chars",
         "search_brave_query_max_chars",
         "cache",
+        "mcp",
         "cache.max_entries",
         "cache.max_bytes",
         "cache.max_value_bytes",
@@ -1181,6 +1190,9 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
             "policy_domain_entries_max_bytes": state.policy_domain_entries_max_bytes,
             "extract_route_enabled": extraction.pop("route_enabled"),
             "promptguard_threads": promptguard_threads_from_config({}),
+            "mcp.enabled": state.mcp_settings.enabled,
+            "mcp.allowed_hosts": list(state.mcp_settings.allowed_hosts),
+            "mcp.allowed_origins": list(state.mcp_settings.allowed_origins),
             **{f"extraction.{key}": value for key, value in extraction.items()},
             **{
                 key if key.startswith("promptguard_") else f"retrieve.{key}": value
@@ -1556,3 +1568,26 @@ async def test_model_device_fields_are_null_on_cpu_and_zero_without_a_snapshot(
     assert section["oom_batch_reductions"] == 0
     assert section["oom_refusals"] == 0
     assert section["effective_batch_size"] is None
+
+
+def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint() -> (
+    None
+):
+    """Contract 1.10.0 is held open and names the capability key and metrics section.
+
+    ``/mcp`` is served by the dispatcher middleware, not a registered route,
+    so it must never appear in the frozen OpenAPI document.
+    """
+    from pipeline.contract import CONTRACT_VERSION
+    from retrieval_app import app as fastapi_app
+
+    assert CONTRACT_VERSION == "1.10.0"
+    entry = _slice_entry(
+        (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.10.0"
+    )
+    assert "capabilities" in entry and "``mcp``" in entry
+    assert "``GET /metrics`` gains an ``mcp`` section" in entry
+    paths = fastapi_app.openapi()["paths"]
+    assert not [path for path in paths if path.startswith("/mcp")]
+    frozen = yaml.safe_load((_REPO_ROOT / "contract" / "openapi.yaml").read_text())
+    assert not [path for path in frozen["paths"] if path.startswith("/mcp")]

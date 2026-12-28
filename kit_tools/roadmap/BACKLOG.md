@@ -20,6 +20,14 @@ live in `MILESTONES.md` instead.
 
 ---
 
+## Forage MCP Surface — T4.2 (Completed 2026-12-28, PR #71; contract 1.10.0)
+- [Epic Overview](../specs/epic-forage-mcp-surface.md) — `search` and `retrieve` as MCP tools over Streamable HTTP at `/mcp` (opt-in `FORAGE_MCP_ENABLED`, SDK Host/Origin allowlist, bearer token) on the same policy path as HTTP; stdio relay; tool schemas anchored and drift-gated in the one contract
+  - [feature-mcp-service-layer.md](../specs/archive/feature-mcp-service-layer.md) — 3 stories (3 × P1)
+  - [feature-mcp-http-surface.md](../specs/archive/feature-mcp-http-surface.md) — 6 stories (4 × P1, 2 × P2; depends on: mcp-service-layer)
+  - [feature-mcp-tool-contract.md](../specs/archive/feature-mcp-tool-contract.md) — 5 stories (3 × P1, 2 × P2; depends on: mcp-http-surface)
+  - [feature-mcp-stdio-relay.md](../specs/archive/feature-mcp-stdio-relay.md) — 2 stories (2 × P1; depends on: mcp-http-surface)
+  - [feature-mcp-docs-posture.md](../specs/archive/feature-mcp-docs-posture.md) — 4 stories (3 × P1, 1 × P2; final)
+
 ## Forage Policy Core — T4.1 (Completed 2026-12-27, PR #64; contract 1.9.0)
 - [Epic Overview](../specs/epic-forage-policy-core.md) — operator-owned policy with narrow-only caller overrides, enforcing defaults, per-route signals-only, optional bearer token, read/act session schema, posture rewrite; foundation for T4.2/T4.3
   - [feature-policy-core.md](../specs/feature-policy-core.md) — 6 stories (5 × P1, 1 × P2)

@@ -171,6 +171,27 @@ def _git_repo(root: Path, files: Mapping[str, str], *, track: Iterable[str]) -> 
     subprocess.run(["git", "add", "--", *track], cwd=root, check=True)
 
 
+def served_text() -> dict[str, str]:
+    """Text Forage serves at runtime, keyed by a pseudo-path.
+
+    Source files are scanned as written, where a description split across
+    string literals keeps its quote marks; this scans the joined values. The
+    MCP tool descriptions are read from ``mcp_surface`` (which imports no SDK).
+    """
+    from mcp_surface import TOOL_DESCRIPTIONS
+
+    return {f"served/mcp-tool/{name}": text for name, text in TOOL_DESCRIPTIONS.items()}
+
+
+def test_no_served_text_carries_a_stale_posture_sentence() -> None:
+    served = served_text()
+    assert served, "the served-text scan read nothing"
+    hits = stale_hits(served)
+    assert not hits, "stale posture wording in served text: " + "; ".join(
+        f"{path}: {sentence!r}" for path, sentence in hits
+    )
+
+
 def test_no_tracked_file_carries_a_stale_posture_sentence() -> None:
     hits = stale_hits(read_tracked())
     assert not hits, (

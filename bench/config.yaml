@@ -49,6 +49,21 @@ search_first_token_target_ms: 5000
 # is set; network placement is the first control either way (docs/configuration.md,
 # "Deployment posture").
 extract_route_enabled: true
+mcp:
+  # The optional MCP surface at /mcp (needs the `mcp` extra). Off by default;
+  # FORAGE_MCP_ENABLED=1/0 overrides `enabled`. Host and Origin checks are
+  # always on. The bare host forms matter: an entry matches only exactly or as
+  # `host:*`, so a client that sends no port is refused without them.
+  enabled: false
+  allowed_hosts:
+    - 127.0.0.1
+    - 127.0.0.1:*
+    - localhost
+    - localhost:*
+    - "[::1]"
+    - "[::1]:*"
+  # Empty: a request with no Origin header (every non-browser client) passes.
+  allowed_origins: []
 cache:
   # Bounds for cache values on both backends and total in-memory storage.
   # The reference 1 GiB envelope reserves 512 MiB for the parent and 384 MiB
