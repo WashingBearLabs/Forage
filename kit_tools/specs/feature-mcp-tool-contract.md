@@ -210,19 +210,19 @@ seams. The cases:
   QEMU), and is out of scope here. If that step passes `--anchor` explicitly, pass `--mcp-anchor` too.
 
 **Acceptance Criteria:**
-- [ ] With `--image` on a ≥1.10.0 image, the smoke verifies the in-image `mcp-tools.json` against the
+- [x] With `--image` on a ≥1.10.0 image, the smoke verifies the in-image `mcp-tools.json` against the
       anchor and checks that its `contract_version` equals the image's `info.version`
-- [ ] Each of these fails the smoke with a clear message (tests):
+- [x] Each of these fails the smoke with a clear message (tests):
   - [ ] a tampered in-image file
   - [ ] a missing file on a ≥1.10.0 image
   - [ ] a version mismatch
-- [ ] An image reporting a contract below 1.10.0 with no MCP file passes, printing that the MCP check was
+- [x] An image reporting a contract below 1.10.0 with no MCP file passes, printing that the MCP check was
       skipped (test)
-- [ ] An image whose `info.version` is unparseable fails the smoke (test)
-- [ ] `CONTRACT_SHIPPED_FILES` lists the MCP pair, and the smoke/Dockerfile path tests pass
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] An image whose `info.version` is unparseable fails the smoke (test)
+- [x] `CONTRACT_SHIPPED_FILES` lists the MCP pair, and the smoke/Dockerfile path tests pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Attach and verify `mcp-tools.json` as Release assets
 
