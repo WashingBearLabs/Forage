@@ -281,10 +281,10 @@ consumer procedure.
   The held 1.10.0 entry's closing text in spec 5 mentions the artifact.
 
 **Acceptance Criteria:**
-- [ ] GOVERNANCE's table, consumer procedure and ruling (q) cover the MCP artifact
-- [ ] No anchor-quoting page quotes the MCP anchor hex; `tests/test_governance_docs.py` passes
-- [ ] `docs/releases.md` names the new assets
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] GOVERNANCE's table, consumer procedure and ruling (q) cover the MCP artifact
+- [x] No anchor-quoting page quotes the MCP anchor hex; `tests/test_governance_docs.py` passes
+- [x] `docs/releases.md` names the new assets
+- [x] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
