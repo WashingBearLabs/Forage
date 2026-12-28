@@ -231,16 +231,16 @@ value checks.
   the new test files to TESTING_GUIDE's table.
 
 **Acceptance Criteria:**
-- [ ] The 1.10.0 entry is closed. The rotation is recorded in both places with reversal controls and a
+- [x] The 1.10.0 entry is closed. The rotation is recorded in both places with reversal controls and a
       no-behaviour-change statement
-- [ ] CLAUDE.md's contract version and live revision prefix match the tree (new test), and its rotation,
+- [x] CLAUDE.md's contract version and live revision prefix match the tree (new test), and its rotation,
       ruling and test counts are updated (verified by hand, recorded in Implementation Notes)
-- [ ] GOVERNANCE's mapping paragraph says 1.10.0 is on `main`, unreleased
-- [ ] Test counts in `AGENT_README.md` and `TESTING_GUIDE.md` match `--collect-only`
-- [ ] `tests/test_governance_docs.py` and `tests/test_contract_export.py` pass
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] GOVERNANCE's mapping paragraph says 1.10.0 is on `main`, unreleased
+- [x] Test counts in `AGENT_README.md` and `TESTING_GUIDE.md` match `--collect-only`
+- [x] `tests/test_governance_docs.py` and `tests/test_contract_export.py` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-004: Update the project records for T4.2
 
