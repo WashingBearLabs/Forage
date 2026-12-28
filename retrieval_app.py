@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import State
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+import mcp_surface
 import model_fetcher
 from cache import (
     CacheConfigurationError,
@@ -550,6 +551,10 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "search_brave_chunk_max_chars",
         "search_brave_query_max_chars",
         "extract_route_enabled",
+        "mcp",
+        "mcp.enabled",
+        "mcp.allowed_hosts",
+        "mcp.allowed_origins",
         "cache",
         "cache.max_entries",
         "cache.max_bytes",
@@ -2332,6 +2337,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     api_token_digest = _resolve_api_token_digest()
     app.state.api_token_digest = api_token_digest
     app.state.auth_required = api_token_digest is not None
+
+    # The MCP gate and transport allowlists are resolved once, here, after the
+    # token so the no-token warning reads the same flag the middleware does.
+    # A closed gate never imports the SDK.
+    mcp_settings = mcp_surface.resolve_mcp_settings(config, os.environ)
+    app.state.mcp_settings = mcp_settings
+    logger.info(
+        "mcp_resolved — enabled=%d source=%s",
+        int(mcp_settings.enabled),
+        mcp_settings.source,
+    )
+    if mcp_settings.enabled:
+        mcp_surface.require_sdk()
+        if not app.state.auth_required:
+            logger.warning(
+                "mcp_enabled_without_token — /mcp is open to anything that can "
+                "reach this port; set FORAGE_API_TOKEN or keep the network private"
+            )
 
     # Resolved unconditionally, on the same posture as
     # `cache_settings_from_config` below: whether or not "brave" is in the

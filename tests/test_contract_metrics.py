@@ -89,6 +89,7 @@ _CONFIGURATION_DOC = _REPO_ROOT / "docs" / "configuration.md"
 
 _CONFIG_READER_MODULES = (
     "retrieval_app.py",
+    "mcp_surface.py",
     "cache.py",
     "pipeline/extraction_limits.py",
     "pipeline/search_providers/brave.py",
@@ -1085,6 +1086,9 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "promptguard_contiguity_windows",
         "promptguard_contiguity_threshold",
         "extract_route_enabled",
+        "mcp.enabled",
+        "mcp.allowed_hosts",
+        "mcp.allowed_origins",
         "seed_blocklist",
         "promptguard_fail_closed_floor",
         "promptguard_threshold_ceiling",
@@ -1121,6 +1125,7 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "search_brave_chunk_max_chars",
         "search_brave_query_max_chars",
         "cache",
+        "mcp",
         "cache.max_entries",
         "cache.max_bytes",
         "cache.max_value_bytes",
@@ -1181,6 +1186,9 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
             "policy_domain_entries_max_bytes": state.policy_domain_entries_max_bytes,
             "extract_route_enabled": extraction.pop("route_enabled"),
             "promptguard_threads": promptguard_threads_from_config({}),
+            "mcp.enabled": state.mcp_settings.enabled,
+            "mcp.allowed_hosts": list(state.mcp_settings.allowed_hosts),
+            "mcp.allowed_origins": list(state.mcp_settings.allowed_origins),
             **{f"extraction.{key}": value for key, value in extraction.items()},
             **{
                 key if key.startswith("promptguard_") else f"retrieve.{key}": value

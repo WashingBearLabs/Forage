@@ -78,6 +78,11 @@ services:
       # memory: raise FORAGE_MEM_LIMIT to at least 1792m with the default 86M
       # first. Any value but 1/0 refuses boot.
       - FORAGE_EXTRACT_ROUTE_ENABLED
+      # The optional MCP surface at /mcp (docs/configuration.md; needs the
+      # image's `mcp` extra). Bare name: unset defers to config.yaml (closed).
+      # `1` opens it; any value but 1/0 refuses boot. Host/Origin are checked
+      # against mcp.allowed_hosts either way.
+      - FORAGE_MCP_ENABLED
       # The fetch transport (docs/configuration.md): `httpx` or `impersonate`.
       # Bare name: unset defers to config.yaml. Any other value refuses boot.
       - FORAGE_FETCH_TRANSPORT
