@@ -497,6 +497,9 @@ class TestLockDrivenInstall:
         assert re.search(r'\*\)\s*echo "unsupported architecture .*?exit 1', sync)
         assert '--extra "${extra}"' in sync
         assert "--no-dev" in sync
+        # The MCP SDK ships in the image beside the architecture's torch extra
+        # (it is not in `[tool.uv] conflicts`), selected inside the same RUN.
+        assert '--extra "${extra}" --extra mcp' in sync
 
     def test_the_content_check_runs_per_architecture_and_is_cleaned_up(
         self, instructions: list[str]
@@ -629,6 +632,7 @@ class TestRuntimeSourceIsCopied:
             "config.yaml",
             "model_fetcher.py",
             "weights_manifest.json",
+            "mcp_surface.py",
         ],
     )
     def test_runtime_file_is_copied(

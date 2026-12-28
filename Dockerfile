@@ -147,7 +147,7 @@ RUN set -eu; \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_PYTHON_PREFERENCE=only-system \
-    uv sync --locked --no-dev --no-install-project --extra "${extra}"; \
+    uv sync --locked --no-dev --no-install-project --extra "${extra}" --extra mcp; \
     rm -rf /root/.cache/uv
 ENV PATH="/app/.venv/bin:${PATH}"
 
@@ -179,6 +179,7 @@ ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,garbage_collection_threshol
 # have to either load unverified bytes or refuse to load at all.
 COPY retrieval_app.py models.py cache.py url_validator.py config.yaml ./
 COPY model_fetcher.py weights_manifest.json ./
+COPY mcp_surface.py ./
 COPY promptguard/ ./promptguard/
 COPY pipeline/ ./pipeline/
 

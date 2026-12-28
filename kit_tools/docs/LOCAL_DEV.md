@@ -69,7 +69,7 @@ git clone https://github.com/WashingBearLabs/Forage.git
 cd Forage
 
 # 2. Environment: creates .venv with runtime + dev extras (~5 min cold on Linux)
-uv sync --extra dev --extra cpu
+uv sync --extra dev --extra cpu --extra mcp
 
 # 3. The four blocking CI gates -- all must be green before you push
 uv run pytest
@@ -98,7 +98,7 @@ After step 4 the service is at `http://127.0.0.1:8020`. `/health` returns HTTP 2
 ### 1. Environment: `uv sync`, and why everything goes through `uv run`
 
 ```bash
-uv sync --extra dev --extra cpu    # once per checkout or worktree; CI runs the same with --locked
+uv sync --extra dev --extra cpu --extra mcp    # once per checkout or worktree; CI runs the same with --locked
 ```
 
 `uv.lock` pins the whole toolchain — ruff 0.16.6, pyright 1.1.411, pytest 9.1.1 — and
@@ -110,7 +110,7 @@ The only supported invocations are `uv run …` locally and the CI jobs.
 
 [`kit_tools/worktree.yaml`](../worktree.yaml) is the environment contract for
 orchestrator worktrees: `/kit-tools:execute-epic` runs in a fresh git worktree that does
-not share the gitignored `.venv`, and the file tells it `env_bootstrap: uv sync --extra dev --extra cpu`,
+not share the gitignored `.venv`, and the file tells it `env_bootstrap: uv sync --extra dev --extra cpu --extra mcp`,
 `run_prefix: uv run`, `env_link: []`, `path_links: []` (there is no repo-local env file to
 link). Keep it accurate — without `run_prefix` the detached orchestrator runs system
 Python and reports pytest collection crashes as false regressions.

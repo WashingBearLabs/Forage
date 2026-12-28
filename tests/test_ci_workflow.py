@@ -959,7 +959,7 @@ class TestTypecheckJob:
     def test_typecheck_syncs_against_the_committed_lock(
         self, jobs: dict[str, Any]
     ) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "typecheck"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "typecheck"), (
             "pyright's answers depend on the exact dependency versions it "
             "sees, so the sync must come from the committed lock"
         )
@@ -1119,7 +1119,7 @@ class TestTestJob:
     def test_test_job_syncs_against_the_committed_lock(
         self, jobs: dict[str, Any]
     ) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "test"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "test"), (
             "The suite must run against the versions the lock pins, or a green "
             "run says nothing about what a consumer installs"
         )
@@ -1743,8 +1743,24 @@ class TestSmokeJob:
             "and reads two endpoints; only the publish job (US-007) may write."
         )
 
+    @pytest.mark.parametrize("lane", ["typecheck", "test", "smoke"])
+    def test_every_lane_that_runs_pyright_pytest_or_the_export_carries_the_mcp_extra(
+        self, jobs: dict[str, Any], lane: str
+    ) -> None:
+        """`mcp` is optional, so a lane without it cannot import the SDK.
+
+        `lint` (ruff only) and `searxng-smoke` (the SearXNG driver) run none of
+        pyright, pytest, `contract_smoke.py` or `scripts.export_contract`, so
+        they keep the plain sync.
+        """
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, lane)
+
+    def test_dependency_audit_exports_the_mcp_extra(self) -> None:
+        audit = (_REPO_ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        assert "--extra dev --extra mcp --extra" in audit
+
     def test_smoke_syncs_against_the_committed_lock(self, jobs: dict[str, Any]) -> None:
-        assert "--extra cpu --locked" in _run_text(jobs, "smoke"), (
+        assert "--extra cpu --extra mcp --locked" in _run_text(jobs, "smoke"), (
             "The smoke's expectations are Python objects imported from this "
             "tree, so they must resolve against the versions the lock pins"
         )

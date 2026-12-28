@@ -601,6 +601,16 @@ check.
 **Finding:** `session_manager.run()` is single-use per instance, so the server is rebuilt per lifespan
 entry.
 
+### US-001 notes
+
+- CI lanes with `--extra mcp`: typecheck, test, smoke. `lint` (ruff + lock scope check) and
+  `searxng-smoke` (SearXNG driver) run none of pyright/pytest/`contract_smoke.py`/`export_contract`
+  and keep `--extra dev --extra cpu --locked`.
+- `mcp_surface.py` is a docstring-only stub so the enumerated `COPY` line builds before the surface lands.
+- The lock forks `pydantic` (2.13.5 / 2.14.4) only on `python >= 3.15`; Python 3.12 is unchanged.
+- `check_lock_cuda_scope.py` gained `dev+cpu+mcp` and `cuda+mcp` profiles; the CUDA allowlist is unchanged.
+- Image size not measured (no build here); budget stays 5 GB.
+
 ### Scope Adjustments
 
 - 2026-12-27 validation round 1:

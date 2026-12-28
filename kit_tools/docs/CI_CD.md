@@ -284,6 +284,11 @@ the largest layer. First CI run (2026-10-09, run 37962323278): parity `==` (7 sc
 identical); gzip sum 3,143,866,537 B, uncompressed 5,961,397,760 B, largest layer
 5,751,717,376 B.
 
+The `mcp` extra (US-001 of `forage-mcp-surface`, 2026-12-27) adds the MCP SDK and its ten new
+lock packages to the image; they are pure-Python wheels plus `cryptography`, a few tens of MB
+uncompressed against a 3.14 GB gzip sum, so the 5 GB budget is unchanged. The new compressed
+size is recorded by the next CI run; not measured locally (no image build).
+
 **Real-curl transport smoke** (step `timeout-minutes: 10`). `transport_smoke.py` is mounted
 read-only, never copied into the image, and runs under the image's own interpreter with
 `--network none` (loopback only). The step first generates a throwaway certificate for
