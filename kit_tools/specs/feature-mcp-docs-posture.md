@@ -177,7 +177,7 @@ closed and an MCP-on image serves exactly the anchored tools behind its controls
   loop membership.
 
 **Acceptance Criteria:**
-- [ ] `--expect-mcp` passes against the real app with MCP on (ASGI-transport test). It fails, each with a
+- [x] `--expect-mcp` passes against the real app with MCP on (ASGI-transport test). It fails, each with a
       clear message (tests), on:
   - [ ] a missing tool
   - [ ] an extra tool
@@ -185,18 +185,18 @@ closed and an MCP-on image serves exactly the anchored tools behind its controls
   - [ ] a missing `capabilities.mcp`
   - [ ] a foreign Host that is not refused
   - [ ] a tokenless request that is not refused
-- [ ] The closed check passes against the real app with the gate closed, and fails if `/mcp` answers
+- [x] The closed check passes against the real app with the gate closed, and fails if `/mcp` answers
       anything but the unknown-route 404 (tests)
-- [ ] `contract_smoke.py` has no token argument; it reads the token from the environment (test)
-- [ ] `contract_smoke.py` runs its non-MCP checks without `mcp`/`httpx2` importable (subprocess test)
-- [ ] CI runs the relay via `docker exec -i` in the MCP-on container and asserts it lists exactly the
+- [x] `contract_smoke.py` has no token argument; it reads the token from the environment (test)
+- [x] `contract_smoke.py` runs its non-MCP checks without `mcp`/`httpx2` importable (subprocess test)
+- [x] CI runs the relay via `docker exec -i` in the MCP-on container and asserts it lists exactly the
       two tools; `tests/test_ci_workflow.py` asserts the step
-- [ ] CI's `smoke` job runs the closed check on the default container. It runs `--expect-mcp` on a new
+- [x] CI's `smoke` job runs the closed check on the default container. It runs `--expect-mcp` on a new
       MCP-on, token-protected container, which is included in the dump and cleanup loops.
       `tests/test_ci_workflow.py` asserts this; actionlint passes
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-003: Close contract 1.10.0 and bring CLAUDE.md and GOVERNANCE current
 
