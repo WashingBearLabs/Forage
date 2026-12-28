@@ -307,6 +307,15 @@ refuses or is down.
 
 ## Implementation Notes
 
+- US-002: the status slot (`UpstreamStatus`) is shared by concurrent calls, so a concurrent failure may be
+  labelled with another call's status. Accepted: every label is fixed text with no caller or upstream bytes.
+- US-002: `Upstream` (URL + slot + `describe()`) is passed to both `open_upstream` and `build_relay_server`;
+  `describe()` walks `__cause__`/`__context__`/group members. A real connect failure keeps `httpx2.ConnectError`
+  in that chain (measured), which is what lets "not reachable" beat a stale slot.
+- US-002: `os.environ` cannot hold a NUL, so the parity test swaps in a dict; a NUL token is only reachable in-process.
+- US-002: with the socket guard on, "live upstream" read-timeout/mid-stream cases are scripted transports
+  around the real app; the one real refusal is a subprocess against a closed port.
+
 ## Refinement Notes
 
 ### Research Findings

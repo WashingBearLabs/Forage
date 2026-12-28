@@ -31,7 +31,6 @@ from mcp_relay import (
     MSG_URL_SCHEME,
     MSG_URL_USERINFO,
     TEXT_UNSUPPORTED_RESULT,
-    TEXT_UPSTREAM_ERROR,
     build_http_client,
     build_relay_server,
     check_url,
@@ -204,7 +203,7 @@ async def test_a_dropped_upstream_fails_one_call_and_the_next_succeeds() -> None
                 transport.down = True
                 with pytest.raises(MCPError) as info:
                     await relayed.call_tool("retrieve", _ARGS)
-                assert info.value.message == TEXT_UPSTREAM_ERROR
+                assert info.value.message.startswith("Forage not reachable at ")
                 transport.down = False
                 again = await relayed.call_tool("retrieve", _ARGS)
                 assert again.is_error is False
