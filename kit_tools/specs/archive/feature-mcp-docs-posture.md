@@ -1,6 +1,6 @@
 ---
 feature: mcp-docs-posture
-status: active
+status: completed
 session_ready: true
 depends_on: [mcp-service-layer, mcp-http-surface, mcp-tool-contract, mcp-stdio-relay]
 vision_ref: "T4.2 — MCP surface: operator docs, image proof, contract close"
@@ -10,7 +10,8 @@ epic: forage-mcp-surface
 epic_seq: 5
 epic_final: true
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Feature Spec: MCP Docs, Image Proof and Contract Close
