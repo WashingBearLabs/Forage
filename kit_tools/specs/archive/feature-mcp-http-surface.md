@@ -1,6 +1,6 @@
 ---
 feature: mcp-http-surface
-status: active
+status: completed
 session_ready: true
 depends_on: [mcp-service-layer]
 vision_ref: "T4.2 — MCP surface: Streamable HTTP with mandatory Origin/Host validation and the bearer token"
@@ -10,7 +10,8 @@ epic: forage-mcp-surface
 epic_seq: 2
 epic_final: false
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Feature Spec: MCP over Streamable HTTP at `/mcp`
