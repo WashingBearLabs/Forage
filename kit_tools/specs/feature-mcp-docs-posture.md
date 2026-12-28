@@ -108,15 +108,15 @@ client.
   there. The page must pass the guard as written.
 
 **Acceptance Criteria:**
-- [ ] `docs/mcp.md` exists with the sections above, leading with `docker exec -i` for the relay
-- [ ] `docs/configuration.md`, `ENV_REFERENCE.md`, `API_GUIDE.md`, `DEPLOYMENT.md`, `TROUBLESHOOTING.md`
+- [x] `docs/mcp.md` exists with the sections above, leading with `docker exec -i` for the relay
+- [x] `docs/configuration.md`, `ENV_REFERENCE.md`, `API_GUIDE.md`, `DEPLOYMENT.md`, `TROUBLESHOOTING.md`
       and `README.md` describe MCP consistently with the shipped defaults
-- [ ] `SECURITY.md` covers the allowlist, the shared token, no OAuth, the private network and output
+- [x] `SECURITY.md` covers the allowlist, the shared token, no OAuth, the private network and output
       trust
-- [ ] A test asserts the defaults quoted in `docs/mcp.md` equal `config.yaml`'s
-- [ ] A test fails on a command-line token form or a token-shaped literal in `docs/mcp.md`
-- [ ] The posture-wording guard passes with `docs/mcp.md` not allowlisted
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] A test asserts the defaults quoted in `docs/mcp.md` equal `config.yaml`'s
+- [x] A test fails on a command-line token form or a token-shaped literal in `docs/mcp.md`
+- [x] The posture-wording guard passes with `docs/mcp.md` not allowlisted
+- [x] Full test suite passes (`uv run pytest`)
 
 ### US-002: Prove the built image keeps `/mcp` closed and serves the anchored tools when enabled
 
