@@ -1471,9 +1471,10 @@ jobs:
           printf '\nWhat changed in contract %s:\n\n' "${CONTRACT_VERSION}" >> "${notes_file}"
           cat "${CONTRACT_ENTRY_FILE}" >> "${notes_file}"
           gh release create "${RELEASE_TAG}" "${release_args[@]}" --notes-file "${notes_file}" \
-            contract/openapi.yaml contract/openapi.yaml.sha256
+            contract/openapi.yaml contract/openapi.yaml.sha256 \
+            contract/mcp-tools.json contract/mcp-tools.json.sha256
           echo "Release ${RELEASE_TAG} created after the image push, with the"
-          echo "contract and its anchor attached."
+          echo "contracts and their anchors attached."
 
       - name: Assert the Release body advertises the tagged tree's contract version
         # The mechanization round 2 asked for. The line above is *emitted* from
@@ -1567,8 +1568,16 @@ jobs:
           assets="$(mktemp -d)"
           gh release download "${RELEASE_TAG}" --repo "${RELEASE_REPO}" \
             --pattern 'openapi.yaml' --pattern 'openapi.yaml.sha256' \
+            --pattern 'mcp-tools.json' --pattern 'mcp-tools.json.sha256' \
             --dir "${assets}"
           ls -l "${assets}"
+          # Fail closed: a --pattern that matches nothing may not fail on its own.
+          for f in openapi.yaml openapi.yaml.sha256 mcp-tools.json mcp-tools.json.sha256; do
+            if ! test -f "${assets}/${f}"; then
+              echo "::error::the Release ${RELEASE_TAG} is missing the ${f} asset"
+              exit 1
+            fi
+          done
           if ! cmp -s "${assets}/openapi.yaml.sha256" contract/openapi.yaml.sha256; then
             echo "::error::the published openapi.yaml.sha256 asset is not the anchor committed at ${RELEASE_TAG}"
             echo "--- asset ---"; cat "${assets}/openapi.yaml.sha256"
@@ -1579,7 +1588,17 @@ jobs:
             echo "::error::the published openapi.yaml asset does not hash to the anchor beside it — a consumer following contract/GOVERNANCE.md would refuse this copy"
             exit 1
           fi
-          echo "Release ${RELEASE_TAG} carries the committed contract and its anchor."
+          if ! cmp -s "${assets}/mcp-tools.json.sha256" contract/mcp-tools.json.sha256; then
+            echo "::error::the published mcp-tools.json.sha256 asset is not the anchor committed at ${RELEASE_TAG}"
+            echo "--- asset ---"; cat "${assets}/mcp-tools.json.sha256"
+            echo "--- committed ---"; cat contract/mcp-tools.json.sha256
+            exit 1
+          fi
+          if ! (cd "${assets}" && sha256sum -c mcp-tools.json.sha256); then
+            echo "::error::the published mcp-tools.json asset does not hash to the anchor beside it — a consumer following contract/GOVERNANCE.md would refuse this copy"
+            exit 1
+          fi
+          echo "Release ${RELEASE_TAG} carries the committed contracts and their anchors."
 
   # ==========================================================================
   # The companion image's lane (US-004)

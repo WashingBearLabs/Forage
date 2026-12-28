@@ -3028,7 +3028,12 @@ _ASSET_ASSERT_STEP = "Assert the Release assets verify against the committed anc
 # document consumers vendor; the `.sha256` beside it is the committed anchor
 # that makes the mutable asset trustworthy. Uploading one without the other
 # would publish a document with nothing to check it against.
-_RELEASE_ASSETS = ("contract/openapi.yaml", "contract/openapi.yaml.sha256")
+_RELEASE_ASSETS = (
+    "contract/openapi.yaml",
+    "contract/openapi.yaml.sha256",
+    "contract/mcp-tools.json",
+    "contract/mcp-tools.json.sha256",
+)
 
 
 class TestReleaseContractAssets:
@@ -3079,6 +3084,41 @@ class TestReleaseContractAssets:
             "It must then run the same `sha256sum -c openapi.yaml.sha256` that "
             "contract/GOVERNANCE.md tells consumers to run — the gate and the "
             f"documented procedure are one operation. Script was:\n{run}"
+        )
+
+    @pytest.mark.parametrize("name", ("openapi.yaml", "mcp-tools.json"))
+    def test_each_document_is_checked_against_its_anchor(
+        self, jobs: dict[str, Any], name: str
+    ) -> None:
+        run = str(_step_named(jobs, "publish", _ASSET_ASSERT_STEP).get("run", ""))
+        assert f'cmp -s "${{assets}}/{name}.sha256" contract/{name}.sha256' in run, (
+            f"No `cmp -s` of the downloaded {name}.sha256 against the committed "
+            f"anchor. Script was:\n{run}"
+        )
+        assert f"sha256sum -c {name}.sha256" in run, (
+            f"No `sha256sum -c {name}.sha256`. Script was:\n{run}"
+        )
+        assert f"--pattern '{name}'" in run and f"--pattern '{name}.sha256'" in run
+
+    def test_a_missing_asset_fails_the_step(self, jobs: dict[str, Any]) -> None:
+        run = str(_step_named(jobs, "publish", _ASSET_ASSERT_STEP).get("run", ""))
+        download = run.index("gh release download")
+        check = run.index("test -f", download)
+        first_cmp = run.index("cmp -s", download)
+        assert check < first_cmp, (
+            "The existence check must run right after the download, before any "
+            f"comparison. Script was:\n{run}"
+        )
+        for name in (
+            "openapi.yaml",
+            "openapi.yaml.sha256",
+            "mcp-tools.json",
+            "mcp-tools.json.sha256",
+        ):
+            assert name in run[download:first_cmp], f"{name} not existence-checked"
+        loop = run[check : run.index("done", check)]
+        assert "exit 1" in loop, (
+            f"A missing asset must exit 1, not warn. Script was:\n{run}"
         )
 
     def test_the_assets_are_downloaded_outside_the_checkout(
