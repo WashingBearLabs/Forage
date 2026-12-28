@@ -29,6 +29,7 @@ that gate, and it is deliberately made of four separable claims:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -46,6 +47,8 @@ from retrieval_app import app
 from scripts.export_contract import (
     ANCHOR_PATH,
     CONTRACT_PATH,
+    MCP_TOOLS_ANCHOR_PATH,
+    MCP_TOOLS_PATH,
     REGEN_COMMAND,
     REPO_ROOT,
     SELF_TEST_PATH,
@@ -56,6 +59,7 @@ from scripts.export_contract import (
     openapi_document,
     render_anchor,
     render_contract,
+    render_mcp_tools,
     render_twin,
     unregenerated_twin,
 )
@@ -262,7 +266,10 @@ class TestTheCommittedArtifacts:
         """
         anchor = ANCHOR_PATH.read_text(encoding="utf-8")
         assert re.fullmatch(r"[0-9a-f]{64}  openapi\.yaml\n", anchor), anchor
-        assert render_anchor(CONTRACT_PATH.read_text(encoding="utf-8")) == anchor
+        assert (
+            render_anchor(CONTRACT_PATH.read_text(encoding="utf-8"), "openapi.yaml")
+            == anchor
+        )
 
     def test_the_committed_contract_carries_the_live_contract_version(self) -> None:
         """The file, ``CONTRACT_VERSION`` and the served ``info.version`` agree.
@@ -539,3 +546,57 @@ def _unsorted_mappings(node: object, prefix: str = "") -> Iterator[str]:
     elif isinstance(node, list):
         for index, value in enumerate(cast("list[Any]", node)):
             yield from _unsorted_mappings(value, f"{prefix}[{index}]")
+
+
+class TestTheMcpToolsArtifact:
+    """``contract/mcp-tools.json`` and its anchor (mcp-tool-contract US-001)."""
+
+    def test_the_committed_file_is_current(self) -> None:
+        assert drift_report(MCP_TOOLS_PATH, render_mcp_tools()) is None
+
+    def test_the_committed_anchor_is_sha256sum_verifiable(self) -> None:
+        anchor = MCP_TOOLS_ANCHOR_PATH.read_text(encoding="utf-8")
+        assert re.fullmatch(r"[0-9a-f]{64}  mcp-tools\.json\n", anchor), anchor
+        text = MCP_TOOLS_PATH.read_text(encoding="utf-8")
+        assert render_anchor(text, "mcp-tools.json") == anchor
+
+    def test_the_file_lists_the_served_tools_and_versions(self) -> None:
+        text = MCP_TOOLS_PATH.read_text(encoding="utf-8")
+        assert text.endswith("}\n")
+        document = json.loads(text)
+        assert list(document) == ["contract_version", "protocol_versions", "tools"]
+        assert document["contract_version"] == CONTRACT_VERSION
+        assert document["protocol_versions"] == sorted(document["protocol_versions"])
+        assert document["protocol_versions"]
+        assert [tool["name"] for tool in document["tools"]] == ["retrieve", "search"]
+
+    def test_the_openapi_anchor_still_names_openapi(self) -> None:
+        text = CONTRACT_PATH.read_text(encoding="utf-8")
+        assert render_anchor(text, CONTRACT_PATH.name).endswith("  openapi.yaml\n")
+
+    def test_an_mcp_only_mutation_reds_only_the_mcp_gate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import mcp_surface
+
+        monkeypatch.setitem(
+            mcp_surface.TOOL_DESCRIPTIONS, "retrieve", "A different description."
+        )
+        report = drift_report(MCP_TOOLS_PATH, render_mcp_tools())
+        assert report is not None
+        assert REGEN_COMMAND in report
+        assert drift_report(CONTRACT_PATH, render_contract()) is None
+
+    def test_importing_the_exporter_does_not_import_mcp(self) -> None:
+        code = (
+            "import sys, scripts.export_contract; "
+            "sys.exit(any(m == 'mcp' or m.startswith('mcp.') for m in sys.modules))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr

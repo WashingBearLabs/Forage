@@ -92,12 +92,15 @@ from typing import Any, cast
 
 import yaml
 
+from pipeline.contract import CONTRACT_VERSION
 from retrieval_app import app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTRACT_DIR = REPO_ROOT / "contract"
 CONTRACT_PATH = CONTRACT_DIR / "openapi.yaml"
 ANCHOR_PATH = CONTRACT_DIR / "openapi.yaml.sha256"
+MCP_TOOLS_PATH = CONTRACT_DIR / "mcp-tools.json"
+MCP_TOOLS_ANCHOR_PATH = CONTRACT_DIR / "mcp-tools.json.sha256"
 SELF_TEST_PATH = (
     REPO_ROOT / "tests" / "fixtures" / "contract" / "unregenerated_openapi.yaml"
 )
@@ -170,16 +173,46 @@ def render_contract(document: dict[str, Any] | None = None) -> str:
     return _BANNER + body
 
 
-def render_anchor(contract_text: str) -> str:
-    """Return the ``sha256sum``-format anchor for *contract_text*.
+def render_anchor(text: str, filename: str) -> str:
+    """Return the ``sha256sum``-format anchor for *text*, naming *filename*.
 
-    The name in the anchor is the contract's **basename**, not its repo path,
+    The name in the anchor is the artifact's **basename**, not its repo path,
     so ``sha256sum -c openapi.yaml.sha256`` verifies unchanged from the repo's
     ``contract/``, from a directory holding the downloaded Release assets, and
     from ``/app/contract/`` inside the image — the three-way check US-004 runs.
     """
-    digest = hashlib.sha256(contract_text.encode("utf-8")).hexdigest()
-    return f"{digest}  {CONTRACT_PATH.name}\n"
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return f"{digest}  {filename}\n"
+
+
+def render_mcp_tools() -> str:
+    """Render ``contract/mcp-tools.json``: the MCP tools Forage serves.
+
+    ``mcp`` is an optional extra, so it is imported only here (through
+    ``mcp_surface.tool_definitions``); importing this module never needs it.
+    """
+    try:
+        from mcp.types import version as mcp_version
+
+        import mcp_surface
+    except ImportError as exc:
+        raise ContractExportError(
+            "rendering contract/mcp-tools.json needs the optional `mcp` extra — "
+            "install it with: uv sync --extra mcp"
+        ) from exc
+    tools = sorted(
+        (
+            tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+            for tool in mcp_surface.tool_definitions()
+        ),
+        key=lambda tool: str(tool["name"]),
+    )
+    document = {
+        "contract_version": CONTRACT_VERSION,
+        "protocol_versions": sorted(mcp_version.SUPPORTED_PROTOCOL_VERSIONS),
+        "tools": tools,
+    }
+    return json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
 
 
 def unregenerated_twin(document: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -265,9 +298,22 @@ def write_artifacts() -> list[Path]:
     CONTRACT_DIR.mkdir(parents=True, exist_ok=True)
     SELF_TEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONTRACT_PATH.write_text(contract_text, encoding="utf-8")
-    ANCHOR_PATH.write_text(render_anchor(contract_text), encoding="utf-8")
+    ANCHOR_PATH.write_text(
+        render_anchor(contract_text, CONTRACT_PATH.name), encoding="utf-8"
+    )
     SELF_TEST_PATH.write_text(twin_text, encoding="utf-8")
-    return [CONTRACT_PATH, ANCHOR_PATH, SELF_TEST_PATH]
+    mcp_text = render_mcp_tools()
+    MCP_TOOLS_PATH.write_text(mcp_text, encoding="utf-8")
+    MCP_TOOLS_ANCHOR_PATH.write_text(
+        render_anchor(mcp_text, MCP_TOOLS_PATH.name), encoding="utf-8"
+    )
+    return [
+        CONTRACT_PATH,
+        ANCHOR_PATH,
+        SELF_TEST_PATH,
+        MCP_TOOLS_PATH,
+        MCP_TOOLS_ANCHOR_PATH,
+    ]
 
 
 def check_artifacts() -> list[str]:
@@ -276,8 +322,15 @@ def check_artifacts() -> list[str]:
     contract_text = render_contract(document)
     reports = [
         drift_report(CONTRACT_PATH, contract_text),
-        drift_report(ANCHOR_PATH, render_anchor(contract_text)),
+        drift_report(ANCHOR_PATH, render_anchor(contract_text, CONTRACT_PATH.name)),
         drift_report(SELF_TEST_PATH, render_twin(document)),
+    ]
+    mcp_text = render_mcp_tools()
+    reports += [
+        drift_report(MCP_TOOLS_PATH, mcp_text),
+        drift_report(
+            MCP_TOOLS_ANCHOR_PATH, render_anchor(mcp_text, MCP_TOOLS_PATH.name)
+        ),
     ]
     return [report for report in reports if report is not None]
 

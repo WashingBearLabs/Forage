@@ -156,7 +156,7 @@ from retrieval_app import (
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
 )
-from scripts.export_contract import ANCHOR_PATH, render_anchor
+from scripts.export_contract import ANCHOR_PATH, CONTRACT_PATH, render_anchor
 
 # The model the golden-schema test pins. Bound to a name here so
 # tests/test_contract_smoke.py can assert it is the *same object*, which is
@@ -657,7 +657,7 @@ def evaluate_image_contract(
             "the contract"
         )
 
-    rendered = render_anchor(contract.stdout)
+    rendered = render_anchor(contract.stdout, CONTRACT_PATH.name)
     if rendered != committed_anchor:
         failures.append(
             f"the image's {IMAGE_CONTRACT_PATH} hashes to {rendered.strip()!r}, "

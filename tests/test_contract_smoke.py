@@ -612,9 +612,9 @@ class TestEvaluateImageContract:
         # The anchor is made to match so the only failure is the version's.
         failures = evaluate_image_contract(
             _cat(document),
-            _cat(render_anchor(document)),
+            _cat(render_anchor(document, "openapi.yaml")),
             served_version=CONTRACT_VERSION,
-            committed_anchor=render_anchor(document),
+            committed_anchor=render_anchor(document, "openapi.yaml"),
         )
         assert failures
         assert expected in _joined(failures)
@@ -873,7 +873,9 @@ class TestAnchorFlag:
         # tag's anchor. The run must judge the image by the file it was handed,
         # not by this checkout's committed anchor.
         other = tmp_path / "openapi.yaml.sha256"
-        other.write_text(render_anchor("a different contract\n"), encoding="utf-8")
+        other.write_text(
+            render_anchor("a different contract\n", "openapi.yaml"), encoding="utf-8"
+        )
         fetch = _EndpointFetcher(_health_response(), HttpResponse(200, _metrics_body()))
         failures = run_smoke(
             "http://host:8020",
