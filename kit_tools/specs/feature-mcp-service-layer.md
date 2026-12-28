@@ -82,19 +82,19 @@ lifespan-run test app with the existing fakes, and by the unchanged `/retrieve` 
   regenerating the export. If it goes red, the refactor changed the served document; revert that part.
 
 **Acceptance Criteria:**
-- [ ] `perform_retrieve(state, body)` exists and `POST /retrieve` is a single call to it
-- [ ] Policy resolution, domain normalization, the oversized-denylist refusal, metrics and the
+- [x] `perform_retrieve(state, body)` exists and `POST /retrieve` is a single call to it
+- [x] Policy resolution, domain normalization, the oversized-denylist refusal, metrics and the
       effective-policy stamping happen inside `perform_retrieve`, nowhere else
-- [ ] With `run_retrieve_pipeline` patched to return one fixed object, the route's JSON body equals
+- [x] With `run_retrieve_pipeline` patched to return one fixed object, the route's JSON body equals
       `perform_retrieve(...).model_dump(mode="json")` in full, including `ignored_policy_inputs`,
       `enforcement` and `effective_promptguard_threshold` (test with a narrowing caller input)
-- [ ] `tests/test_app.py`'s single-`resolve` source check targets `perform_retrieve` and passes
-- [ ] A direct-call test shows a `PipelineError` from the pipeline propagates and is counted in
+- [x] `tests/test_app.py`'s single-`resolve` source check targets `perform_retrieve` and passes
+- [x] A direct-call test shows a `PipelineError` from the pipeline propagates and is counted in
       `retrieve_metrics` exactly once
-- [ ] `contract/openapi.yaml` is unchanged (`tests/test_contract_export.py` passes with no regeneration)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] `contract/openapi.yaml` is unchanged (`tests/test_contract_export.py` passes with no regeneration)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ### US-002: Lift `/search` into `perform_search`
 
