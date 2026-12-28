@@ -164,21 +164,21 @@ existing fake providers, and by the unchanged `/search` route tests.
   change that rule.
 
 **Acceptance Criteria:**
-- [ ] `redact_validation_errors` exists and the HTTP 422 handler uses it; the HTTP 422 bodies are
+- [x] `redact_validation_errors` exists and the HTTP 422 handler uses it; the HTTP 422 bodies are
       unchanged (existing tests pass)
-- [ ] For a `ValidationError` from `RetrieveRequest.model_validate` / `SearchRequest.model_validate`
+- [x] For a `ValidationError` from `RetrieveRequest.model_validate` / `SearchRequest.model_validate`
       with a unique sentinel string in a rejected field, the redacted output contains no occurrence of
       the sentinel (test, both models)
-- [ ] Unknown-field locs are dropped; integer list indices are kept; at most 100 entries. The request
+- [x] Unknown-field locs are dropped; integer list indices are kept; at most 100 entries. The request
       models ignore extra fields, so test unknown-field drops with a synthetic `errors` list carrying a
       sentinel **as the key name** in `loc`, and assert the sentinel is absent from output and logs
-- [ ] A malformed `errors` entry (e.g. a non-dict, or a `loc` that raises on iteration) makes the
+- [x] A malformed `errors` entry (e.g. a non-dict, or a `loc` that raises on iteration) makes the
       function return `[]` without raising; the HTTP handler still answers 422 `{"detail": []}` (test)
-- [ ] The `validation_422_truncated` / `validation_422_loc_dropped` log strings are unchanged
+- [x] The `validation_422_truncated` / `validation_422_loc_dropped` log strings are unchanged
       (`tests/test_contract_errors.py` passes)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` pass
 
 ## Edge Cases
 
