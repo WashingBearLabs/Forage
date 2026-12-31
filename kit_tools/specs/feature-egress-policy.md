@@ -112,32 +112,32 @@ Delivers a shared loader with no behaviour change to the API.
   (`read_overlay_file`, `merge_config_overlay`) are already light; import only from `pipeline.*`.
 
 **Acceptance Criteria:**
-- [ ] `KNOWN_CONFIG_KEYS`, `load_config_file`, `apply_config_overlay` and
+- [x] `KNOWN_CONFIG_KEYS`, `load_config_file`, `apply_config_overlay` and
       `policy_domain_entries_max_bytes_from_config` live in `pipeline/config_load.py`, and
       `retrieval_app.KNOWN_CONFIG_KEYS is pipeline.config_load.KNOWN_CONFIG_KEYS`
-- [ ] `retrieval_app._load_config()` still returns the shipped `config.yaml` content. A test asserts it
+- [x] `retrieval_app._load_config()` still returns the shipped `config.yaml` content. A test asserts it
       contains `seed_blocklist`, and `tests/test_corpus_harness.py`'s `_shipped_config() ==
       retrieval_app._load_config()` passes unchanged.
-- [ ] `tests/test_app.py`'s unknown-key test, which monkeypatches `retrieval_app.KNOWN_CONFIG_KEYS`,
+- [x] `tests/test_app.py`'s unknown-key test, which monkeypatches `retrieval_app.KNOWN_CONFIG_KEYS`,
       passes unchanged
-- [ ] `policy_domain_entries_max_bytes_from_config` returns `(65536, False)` for `{}`, `(4096, False)`
+- [x] `policy_domain_entries_max_bytes_from_config` returns `(65536, False)` for `{}`, `(4096, False)`
       and `(1048576, False)` at the bounds, and `(65536, True)` for 4095, 1048577, `True` and `"x"`.
       Lifespan still logs exactly one `config_invalid_value` warning for each fallback case, and
       `app.state.policy_domain_entries_max_bytes` is unchanged.
-- [ ] Importing and calling every `pipeline/config_load.py` function (including a missing file and an
+- [x] Importing and calling every `pipeline/config_load.py` function (including a missing file and an
       applied overlay) emits no log record (caplog at DEBUG); `retrieval_app`'s wrappers still emit
       today's `config.yaml not found` and `config_overlay_applied` lines
-- [ ] `test_config_registry_covers_every_reader` names `("pipeline/config_load.py",
+- [x] `test_config_registry_covers_every_reader` names `("pipeline/config_load.py",
       "policy_domain_entries_max_bytes_from_config")` in place of `("retrieval_app.py", "lifespan")`
       and passes
-- [ ] A subprocess test shows that `import pipeline.config_load` loads neither `retrieval_app` nor
+- [x] A subprocess test shows that `import pipeline.config_load` loads neither `retrieval_app` nor
       `torch` (`sys.modules` check)
-- [ ] `pipeline/config_load.py` is in `_CONFIG_READER_MODULES`, and no `_REVISION_SOURCES` entry changed
+- [x] `pipeline/config_load.py` is in `_CONFIG_READER_MODULES`, and no `_REVISION_SOURCES` entry changed
       (the sanitizer revision is unchanged)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
