@@ -23,6 +23,8 @@ ListenerToken = Literal[
     "busy",
     "background",
     "no_session",
+    "session_closed",
+    "session_busy",
     "connect_timeout",
     "connect_failed",
     "not_tls",
@@ -63,7 +65,11 @@ _POST_ONLY: Final[tuple[str, ...]] = (
     "lifetime_exceeded",
     "slow_reader",
 )
-_BOTH_DELIVERIES: Final[tuple[str, ...]] = ("bad_request", "internal_error")
+_BOTH_DELIVERIES: Final[tuple[str, ...]] = (
+    "bad_request",
+    "internal_error",
+    "session_closed",
+)
 
 
 def _delivery() -> dict[str, frozenset[Delivery]]:
@@ -92,6 +98,8 @@ _STATUS_OVERRIDES: Final[dict[str, frozenset[int]]] = {
     "busy": frozenset({503}),
     "background": frozenset({403}),
     "no_session": frozenset({403, 407}),
+    "session_closed": frozenset({403}),
+    "session_busy": frozenset({503}),
     "connect_timeout": frozenset({504}),
     "connect_failed": frozenset({502}),
     "dns_timeout": frozenset({504}),

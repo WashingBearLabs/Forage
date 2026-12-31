@@ -194,6 +194,17 @@ class _Raising:
         raise ValueError(SENTINEL)
 
 
+class _Refusing:
+    def __init__(self, refusal: Refusal) -> None:
+        self._refusal = refusal
+
+    def authenticate(
+        self, headers: Sequence[tuple[str, str]]
+    ) -> SessionContext | Refusal:
+        del headers
+        return self._refusal
+
+
 async def _refusing_dial(pin: Pinned, *, timeout: float) -> Pair:
     del pin, timeout
     raise TimeoutError
@@ -292,6 +303,12 @@ TRIGGERS: dict[str, Trigger] = {
     ),
     "background": Trigger(send=PLAIN_OK, background=True),
     "no_session": Trigger(send=connect(), authenticator=NoSessionAuthenticator()),
+    "session_closed": Trigger(
+        send=connect(), authenticator=_Refusing(Refusal("session_closed", 403))
+    ),
+    "session_busy": Trigger(
+        send=connect(), authenticator=_Refusing(Refusal("session_busy", 503))
+    ),
     "connect_timeout": Trigger(send=connect(), dial=_refusing_dial),
     "connect_failed": Trigger(send=connect(), dial=_failing_dial),
     "not_tls": Trigger(send=_TUNNEL + b"GET / HTTP/1.1\r\n"),
