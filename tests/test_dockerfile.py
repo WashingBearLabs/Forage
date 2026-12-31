@@ -669,6 +669,23 @@ class TestRuntimeSourceIsCopied:
         ]
         assert offenders == [], f"spike code must never reach the image: {offenders}"
 
+    def test_the_conformance_package_is_never_copied_and_stays_ignored(
+        self, instructions: list[str]
+    ) -> None:
+        """The gate's code mounts into a container; it is not in the image."""
+        offenders = [
+            text
+            for text in _instructions_named(instructions, "COPY")
+            if "egress_conformance" in text
+        ]
+        assert offenders == [], f"the conformance package must not ship: {offenders}"
+        lines = DOCKERIGNORE_PATH.read_text().splitlines()
+        assert "scripts/" in lines
+        assert "!scripts/egress_conformance/" not in lines
+        assert not any(
+            line.startswith("!") and "egress_conformance" in line for line in lines
+        )
+
     def test_the_copied_runtime_files_exist_in_the_repo(
         self, instructions: list[str]
     ) -> None:
