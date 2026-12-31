@@ -320,31 +320,31 @@ the CI job (US-005, US-006) boots through `extends:`.
   - the header's two canonical command lines equal the strings above.
 
 **Acceptance Criteria:**
-- [ ] `compose/egress.yml` defines `egress-keygen` and `egress-proxy` under profile `egress`. Both are
+- [x] `compose/egress.yml` defines `egress-keygen` and `egress-proxy` under profile `egress`. Both are
       `read_only` with `cap_drop: [ALL]` and `no-new-privileges`. The proxy has the
       `python -m egress status` healthcheck, no `ports:`, and is the only member of the non-internal
       bridge `egress-out`
-- [ ] Every image in the overlay is the same `${FORAGE_EGRESS_IMAGE:?...}` string, including the
+- [x] Every image in the overlay is the same `${FORAGE_EGRESS_IMAGE:?...}` string, including the
       `forage` override (test)
-- [ ] The overlay gives `forage` `FORAGE_EGRESS_STATUS_SOCKET`, `group_add: ["3003"]` and the admin
+- [x] The overlay gives `forage` `FORAGE_EGRESS_STATUS_SOCKET`, `group_add: ["3003"]` and the admin
       volume read-only, and no proxy, registry or key volume (test)
-- [ ] The registry key reaches the proxy only through the `egress-key` volume written by
+- [x] The registry key reaches the proxy only through the `egress-key` volume written by
       `egress-keygen`: no compose `secrets:` entry and no environment variable carries it (test)
-- [ ] `compose/minimal.yml` and `compose/full.yml` contain no `egress` reference and no
+- [x] `compose/minimal.yml` and `compose/full.yml` contain no `egress` reference and no
       `FORAGE_EGRESS_` variable (test)
-- [ ] `egress-keygen` has `entrypoint` `python -m egress keygen --out /run/forage/egress-key/registry.key`
+- [x] `egress-keygen` has `entrypoint` `python -m egress keygen --out /run/forage/egress-key/registry.key`
       and `command: ["--if-missing"]`, and `egress-proxy` depends on it with
       `condition: service_completed_successfully` (test)
-- [ ] The header's command lines matching `^#   (FORAGE_EGRESS_IMAGE=\S+ )?docker compose ` are exactly
+- [x] The header's command lines matching `^#   (FORAGE_EGRESS_IMAGE=\S+ )?docker compose ` are exactly
       the canonical up and rotate commands, both naming `-f compose/minimal.yml -f compose/egress.yml`
       (test)
-- [ ] `lint` runs `config -q --profile egress` on `minimal.yml + egress.yml` and `full.yml + egress.yml`
+- [x] `lint` runs `config -q --profile egress` on `minimal.yml + egress.yml` and `full.yml + egress.yml`
       with `FORAGE_EGRESS_IMAGE` and `SEARXNG_SECRET` in the step env, and `tests/test_ci_workflow.py`
       asserts both steps, the `--profile egress` flag and their env
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
