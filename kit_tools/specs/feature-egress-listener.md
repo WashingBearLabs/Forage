@@ -162,37 +162,37 @@ sentinel-laden inputs, and record into `EgressMetrics`; delivers the vocabulary 
   `egress` tree).
 
 **Acceptance Criteria:**
-- [ ] `refusal_response` for every pre-response token and each of its allowed statuses yields an empty
+- [x] `refusal_response` for every pre-response token and each of its allowed statuses yields an empty
       body, `Connection: close` and exactly one `X-Egress-Refused` header whose value is that token;
       `Proxy-Authenticate` appears only with `challenge=True`; an unknown token or a status outside
       `TOKEN_STATUSES[token]` raises `ValueError`
-- [ ] `REFUSAL_TOKENS ⊇ REFUSE_REASONS`; every token in `REFUSAL_TOKENS ∪ OUTCOME_KEYS ∪ BOOT_TOKENS`
+- [x] `REFUSAL_TOKENS ⊇ REFUSE_REASONS`; every token in `REFUSAL_TOKENS ∪ OUTCOME_KEYS ∪ BOOT_TOKENS`
       has a non-empty `TOKEN_DELIVERY` set; every token whose set contains `pre_response` has a
       non-empty `TOKEN_STATUSES` set; `internal_error` has both `pre_response` and `post_response`
-- [ ] After `configure_logging()`, a record from the `asyncio` logger with `exc_info` set to
+- [x] After `configure_logging()`, a record from the `asyncio` logger with `exc_info` set to
       `ValueError("<sentinel>")` renders as `foreign_log level=ERROR logger=asyncio` with no sentinel
       and no traceback (the root logger's handler output is captured, not just `egress.*`); an
       `egress.test` record logged with `exc_info=ValueError("<sentinel>")` renders its message line
       with no traceback and no sentinel
-- [ ] A record whose formatting raises (`logger.info("allow session=%s", "a", "extra-<sentinel>")`)
+- [x] A record whose formatting raises (`logger.info("allow session=%s", "a", "extra-<sentinel>")`)
       produces `internal_error type=logging` on the captured stream and no sentinel; after
       `configure_logging()`, `logging.raiseExceptions is False`
-- [ ] Calling `configure_logging()` twice leaves one root handler; `restore_logging` returns the
+- [x] Calling `configure_logging()` twice leaves one root handler; `restore_logging` returns the
       handlers, level, hooks and `raiseExceptions` to their prior values
-- [ ] `LOG_FORMATS` contains no `egress_decide_internal_error` prefix, and
+- [x] `LOG_FORMATS` contains no `egress_decide_internal_error` prefix, and
       `set(PROXY_CONFIG_TOKENS) <= set(BOOT_TOKENS)`
-- [ ] The loop exception handler, given a context whose `message` and `exception` carry a sentinel,
+- [x] The loop exception handler, given a context whose `message` and `exception` carry a sentinel,
       logs exactly `internal_error type=ValueError` and calls `on_error` once
-- [ ] Each of `sys.excepthook`, `threading.excepthook` (an exception in a thread) and
+- [x] Each of `sys.excepthook`, `threading.excepthook` (an exception in a thread) and
       `sys.unraisablehook` (an exception in `__del__`), triggered with a sentinel message in a
       subprocess, writes exactly one `internal_error type=<Exc>` line to stderr and no sentinel
-- [ ] `EgressMetrics` key sets equal `CONNECTION_KINDS`, `REFUSAL_TOKENS`, `OUTCOME_KEYS`,
+- [x] `EgressMetrics` key sets equal `CONNECTION_KINDS`, `REFUSAL_TOKENS`, `OUTCOME_KEYS`,
       `{upstream, downstream}` and `{open, pending}`; recording an unknown key changes only
       `refusals.internal_error`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
