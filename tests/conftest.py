@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import importlib
 import sys
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -155,3 +157,46 @@ def clear_manifest_entry_cache() -> None:
     import model_fetcher
 
     model_fetcher._manifest_entry.cache_clear()
+
+
+@contextmanager
+def logging_restored() -> Generator[None]:
+    """Snapshot process-wide logging and interpreter hooks; put them back on exit.
+
+    ``egress.logs.configure_logging()`` replaces root handlers, the root level,
+    ``logging.raiseExceptions``, three interpreter hooks and
+    ``warnings.showwarning``.
+    """
+    import logging
+    import threading
+    import warnings
+
+    from egress import logs
+
+    root = logging.getLogger()
+    handlers = list(root.handlers)
+    level = root.level
+    raise_exceptions = logging.raiseExceptions
+    hooks = (sys.excepthook, threading.excepthook, sys.unraisablehook)
+    showwarning = warnings.showwarning
+    on_error = logs._on_error
+    try:
+        yield
+    finally:
+        logging.captureWarnings(False)
+        warnings.showwarning = showwarning
+        for handler in list(root.handlers):
+            root.removeHandler(handler)
+        for handler in handlers:
+            root.addHandler(handler)
+        root.setLevel(level)
+        logging.raiseExceptions = raise_exceptions
+        sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
+        logs._on_error = on_error
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    """Undo ``configure_logging()`` after a test that calls it."""
+    with logging_restored():
+        yield
