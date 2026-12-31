@@ -402,20 +402,20 @@ a monkeypatched permissive umask; delivers the helper and the `short_socket_dir`
 - No TCP listener in this epic. A wildcard TCP bind was the spike's footgun, and topology B needs none.
 
 **Acceptance Criteria:**
-- [ ] The socket at the returned path has mode 0660 (and 0600 when `mode=0o600` is passed)
-- [ ] Umask guard: with `os.umask` monkeypatched to record calls and the process umask set to 0, the
+- [x] The socket at the returned path has mode 0660 (and 0600 when `mode=0o600` is passed)
+- [x] Umask guard: with `os.umask` monkeypatched to record calls and the process umask set to 0, the
       recorded umask during `bind` is `0o117` for mode 0660 and the original umask is restored after;
       a variant that wraps `socket.bind` to `stat` the path at bind time sees no permission bit outside
       0660. Deleting the umask guard makes this test fail (the final `chmod` alone does not pass it)
-- [ ] A stale socket file (nothing listening) is replaced; a live listener on the path, a regular
+- [x] A stale socket file (nothing listening) is replaced; a live listener on the path, a regular
       file, a directory and a symlink each raise `socket_path_occupied` and are left untouched
-- [ ] A 104-byte path raises `socket_path_too_long`; `unlink_socket` on a missing path is a no-op
-- [ ] `short_socket_dir` yields a directory whose `p.sock` path is under 104 bytes and is removed after
+- [x] A 104-byte path raises `socket_path_too_long`; `unlink_socket` on a missing path is a no-op
+- [x] `short_socket_dir` yields a directory whose `p.sock` path is under 104 bytes and is removed after
       the test
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
