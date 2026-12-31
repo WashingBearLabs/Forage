@@ -674,32 +674,32 @@ Delivers the proxy's whole destination policy.
   - `internal_error`.
 
 **Acceptance Criteria:**
-- [ ] Each refusal token is produced by a dedicated test, and the set of tokens those tests produce
+- [x] Each refusal token is produced by a dedicated test, and the set of tokens those tests produce
       equals `REFUSE_REASONS`
-- [ ] With `allowed_hosts` invalid or `allowed_ports` invalid, every input (including a valid public
+- [x] With `allowed_hosts` invalid or `allowed_ports` invalid, every input (including a valid public
       host on 443) is refused, and the lookup function is never called
-- [ ] A host refused at steps 2–6 never reaches the lookup function (a recording `LookupFn` sees no
+- [x] A host refused at steps 2–6 never reaches the lookup function (a recording `LookupFn` sees no
       call)
-- [ ] Spelling refusals before DNS:
+- [x] Spelling refusals before DNS:
   - `metadata.google.internal` is refused `address_metadata` under the shipped config;
   - `localhost` and `printer.local` are refused `address_loopback`;
   - `localhost` that is also in `seed_blocklist` reports `address_loopback`, per the step 4 before
     step 5 precedence.
-- [ ] `fe80::1%eth0` and `[::1]` are refused `bad_host`
-- [ ] Allowlist matching:
+- [x] `fe80::1%eth0` and `[::1]` are refused `bad_host`
+- [x] Allowlist matching:
   - `["example.com"]` allows `example.com`, and refuses `a.example.com`, `notexample.com` and
     `example.com.evil.com` with `not_allowlisted`;
   - `[".example.com"]` allows `example.com` and `a.example.com`;
   - `["10.0.0.5"]` allows the literal `10.0.0.5` and refuses `10.0.0.6`;
   - `["nas"]` allows `nas`, and `["my_db"]` allows `my_db` (resolved through the injected lookup);
   - `["2606:4700::1111"]` admits `2606:4700:0:0::1111` (by value).
-- [ ] Denylist matching:
+- [x] Denylist matching:
   - a session denylist entry `example.com` refuses `a.example.com` and `example.com`;
   - an operator `denied_hosts: ["192.168.1.1"]` refuses the literal `::ffff:192.168.1.1` and a name
     that resolves to `192.168.1.1`, both with `denied_host`;
   - an operator `denied_hosts: ["::ffff:192.168.1.1"]` refuses a name resolving to `192.168.1.1`, and
     `denied_hosts: ["64:ff9b::c0a8:101"]` refuses the literal `192.168.1.1` (symmetric comparison).
-- [ ] Narrow-only, as a seeded property test: for 200 cases generated with `random.Random(0)`, each a
+- [x] Narrow-only, as a seeded property test: for 200 cases generated with `random.Random(0)`, each a
       config, host, port, DNS answer and session denylist drawn from fixed pools:
   - if `decide(..., session_denied=frozenset())` is `Refused`, then `decide` with the drawn denylist
     is `Refused`;
@@ -709,20 +709,20 @@ Delivers the proxy's whole destination policy.
   The test builds its `Resolver` through the closing fixture (US-004).
 
   This is a stdlib-only test with no new dependency.
-- [ ] Under the shipped config, a public name resolving to a public address and a LAN name resolving to
+- [x] Under the shipped config, a public name resolving to a public address and a LAN name resolving to
       `192.168.1.10`, both on port 443, return `Allowed` whose `host` is the canonical name and whose
       `pin.ip` is the resolved address; a raw host `Example.COM.` yields
       `host == "example.com"`, and a literal `::1` (loopback on) yields `host == "::1"`
-- [ ] Exceptions and logging:
+- [x] Exceptions and logging:
   - an exception injected inside `decide` yields `Refused("internal_error", exc_type="<ClassName>")`
     and **no** log record (caplog at DEBUG, all loggers);
   - a task cancelled while parked in `decide` (hung lookup) raises `CancelledError`, not a
     `Refused`;
   - a sentinel host refused at every step produces no log record containing the sentinel.
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
