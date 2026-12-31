@@ -624,10 +624,10 @@ abort-on-expiry.
   number of connections aborted:
   ```python
   async def abort_and_wait(self, id: str) -> int:
-      tasks = self.abort_session(id)             # the handler tasks it cancelled
-      await asyncio.sleep(0)                     # let the loop release the aborted fds
+      tasks = self.abort_session(id)  # the handler tasks it cancelled
+      await asyncio.sleep(0)  # let the loop release the aborted fds
       if tasks:
-          await asyncio.wait(tasks, timeout=0.5) # bounded; cancelled handlers unwind
+          await asyncio.wait(tasks, timeout=0.5)  # bounded; cancelled handlers unwind
       return len(tasks)
   ```
   The registry's `on_close` (US-003) **is** `connections.abort_and_wait`, and the revoke reply is
