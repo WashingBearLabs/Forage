@@ -634,6 +634,7 @@ class TestRuntimeSourceIsCopied:
             "weights_manifest.json",
             "mcp_surface.py",
             "mcp_relay.py",
+            "egress/",
         ],
     )
     def test_runtime_file_is_copied(

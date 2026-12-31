@@ -182,6 +182,7 @@ COPY model_fetcher.py weights_manifest.json ./
 COPY mcp_surface.py mcp_relay.py ./
 COPY promptguard/ ./promptguard/
 COPY pipeline/ ./pipeline/
+COPY egress/ ./egress/
 
 # The frozen wire contract, shipped *inside* the image so a consumer can read
 # it out of the artifact they already pull:

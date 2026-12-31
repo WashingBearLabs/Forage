@@ -46,6 +46,8 @@ from starlette.routing import Route
 
 import retrieval_app
 from cache import CacheMetrics
+from egress.config import egress_settings_from_config
+from egress.types import Invalid
 from model_fetcher import ModelMetrics, WeightAcquisition
 from models import ExtractedContent, RetrievedContent, SearchRequest
 from pipeline.contract import CONTRACT_VERSION
@@ -93,6 +95,7 @@ _CONFIG_READER_MODULES = (
     "mcp_surface.py",
     "cache.py",
     "pipeline/config_load.py",
+    "egress/config.py",
     "pipeline/extraction_limits.py",
     "pipeline/search_providers/brave.py",
     "pipeline/search_providers/searxng.py",
@@ -1094,6 +1097,13 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "mcp.enabled",
         "mcp.allowed_hosts",
         "mcp.allowed_origins",
+        "egress.allowed_hosts",
+        "egress.allowed_ports",
+        "egress.allow_private",
+        "egress.allow_loopback",
+        "egress.allow_link_local",
+        "egress.allow_metadata",
+        "egress.denied_hosts",
         "seed_blocklist",
         "promptguard_fail_closed_floor",
         "promptguard_threshold_ceiling",
@@ -1131,6 +1141,8 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "search_brave_query_max_chars",
         "cache",
         "mcp",
+        "egress",
+        "egress.dns_timeout_seconds",
         "cache.max_entries",
         "cache.max_bytes",
         "cache.max_value_bytes",
@@ -1208,6 +1220,25 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
             },
         }
         batch_size = state.classifier.device_state().effective_batch_size
+    # The API never builds an EgressConfig, so these come from the proxy's reader.
+    egress = egress_settings_from_config({})
+    defaults.update(
+        {
+            "egress.allow_private": egress.switches.private,
+            "egress.allow_loopback": egress.switches.loopback,
+            "egress.allow_link_local": egress.switches.link_local,
+            "egress.allow_metadata": egress.switches.metadata,
+            "egress.denied_hosts": list(egress.denied),
+        }
+    )
+    # Carve-out: the fail-closed allowlists deliberately have no permissive code
+    # default. Pin the shipped literals and that no config at all refuses all.
+    assert shipped["egress"]["allowed_hosts"] == ["*"]
+    assert shipped["egress"]["allowed_ports"] == [80, 443]
+    assert isinstance(egress.hosts, Invalid)
+    assert isinstance(egress.ports, Invalid)
+    defaults["egress.allowed_hosts"] = ["*"]
+    defaults["egress.allowed_ports"] = [80, 443]
     # Throughput only, so outside the security loop, but still pinned shipped.
     assert batch_size == promptguard_cuda_batch_size_from_config({}) == 16
     assert shipped["promptguard_cuda_batch_size"] == batch_size

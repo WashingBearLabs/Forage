@@ -64,6 +64,19 @@ mcp:
     - "[::1]:*"
   # Empty: a request with no Origin header (every non-browser client) passes.
   allowed_origins: []
+egress:
+  # What the egress proxy (`python -m egress serve`) may reach; see
+  # docs/egress.md. The two allowlists have no code default: missing, empty or
+  # broken refuses every destination. Keys stay flat so an overlay merges them
+  # one at a time.
+  allowed_hosts: ["*"]      # "*" alone = any host; else exact names, IP literals or ".suffix" entries
+  allowed_ports: [80, 443]
+  allow_private: true       # RFC 1918, CGNAT 100.64/10, 198.18/15, IPv6 ULA fc00::/7, site-local fec0::/10
+  allow_loopback: false     # 127/8, ::1
+  allow_link_local: false   # 169.254/16, fe80::/10
+  allow_metadata: false     # the fixed cloud-metadata addresses and names
+  denied_hosts: []
+  dns_timeout_seconds: 5
 cache:
   # Bounds for cache values on both backends and total in-memory storage.
   # The reference 1 GiB envelope reserves 512 MiB for the parent and 384 MiB

@@ -1067,6 +1067,7 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
 | `mcp` | mapping | `{}` (gate closed, loopback hosts) | all three keys at their defaults | The optional MCP surface at `/mcp` — see [the `mcp:` block](#the-mcp-block). |
+| `egress` | mapping | `{}` (refuse all) | proxy defaults | The egress proxy — see [the `egress:` block](#the-egress-block). |
 | `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
 | `promptguard_fail_closed_floor` | boolean | `true` | `true` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 | `promptguard_threshold_ceiling` | float | `0.85` (absent) | absent | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. The shipped files carry **no** key, so the operator policy's ceiling equals `promptguard_threshold` (0.85); an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
@@ -1458,6 +1459,25 @@ operator page: enabling, the allowlist, the token and client setup.
 | `enabled` | `false` | boolean | Release gate for `/mcp`. `FORAGE_MCP_ENABLED` overrides it in either direction; a non-boolean here refuses boot even under that override. |
 | `allowed_hosts` | `127.0.0.1`, `127.0.0.1:*`, `localhost`, `localhost:*`, `[::1]`, `[::1]:*` | list of up to 64 strings, each up to 300 characters | `Host` header allowlist. An entry is `host`, `host:port` or `host:*` (port 1–65535), where `host` is a DNS name, an IPv4 literal or a bracketed IPv6 literal. Entries match only exactly or as `host:*`, so keep the bare forms for clients that send no port. `*`, `*.example`, schemes and paths are refused. Empty with the gate open refuses boot. |
 | `allowed_origins` | `[]` | list of up to 64 strings, each up to 300 characters | `Origin` header allowlist: `http` or `https` `scheme://host`, `scheme://host:port` or `scheme://host:*`. Scheme wildcards and paths are refused. A request with no `Origin` header (every non-browser client) passes. |
+
+### The `egress:` block
+
+What the egress proxy may reach. The proxy is a separate process; the API itself does not read
+this block. Every key is a direct scalar or list leaf, so an overlay changes one at a time. A
+missing, empty or unparsable `allowed_hosts` or `allowed_ports` does not stop the proxy: it boots,
+refuses every destination and reports why. Any other malformed value, an unknown key under
+`egress:`, or a bad `seed_blocklist` entry stops the proxy from booting.
+
+| Key | Default | Allowed range | Purpose |
+|-----|---------|---------------|---------|
+| `allowed_hosts` | none (refuse all); ships `["*"]` | `["*"]` alone, or exact names, IP literals and `.suffix` entries within `policy_domain_entries_max_bytes` | Hosts the proxy may reach. A `.suffix` entry needs at least two labels. |
+| `allowed_ports` | none (refuse all); ships `[80, 443]` | non-empty list of integers 1–65535 | Destination ports the proxy may reach. |
+| `allow_private` | `true` | boolean | Permits RFC 1918, CGNAT `100.64.0.0/10`, `198.18.0.0/15`, IPv6 ULA `fc00::/7` and site-local `fec0::/10`. |
+| `allow_loopback` | `false` | boolean | Permits `127.0.0.0/8` and `::1`. |
+| `allow_link_local` | `false` | boolean | Permits `169.254.0.0/16` and `fe80::/10`. |
+| `allow_metadata` | `false` | boolean | Permits the fixed cloud-metadata addresses and names. |
+| `denied_hosts` | `[]` | list of names, IP literals and `.suffix` entries | Refused in addition to the top-level `seed_blocklist`. An entry covers its subdomains; a single-label entry matches only that name. |
+| `dns_timeout_seconds` | `5` | number, 0.5–30 | Time allowed for one name lookup, queueing included. |
 
 ### The `policy:` block
 

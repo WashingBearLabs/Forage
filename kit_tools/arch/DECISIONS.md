@@ -8,8 +8,8 @@
 
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
-> Last updated: 2026-12-27
-> Updated by: Claude (2026-12-27: MCP surface entry; policy core entry, forward pointers)
+> Last updated: 2026-12-28
+> Updated by: Claude (2026-12-28: egress package and allowlist entries; 2026-12-27: MCP surface entry; policy core entry, forward pointers)
 
 This file records significant architectural and technical decisions.
 
@@ -1563,3 +1563,31 @@ not an OpenAPI route. Later browser tools (T4.4/T4.5) go through the same surfac
 
 **Source:** `kit_tools/specs/epic-forage-mcp-surface.md`; `contract/GOVERNANCE.md` ruling (q);
 `mcp_surface.py`, `mcp_relay.py`, `docs/mcp.md`.
+
+### 2026-12-28: The egress proxy is a package, `egress/`
+
+**Context:** T4.3 adds a forward proxy to a repository whose service modules are flat
+(`CLAUDE.md` invariant 3).
+
+**Decision:** The proxy lives in a new `egress/` package. It is a separate process with its own
+entrypoint. The existing flat modules don't move, which is what invariant 3 protects. No `egress/`
+file is a sanitizer-revision source: these files decide destinations, not sanitization.
+
+**Consequences:** `egress/` is named in the `Dockerfile`'s `COPY` list and the wheel `include`
+list. It imports the light helpers from `url_validator` and `pipeline/`, never `retrieval_app`.
+
+**Source:** `kit_tools/specs/feature-egress-policy.md` US-002.
+
+### 2026-12-28: The egress allowlists have no permissive code default
+
+**Context:** `egress.allowed_hosts` and `egress.allowed_ports` ship open (`["*"]`, 80 and 443).
+
+**Decision:** The code has no default for either. A missing, empty or unparsable allowlist refuses
+everything and is reported; the proxy still boots, so `/health` can show the state.
+
+**Consequences:** Unlike every other security-relevant key, the shipped value and the code default
+differ for these two, and `tests/test_contract_metrics.py` carves them out by name. The API drops a
+bad `seed_blocklist` entry with a warning; the proxy refuses boot on the same entry, because under
+`*` a silently dropped deny entry is a silently reachable host.
+
+**Source:** `kit_tools/specs/feature-egress-policy.md` US-002.
