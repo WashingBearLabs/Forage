@@ -572,42 +572,42 @@ for the decision function.
   exception text. Spec 2 logs and counts the returned token.
 
 **Acceptance Criteria:**
-- [ ] A literal host never reaches the lookup function (a recording `LookupFn` sees no call)
-- [ ] A lookup that blocks past the timeout yields `dns_timeout` within timeout + 0.5 s
-- [ ] **Thread bound:** with `max_concurrency=4` and 20 concurrent lookups that each block for 2 s
+- [x] A literal host never reaches the lookup function (a recording `LookupFn` sees no call)
+- [x] A lookup that blocks past the timeout yields `dns_timeout` within timeout + 0.5 s
+- [x] **Thread bound:** with `max_concurrency=4` and 20 concurrent lookups that each block for 2 s
       against a 0.2 s timeout:
   - all 20 return `dns_timeout` within 0.7 s;
   - an instrumented `LookupFn` never sees more than 4 calls in flight (peak counter);
   - `asyncio.to_thread` work issued meanwhile completes promptly;
   - after the blocked calls drain, a fast lookup succeeds.
-- [ ] Queue wait counts: with `max_concurrency=1` held by a hung lookup, a second lookup with a 0.3 s
+- [x] Queue wait counts: with `max_concurrency=1` held by a hung lookup, a second lookup with a 0.3 s
       timeout returns `dns_timeout` within 0.8 s, and its lookup function is never called (it was
       cancelled while queued)
-- [ ] The same `Resolver` test passes when run under two successive event loops (no loop-bound
+- [x] The same `Resolver` test passes when run under two successive event loops (no loop-bound
       primitive at module level)
-- [ ] After `close()` on an idle `Resolver(max_concurrency=8)`, all 8 worker threads have exited
+- [x] After `close()` on an idle `Resolver(max_concurrency=8)`, all 8 worker threads have exited
       within 1 s (`threading.enumerate()`), and building and closing 200 resolvers leaves the live
       thread count where it started (± the one hung-lookup case, which exits when its lookup returns)
-- [ ] `gaierror`, `OSError`, an empty answer and an unparsable IP string each yield `dns_failure`
-- [ ] Mixed answers:
+- [x] `gaierror`, `OSError`, an empty answer and an unparsable IP string each yield `dns_failure`
+- [x] Mixed answers:
   - `[public, 127.0.0.1]` is refused `address_loopback` under the shipped switches, and passes with
     loopback on;
   - an answer containing `169.254.169.254` is refused `address_metadata` even with link-local on;
   - `[64:ff9b::a9fe:a9fe]` is refused `address_metadata`;
   - `[127.0.0.1, 224.0.0.1]` is refused `address_multicast` (the higher-ranked of two refused
     classes), and `[169.254.1.1, 127.0.0.1]` with both switches off is refused `address_loopback`.
-- [ ] Pinning:
+- [x] Pinning:
   - `[2606:4700::1111, 8.8.8.8]` pins `8.8.8.8`;
   - `[2606:4700::1111]` pins the IPv6 address;
   - `[a, b, a]`, all IPv4, pins `a`;
   - `Pinned` has no hostname attribute;
   - a link-local answer with scope 3, with link-local on, pins scope 3.
-- [ ] A lookup that raises an exception whose message is a sentinel string, for a sentinel host,
+- [x] A lookup that raises an exception whose message is a sentinel string, for a sentinel host,
       produces no log record (caplog at DEBUG, all loggers) containing either sentinel
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
