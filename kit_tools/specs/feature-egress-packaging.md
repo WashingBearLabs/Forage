@@ -175,30 +175,30 @@ key format spec 3 reads.
   component is refused (`O_NOFOLLOW` on the check, `egress_key_invalid` / `egress_key_write_failed`).
 
 **Acceptance Criteria:**
-- [ ] Under umask 022 and umask 077, the default file is mode 0440 and `--owner-only` is 0400; each
+- [x] Under umask 022 and umask 077, the default file is mode 0440 and `--owner-only` is 0400; each
       holds 64 lowercase hex chars plus a newline, and spec 3's `key_from_file` reads it
-- [ ] An existing file and a dangling symlink at the path both give `egress_key_exists`, exit 1, and
+- [x] An existing file and a dangling symlink at the path both give `egress_key_exists`, exit 1, and
       leave the target unchanged
-- [ ] A missing parent directory gives `egress_key_dir_missing`; an unwritable directory gives
+- [x] A missing parent directory gives `egress_key_dir_missing`; an unwritable directory gives
       `egress_key_write_failed`; each exits 1 and leaves no file behind
-- [ ] A write failure injected after creation (monkeypatched `os.write` raising `OSError`) gives
+- [x] A write failure injected after creation (monkeypatched `os.write` raising `OSError`) gives
       `egress_key_write_failed` and removes the partial file
-- [ ] `--if-missing` on a valid existing key prints `egress_key_present`, exits 0 and leaves the file's
+- [x] `--if-missing` on a valid existing key prints `egress_key_present`, exits 0 and leaves the file's
       bytes, mode and mtime unchanged; on an absent path it creates the key exactly as the default does;
       on an existing malformed file, a group-writable key or a symlink it prints `egress_key_invalid`,
       exits 1 and leaves the path unchanged
-- [ ] `--rotate` replaces a valid key with different valid bytes at mode 0440 (0400 with
+- [x] `--rotate` replaces a valid key with different valid bytes at mode 0440 (0400 with
       `--owner-only`) under umask 077, prints `egress_key_rotated`; with `os.replace` monkeypatched to
       raise, it exits 1 with `egress_key_write_failed`, the old key is byte-identical and no temp file
       remains in the directory; on an absent path it prints `egress_key_absent`, exits 1 and creates
       nothing
-- [ ] Passing both `--if-missing` and `--rotate` exits non-zero before touching the filesystem
-- [ ] Neither stdout nor stderr contains the key or the path on any path (captured-output test against
+- [x] Passing both `--if-missing` and `--rotate` exits non-zero before touching the filesystem
+- [x] Neither stdout nor stderr contains the key or the path on any path (captured-output test against
       the written key bytes)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
