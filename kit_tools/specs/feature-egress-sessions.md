@@ -645,32 +645,32 @@ abort-on-expiry.
   listener treats `CancelledError` after abort as a normal close.
 
 **Acceptance Criteria:**
-- [ ] Revoking a session with one open CONNECT tunnel, one in-flight plain-HTTP forward mid-response
+- [x] Revoking a session with one open CONNECT tunnel, one in-flight plain-HTTP forward mid-response
       and one connection still dialling (dialler blocked on an event) aborts all three before the
       revoke reply is received; the dialler is never completed; the next request with that credential
       gets `session_closed`
-- [ ] Stalled reader: a client that stopped reading with at least 8 MiB queued toward it observes EOF
+- [x] Stalled reader: a client that stopped reading with at least 8 MiB queued toward it observes EOF
       or `ConnectionResetError` before the revoke reply arrives (repeated 30 times, 30 of 30)
-- [ ] When `on_close` returns, every aborted connection's client and upstream socket reports
+- [x] When `on_close` returns, every aborted connection's client and upstream socket reports
       `fileno() == -1` (the testable form of "closed, not merely closing")
-- [ ] A session whose lease lapses has its open tunnel and plain forward aborted within 2 s of expiry
+- [x] A session whose lease lapses has its open tunnel and plain forward aborted within 2 s of expiry
       (injected monotonic clock plus a reaper tick), with exactly one `close reason=session_closed`
       line per connection (written by the listener), one `session_reaped` line for the session, and
       `refusals.session_closed` +2
-- [ ] A reaper tick that raises (injected failure) logs `internal_error type=<ExcType>` and leaves
+- [x] A reaper tick that raises (injected failure) logs `internal_error type=<ExcType>` and leaves
       `last_tick_mono` unchanged; the next successful tick aborts a lapsed session and advances it; a
       freshly constructed reaper's `last_tick_mono` equals the construction-time clock
-- [ ] `on_close` is `abort_and_wait` (identity), and `abort_and_wait` returns the number of aborted
+- [x] `on_close` is `abort_and_wait` (identity), and `abort_and_wait` returns the number of aborted
       connections; `abort_session` itself writes no log record
-- [ ] No `internal_error` is logged for a connection cancelled by an abort, and a revoked connection
+- [x] No `internal_error` is logged for a connection cancelled by an abort, and a revoked connection
       produces one `close reason=session_closed` line, never also a `refuse` line
-- [ ] Revoking a session whose lease lapsed before the reaper ran aborts its still-tracked tunnel
+- [x] Revoking a session whose lease lapsed before the reaper ran aborts its still-tracked tunnel
       before the `{"ok": true}` reply
-- [ ] A sentinel secret is absent from captured logs across the revoke and expiry paths
-- [ ] Tests written/updated for new functionality (`tests/test_egress_revoke.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] A sentinel secret is absent from captured logs across the revoke and expiry paths
+- [x] Tests written/updated for new functionality (`tests/test_egress_revoke.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
