@@ -770,24 +770,24 @@ delivers `EgressRegistryClient`. (P1: spec 5's P1 conformance stand-in registers
   `egress.registry_client.key_from_file`).
 
 **Acceptance Criteria:**
-- [ ] Register → CONNECT with `credential.proxy_authorization()` → allowed; renew moves `expires`
+- [x] Register → CONNECT with `credential.proxy_authorization()` → allowed; renew moves `expires`
       forward; revoke → the next request is `session_closed` (all against `serve`)
-- [ ] Each server refusal reachable from a client surfaces as `EgressRegistryError` with the matching
+- [x] Each server refusal reachable from a client surfaces as `EgressRegistryError` with the matching
       token; an absent socket raises `registry_unreachable`; a stub server that never replies raises
       `registry_timeout`; a stub that replies garbage or an unknown reason raises `registry_bad_reply`
-- [ ] An oversize message raises `oversize` without opening a connection
-- [ ] `send_line(build_line("register", ...))` registers; sending the same bytes again returns
+- [x] An oversize message raises `oversize` without opening a connection
+- [x] `send_line(build_line("register", ...))` registers; sending the same bytes again returns
       `{"ok": false, "reason": "replay"}`
-- [ ] Against a server holding 16 connections, a 300 KB register raises `EgressRegistryError
+- [x] Against a server holding 16 connections, a 300 KB register raises `EgressRegistryError
       ("registry_busy")`, not `registry_unreachable`
-- [ ] The client and server use the same `registry_protocol.canonical` function object (identity
+- [x] The client and server use the same `registry_protocol.canonical` function object (identity
       test)
-- [ ] A subprocess import of `egress.registry_client` leaves none of `retrieval_app`, `torch`,
+- [x] A subprocess import of `egress.registry_client` leaves none of `retrieval_app`, `torch`,
       `egress.registry`, `egress.sessions`, `egress.tunnel` in `sys.modules`
-- [ ] Tests written/updated for new functionality (`tests/test_egress_registry_client.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality (`tests/test_egress_registry_client.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ## Edge Cases
 
