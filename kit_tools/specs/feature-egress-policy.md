@@ -304,45 +304,45 @@ story reads, registered so that the existing config-registry tests stay green.
     everything.
 
 **Acceptance Criteria:**
-- [ ] `egress/` exists, is copied into the image, and is in the `pyproject.toml` include and the
+- [x] `egress/` exists, is copied into the image, and is in the `pyproject.toml` include and the
       `tests/test_dockerfile.py` copied-paths guard. No `egress/` file is in `_REVISION_SOURCES`.
-- [ ] The shipped `config.yaml` parses to: `AnyHost`; ports {80, 443}; `private` on and `loopback`,
+- [x] The shipped `config.yaml` parses to: `AnyHost`; ports {80, 443}; `private` on and `loopback`,
       `link_local` and `metadata` off; an empty extra denylist; a DNS timeout of 5.0; and
       `degraded_reasons() == ()`
-- [ ] Each of these yields `Invalid` (one parametrized case each):
+- [x] Each of these yields `Invalid` (one parametrized case each):
   - for hosts: an empty list, a missing key, a non-list value, `["*", "example.com"]`, `[3]`,
     `["http://x"]`, `["fe80::1%eth0"]`, `["[::1]"]`, `[".lan"]`, and a list over the byte budget;
   - for ports: port 0, port 65536, `"443"`, `True` and an empty list.
-- [ ] `{}` and a config with no `egress` block both yield `degraded_reasons() == ("allowlist_invalid",
+- [x] `{}` and a config with no `egress` block both yield `degraded_reasons() == ("allowlist_invalid",
       "ports_invalid")`, `hosts_label() == "invalid"` and `invalid_detail() == ("allowed_hosts_missing",
       "allowed_ports_missing")`; `["ok.example", "http://x"]` yields `allowed_hosts_bad_entry:1`, and
       no `invalid_detail()` code contains any entry text
-- [ ] These are accepted and keep their canonical form: `["nas"]`, `["my_db"]`, `["db_1.lan"]`,
+- [x] These are accepted and keep their canonical form: `["nas"]`, `["my_db"]`, `["db_1.lan"]`,
       `["printer.lan", ".home.arpa"]`, `["10.0.0.5", "::1"]`, `["Example.COM."]` → `example.com`;
       `[".10.0.0.5"]` and `["-bad_"]` yield `Invalid`
-- [ ] The shipped `seed_blocklist` normalises with no rejection, and `denied_hosts: ["my_db",
+- [x] The shipped `seed_blocklist` normalises with no rejection, and `denied_hosts: ["my_db",
       "fe80::1"]` is accepted while `denied_hosts: ["fe80::1%eth0"]` raises
       `egress_denied_host_invalid`
-- [ ] Each row of the loud-error table raises `EgressConfigError` with exactly that token. The tests
+- [x] Each row of the loud-error table raises `EgressConfigError` with exactly that token. The tests
       cover `dns_timeout_seconds` cases 0.49, 0.5, 30, 30.01, `True`, `nan`, `inf` and `"5"`, of
       which only 0.5 and 30 are accepted. Each test passes a sentinel value and asserts the sentinel
       is not in `str(exc)`.
-- [ ] Partial config: a config with only `allowed_hosts` and `allowed_ports` gets the shipped
+- [x] Partial config: a config with only `allowed_hosts` and `allowed_ports` gets the shipped
       switches, `[]` and 5.0. `FORAGE_CONFIG_OVERLAY` setting only `egress.allow_loopback: true` over
       the shipped file yields loopback on and private still on.
-- [ ] `EgressConfig.denied` is the union of `seed_blocklist` and `denied_hosts`: an entry from each
+- [x] `EgressConfig.denied` is the union of `seed_blocklist` and `denied_hosts`: an entry from each
       appears, and a duplicate appears once
-- [ ] The registry guards pass with the new keys: documented keys (the `egress` Top-level row and
+- [x] The registry guards pass with the new keys: documented keys (the `egress` Top-level row and
       the `### The \`egress:\` block` table), security classification, shipped equals code defaults
       (with the allowlist carve-out asserting `Invalid` for `{}`), and reader coverage
       (`egress/config.py` is in `_CONFIG_READER_MODULES`; `_VARIABLE_KEY_READS` unchanged or extended
       in this story)
-- [ ] A subprocess test shows that importing `egress.config` loads neither `retrieval_app` nor `torch`
-- [ ] Both DECISIONS entries exist
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] A subprocess test shows that importing `egress.config` loads neither `retrieval_app` nor `torch`
+- [x] Both DECISIONS entries exist
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
