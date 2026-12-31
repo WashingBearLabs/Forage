@@ -268,47 +268,47 @@ authenticate without any socket.
     shipped `config.yaml` values equal the code defaults.
 
 **Acceptance Criteria:**
-- [ ] `register` returns a 32-hex-char id and a secret of at least 43 characters; with
+- [x] `register` returns a 32-hex-char id and a secret of at least 43 characters; with
       `secrets.token_hex` monkeypatched to return a live id, then a tombstoned id, then a fresh value,
       `register` returns the fresh value
-- [ ] With `max_sessions` live sessions of which one has lapsed but not been reaped, a new register
+- [x] With `max_sessions` live sessions of which one has lapsed but not been reaped, a new register
       succeeds
-- [ ] After `register`, a recursive walk of `vars(table)` (dicts, lists, sets, frozensets, tuples,
+- [x] After `register`, a recursive walk of `vars(table)` (dicts, lists, sets, frozensets, tuples,
       dataclass fields) finds no `str` or `bytes` equal to the issued secret or its UTF-8 encoding, and
       `repr(table)` does not contain it
-- [ ] `authenticate` returns `live` for the right secret on a live id, `closed` for the right secret on
+- [x] `authenticate` returns `live` for the right secret on a live id, `closed` for the right secret on
       a revoked or lapsed id, and `unknown` for a wrong secret on a live id, a wrong secret on a closed
       id, and a never-issued id
-- [ ] At `now == expires_at` (before `expire` runs), `authenticate`, `is_live` and `renew` all treat
+- [x] At `now == expires_at` (before `expire` runs), `authenticate`, `is_live` and `renew` all treat
       the session as closed
-- [ ] `renew` on a live id sets expiry to `now + lease`; `renew` with a lease of 29 or
+- [x] `renew` on a live id sets expiry to `now + lease`; `renew` with a lease of 29 or
       `max_lease_seconds + 1` → `bad_lease`; `renew` on a closed id → `session_closed`; on an unknown
       id → `unknown_session`
-- [ ] `revoke` on a live id closes it; on a closed id is a no-op success; on an unknown id →
+- [x] `revoke` on a live id closes it; on a closed id is a no-op success; on an unknown id →
       `unknown_session`
-- [ ] Boundary tests: `max_sessions` (the next register → `too_many_sessions`), lease 30 and
+- [x] Boundary tests: `max_sessions` (the next register → `too_many_sessions`), lease 30 and
       `max_lease_seconds` accepted with 29 and +1 refused, the tombstone bound (the oldest tombstone
       becomes `unknown`)
-- [ ] `expire(now)` returns exactly the sessions whose lease has passed; `live_count(now)` agrees
-- [ ] The wire `expires` equals `int(wall_now + lease)` under injected clocks
-- [ ] A fresh table refuses a credential issued by another table instance as `unknown` (restart
+- [x] `expire(now)` returns exactly the sessions whose lease has passed; `live_count(now)` agrees
+- [x] The wire `expires` equals `int(wall_now + lease)` under injected clocks
+- [x] A fresh table refuses a credential issued by another table instance as `unknown` (restart
       semantics)
-- [ ] Config: the shipped `config.yaml` yields the defaults above; `max_sessions` 0 and 1025,
+- [x] Config: the shipped `config.yaml` yields the defaults above; `max_sessions` 0 and 1025,
       `max_lease_seconds` 59 and 3601, `max_connections_per_session` 0 and 4097, `true` for any of them
       and a string value each raise `SessionsInvalid` (`str(exc) == "sessions_invalid"`) without
       echoing the value;
       a relative or empty `registry_socket_path` or `registry_key_file` raises `registry_path_invalid`;
       an unknown `egress.*` leaf raises `egress_unknown_key`
-- [ ] `max_connections_per_session: 64` with `egress.max_connections: 8` gives
+- [x] `max_connections_per_session: 64` with `egress.max_connections: 8` gives
       `effective_session_cap(cfg) == 8` (the startup-line field is asserted in US-006)
-- [ ] `load_proxy_config()` with `registry_socket_path` equal to, or in the directory of, the proxy or
+- [x] `load_proxy_config()` with `registry_socket_path` equal to, or in the directory of, the proxy or
       background socket path raises `RegistryPathInvalid` from `check_registry_dir`
-- [ ] An overlay setting only `egress.max_sessions` leaves the other four keys at their shipped values
-- [ ] The `test_contract_metrics.py` key guards pass with the new keys
-- [ ] Tests written/updated for new functionality (`tests/test_egress_sessions.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] An overlay setting only `egress.max_sessions` leaves the other four keys at their shipped values
+- [x] The `test_contract_metrics.py` key guards pass with the new keys
+- [x] Tests written/updated for new functionality (`tests/test_egress_sessions.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
