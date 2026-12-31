@@ -204,8 +204,8 @@ jobs:
         # Compose will accept.
         #
         # WHY THIS IS A STEP IN `lint` AND NOT A `compose-validate` JOB. The
-        # six contexts registered as required on `main` are lint, typecheck,
-        # test, build-amd64, secret-grep and smoke; a new job would be green,
+        # contexts registered as required on `main` are the jobs `publish`
+        # hangs off (its `needs:` below); a new job would be green,
         # visible, and NOT required — a gate nobody has to pass. A step inside
         # an already-required job is required by construction, costs seconds on
         # a runner that is already checked out, and sits with `actionlint`,
@@ -1253,7 +1253,17 @@ jobs:
     # convenience it is elsewhere: it is the whole point of keeping these jobs
     # in one workflow. A tag pushed onto a red tree runs the gates, they fail,
     # and this job never starts.
-    needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64]
+    needs:
+      [
+        lint,
+        typecheck,
+        test,
+        build-amd64,
+        secret-grep,
+        smoke,
+        smoke-arm64,
+        egress-conformance,
+      ]
     runs-on: ubuntu-latest
     # The one deliberate exception to this file's no-job-permissions rule, and
     # it is scoped to this job alone — the top-level grant stays `contents:

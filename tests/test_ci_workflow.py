@@ -65,7 +65,7 @@ about before reading the rest:
 ``feature-forage-cache-fallback`` US-004 adds
 :class:`TestComposeFragmentValidation`, whose least obvious assertion is about
 *where* a check lives rather than what it does: the compose fragments are
-validated by a step inside ``lint``, because the six contexts registered as
+validated by a step inside ``lint``, because the contexts registered as
 required on ``main`` are exactly :data:`_PUBLISH_GATES` and a tidy-looking
 ``compose-validate`` job would be green, visible and not required. That
 property is invisible in the workflow file, so it is asserted here.
@@ -807,7 +807,7 @@ class TestComposeFragmentValidation:
     the half a machine can re-check: the fragments parse, they interpolate,
     and Compose accepts the services they describe.
 
-    The placement guard below is the one worth reading. The six contexts
+    The placement guard below is the one worth reading. The contexts
     registered as required on ``main`` are exactly :data:`_PUBLISH_GATES`, so
     a ``compose-validate`` *job* would be green, visible and **not required** —
     a gate nobody has to pass. Living inside an already-required job is what
@@ -2075,7 +2075,7 @@ _LOGIN_ACTION = "docker/login-action"
 _QEMU_ACTION = "docker/setup-qemu-action"
 
 # Every gate `publish` must wait on. Spelled out rather than derived from the
-# job list: the point of the assertion is that adding a seventh gate and
+# job list: the point of the assertion is that adding a gate and
 # forgetting to hang the publish off it is a test failure, and a derived list
 # would quietly absorb exactly that mistake.
 _PUBLISH_GATES = [
@@ -2086,7 +2086,32 @@ _PUBLISH_GATES = [
     "secret-grep",
     "smoke",
     "smoke-arm64",
+    "egress-conformance",
 ]
+
+# The files that speak about the gate set, the phrases that mark a line as
+# speaking about it, and the shape of a count written next to it. See
+# `test_text_naming_the_gate_set_states_no_gate_count`.
+_GATE_TEXT_FILES = [
+    ".github/workflows/ci.yml",
+    ".github/pull_request_template.md",
+    "kit_tools/docs/CI_CD.md",
+    "tests/test_ci_workflow.py",
+    "tests/test_governance_docs.py",
+]
+_GATE_SET_MARKERS = (
+    "egress-conformance",
+    "_PUBLISH_GATES",
+    "required on `main`",
+    "required on ``main``",
+    "hangs off",
+    "every gate",
+)
+_GATE_COUNT = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"seventh|eighth|ninth|\d+)\s+(?:[\w-]+\s+){0,2}(?:gates?|checks?|contexts?)\b",
+    re.IGNORECASE,
+)
 
 # The refs the tag policy is evaluated against below. The last two are the ones
 # that matter: a companion-image tag must not reach the service lane, and a
@@ -2168,6 +2193,30 @@ class TestPublishJob:
             f"publish needs {sorted(needs_list)}, expected "
             f"{sorted(_PUBLISH_GATES)}. A missing edge is a lane that ships an "
             "image over a gate nobody waited for."
+        )
+
+    @pytest.mark.parametrize("relative", _GATE_TEXT_FILES)
+    def test_text_naming_the_gate_set_states_no_gate_count(self, relative: str) -> None:
+        # `forage-egress-proxy` US-007: every number word written next to the
+        # gate set has gone stale the next time a gate was added ("six
+        # contexts" survived the seventh). Text that names the gate set says
+        # which gates, never how many. Scoped to the lines that speak about
+        # the set — the older stale wording elsewhere is a later spec's fix.
+        lines = (_REPO_ROOT / relative).read_text().splitlines()
+        scoped = [
+            (number, line)
+            for number, line in enumerate(lines, start=1)
+            if any(marker in line for marker in _GATE_SET_MARKERS)
+        ]
+        assert scoped, f"{relative} no longer mentions the gate set at all"
+        counted = [
+            f"{relative}:{number}: {line.strip()}"
+            for number, line in scoped
+            if _GATE_COUNT.search(line)
+        ]
+        assert not counted, (
+            "Text naming the publish gate set must not state a gate count:\n"
+            + "\n".join(counted)
         )
 
     def test_publish_runs_on_github_hosted_ubuntu(self, jobs: dict[str, Any]) -> None:

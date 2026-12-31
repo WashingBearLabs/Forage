@@ -150,8 +150,8 @@ measurement run; "cold" means an empty GHA build cache.
 | `build-amd64` | reproducible amd64 image, saved as artifact | yes, required check | none | not a `searxng-v*` tag | 45 min | 1m39s (3m00s cold) |
 | `secret-grep` | grep the image's layer history for secrets | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 47 s |
 | `smoke` | run the candidate image, verify `/health`, `/metrics`, in-image contract | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 1m11s |
-| `egress-conformance` | boot the egress conformance topology from the candidate image, run every case | yes (gate wiring: US-007) | `build-amd64` | not a `searxng-v*` tag | 45 min (initial) | not measured |
-| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all seven gates | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
+| `egress-conformance` | boot the egress conformance topology from the candidate image, run every case | yes, a `publish` gate (required-check registration is an owner action, below) | `build-amd64` | not a `searxng-v*` tag | 45 min (initial) | not measured |
+| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of every gate | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64, egress-conformance` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
 | `searxng-build` | companion image (amd64), saved as artifact | gates `searxng-publish` | none | not a `v*` tag | 20 min | seconds (no `RUN` steps) |
 | `searxng-smoke` | `searxng_smoke.py` hermetic phases, plus advisory live probe | gates `searxng-publish` | `searxng-build` | not a `v*` tag | 30 min | not measured |
 | `searxng-publish` | multi-arch push of the companion image, layer parity | consumer | `test, searxng-build, searxng-smoke` | `push` of a `searxng-v*` tag | 30 min | not measured |
@@ -335,6 +335,12 @@ takes the file `git show vX.Y.Z:contract/openapi.yaml.sha256` prints — never a
 asset or the image's own copy.
 
 ### `egress-conformance`
+
+**A `publish` gate, and the owner action it needs.** `egress-conformance` is in `publish`'s
+`needs:`, so `publish` never pushes an image that has not passed proxy conformance. Making it a
+*required status check* on `main` is an owner action on GitHub (Settings → Branches → the `main`
+protection rule → add `egress-conformance` to the required checks); the repository cannot do it
+itself. Until the owner does, a red run blocks `publish` but not the merge button.
 
 Boots `scripts/egress_conformance/compose.yml` from the candidate image and runs all 24
 conformance cases (`scripts/egress_conformance/registry.py`) against real proxies on real
@@ -548,8 +554,9 @@ branch-protection API on 2026-09-11 after the public flip:
 | Secret scanning and push protection | enabled at the public flip |
 
 Two things keep the list honest without the UI: `.github/pull_request_template.md` names
-the six checks to contributors, and `tests/test_governance_docs.py` ties that sentence to
-`publish`'s `needs:` so the document cannot fall behind a seventh gate. The complementary
+the required checks to contributors (by name, with no count to go stale), and
+`tests/test_governance_docs.py` ties that sentence to `publish`'s `needs:` so the document
+cannot fall behind a new gate. The complementary
 control is that the gates are `needs:` edges rather than merge policy — nothing can be
 *published* over a red gate whether or not a human can merge over one. No other branch is
 protected.
