@@ -248,7 +248,9 @@ def test_loud_errors_are_closed_tokens(config: dict[str, Any], token: str) -> No
 
 def test_every_token_has_its_own_error_class() -> None:
     tokens = [cls.token for cls in EgressConfigError.__subclasses__()]
-    assert sorted(tokens) == sorted(EGRESS_CONFIG_TOKENS)
+    # US-006 adds the file and overlay refusals as further direct subclasses.
+    assert sorted(tokens) == sorted(egress_config.PROXY_CONFIG_TOKENS)
+    assert set(EGRESS_CONFIG_TOKENS) <= set(tokens)
     for cls in EgressConfigError.__subclasses__():
         assert str(cls(_SENTINEL)) == cls.token
 

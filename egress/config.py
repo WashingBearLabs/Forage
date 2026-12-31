@@ -9,7 +9,11 @@ Nothing here logs, and no error or code carries a configured value.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, cast
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, ClassVar, cast, get_args
 
 from egress.hostnames import canonical_host
 from egress.types import (
@@ -22,10 +26,16 @@ from egress.types import (
 )
 from pipeline.config_bounds import bounded_bool, bounded_float
 from pipeline.config_load import (
+    CONFIG_OVERLAY_ENV_VAR,
     KNOWN_CONFIG_KEYS,
+    apply_config_overlay,
+    load_config_file,
     policy_domain_entries_max_bytes_from_config,
 )
+from pipeline.config_overlay import ConfigOverlayError, ConfigOverlayToken
 from url_validator import HostRejection, domain_list_bytes
+
+SHIPPED_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.yaml"
 
 _DEFAULT_DNS_TIMEOUT_SECONDS = 5.0
 _MIN_DNS_TIMEOUT_SECONDS = 0.5
@@ -228,3 +238,143 @@ def egress_settings_from_config(config: dict[str, Any]) -> EgressConfig:
         dns_timeout=dns_timeout,
         invalid_codes=tuple(code for code in (hosts_code, ports_code) if code),
     )
+
+
+class ConfigMissing(EgressConfigError):
+    token = "config_missing"
+
+
+class ConfigUnreadable(EgressConfigError):
+    token = "config_unreadable"
+
+
+class OverlayMissing(EgressConfigError):
+    token = "overlay_missing"
+
+
+class OverlayUnreadable(EgressConfigError):
+    token = "overlay_unreadable"
+
+
+class OverlayNotMapping(EgressConfigError):
+    token = "overlay_not_mapping"
+
+
+class OverlayUnknownKey(EgressConfigError):
+    token = "overlay_unknown_key"
+
+
+class OverlayNullValue(EgressConfigError):
+    token = "overlay_null_value"
+
+
+class OverlayShapeMismatch(EgressConfigError):
+    token = "overlay_shape_mismatch"
+
+
+# One subclass per ConfigOverlayToken member; a test asserts the keys equal the
+# Literal's members, so a new overlay token cannot be missed.
+_OVERLAY_ERRORS: dict[str, type[EgressConfigError]] = {
+    cls.token: cls
+    for cls in (
+        OverlayMissing,
+        OverlayUnreadable,
+        OverlayNotMapping,
+        OverlayUnknownKey,
+        OverlayNullValue,
+        OverlayShapeMismatch,
+    )
+}
+
+OVERLAY_TOKENS: tuple[str, ...] = tuple(get_args(ConfigOverlayToken))
+
+PROXY_CONFIG_TOKENS: tuple[str, ...] = (
+    ConfigMissing.token,
+    ConfigUnreadable.token,
+    *OVERLAY_TOKENS,
+    *EGRESS_CONFIG_TOKENS,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProxyConfig:
+    """The proxy's whole effective configuration, parsed once at boot.
+
+    Each sibling section adds a typed field here, defaulted to that section
+    parsed from an empty mapping. No raw mapping is exposed.
+    """
+
+    egress: EgressConfig
+    overlay_keys: tuple[str, ...] | None = None
+
+
+def _parse_sections(
+    merged: dict[str, Any],
+    egress: EgressConfig,
+    overlay_keys: tuple[str, ...] | None,
+) -> ProxyConfig:
+    """Run every sibling parser, in a fixed order, and assemble the result.
+
+    Sibling parsers are imported here, lazily, so this module has no
+    import-time dependency on them. Each sibling story adds its call and its
+    ``ProxyConfig`` field in the same commit.
+    """
+    del merged
+    return ProxyConfig(egress=egress, overlay_keys=overlay_keys)
+
+
+# Run in order on the assembled object; each raises an EgressConfigError
+# subclass. Socket-placement checks are appended by the sessions and health specs.
+_CROSS_CHECKS: tuple[Callable[[ProxyConfig], None], ...] = ()
+
+
+def _read_untyped(path: Path) -> object:
+    """``load_config_file``, typed by what a YAML top level can really be."""
+    return load_config_file(path)
+
+
+def load_proxy_config(
+    *,
+    config_path: Path = SHIPPED_CONFIG_PATH,
+    environ: Mapping[str, str] = os.environ,
+) -> ProxyConfig:
+    """Load the proxy's effective configuration: shipped file plus overlay.
+
+    Every failure is an :class:`EgressConfigError` subclass whose ``str()`` is
+    a closed token. Nothing here logs.
+    """
+    loaded: object = None
+    unreadable = False
+    try:
+        loaded = _read_untyped(config_path)
+    except Exception:
+        # A YAML error, a decode error, a permission error: all one token.
+        unreadable = True
+    # Raised outside the handler so nothing chains to the path or the parser.
+    if unreadable:
+        raise ConfigUnreadable
+    if loaded is None:
+        raise ConfigMissing
+    if not isinstance(loaded, dict):
+        raise ConfigUnreadable
+    base = cast(dict[str, Any], loaded)
+
+    overlay_keys: tuple[str, ...] | None = None
+    merged = base
+    refusal: type[EgressConfigError] | None = None
+    if environ.get(CONFIG_OVERLAY_ENV_VAR, "").strip():
+        try:
+            merged, overlay_keys = apply_config_overlay(
+                base, KNOWN_CONFIG_KEYS, environ
+            )
+        except ConfigOverlayError as exc:
+            refusal = _OVERLAY_ERRORS[exc.token]
+    # Raised outside the handler so __context__ is None, not just suppressed.
+    if refusal is not None:
+        raise refusal
+
+    egress = egress_settings_from_config(merged)
+    proxy = _parse_sections(merged, egress, overlay_keys)
+    for check in _CROSS_CHECKS:
+        check(proxy)
+    return proxy
