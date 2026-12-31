@@ -1077,6 +1077,9 @@ follow the binding round-2 interface decisions shared by all six specs.
   empty), and spec 2's `egress_started` line carries `overlay=<unset|n>`. The API's line and
   `tests/test_app.py:6850-6867` are untouched.
 - **`Allowed.host` stays unbracketed**; spec 2 brackets IPv6 literals in `Host:`.
+- US-003: `egress.addresses.classify` compares exact metadata addresses by integer value, so an IPv6
+  zone id (`fd00:ec2::254%1`) cannot miss the match. Known limit: under `64:ff9b::/96` and
+  `64:ff9b:1::/48` only the RFC 6052 `/96` layout is read, not the other prefix lengths.
 
 ## Open Questions
 

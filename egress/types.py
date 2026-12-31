@@ -11,6 +11,17 @@ from typing import Final, Literal
 
 DegradedReason = Literal["allowlist_invalid", "ports_invalid"]
 HostsLabel = Literal["any", "listed", "invalid"]
+# Declared in precedence order: where two classes apply, the first listed wins.
+AddressClass = Literal[
+    "metadata",
+    "unspecified",
+    "multicast",
+    "reserved",
+    "loopback",
+    "link_local",
+    "private",
+    "public",
+]
 
 
 class AnyHost(Enum):
