@@ -802,34 +802,34 @@ overlay refusal). Delivers the proxy's boot-time config with no `retrieval_app` 
     `tests/test_app.py:6850-6867` passes unchanged.
 
 **Acceptance Criteria:**
-- [ ] `SHIPPED_CONFIG_PATH` equals the repository's `config.yaml` (`Path(__file__)` of the test's repo
+- [x] `SHIPPED_CONFIG_PATH` equals the repository's `config.yaml` (`Path(__file__)` of the test's repo
       root), and `load_proxy_config()` with no overlay returns the shipped `egress` defaults
       (`AnyHost`, ports {80, 443}) with `overlay_keys is None`
-- [ ] A missing file raises `ConfigMissing` (`str(exc) == "config_missing"`); a file holding `[1, 2]`
+- [x] A missing file raises `ConfigMissing` (`str(exc) == "config_missing"`); a file holding `[1, 2]`
       or invalid YAML raises `ConfigUnreadable`
-- [ ] An overlay setting `egress.allow_loopback: true` yields loopback on with every other switch at
+- [x] An overlay setting `egress.allow_loopback: true` yields loopback on with every other switch at
       its shipped value, and `overlay_keys == ("egress.allow_loopback",)`; a comments-only overlay
       yields `overlay_keys == ()`; an overlay with an unknown key raises the `EgressConfigError`
       subclass whose token is the existing `overlay_unknown_key`, with `__cause__` and
       `__context__` both `None`
-- [ ] An `egress` block with `allow_private: "yes"` raises `EgressSwitchNotBool`
+- [x] An `egress` block with `allow_private: "yes"` raises `EgressSwitchNotBool`
       (`str(exc) == "egress_switch_not_bool"`)
-- [ ] Every `ConfigOverlayToken` member has exactly one `EgressConfigError` subclass, and every
+- [x] Every `ConfigOverlayToken` member has exactly one `EgressConfigError` subclass, and every
       concrete `EgressConfigError` subclass's token is in `PROXY_CONFIG_TOKENS` (introspection test
       over `EgressConfigError.__subclasses__()`, recursively)
-- [ ] With a stub cross-check appended to `_CROSS_CHECKS` (monkeypatched) that raises an
+- [x] With a stub cross-check appended to `_CROSS_CHECKS` (monkeypatched) that raises an
       `EgressConfigError` subclass, `load_proxy_config()` raises it after every parser ran; with the
       tuple empty it returns
-- [ ] `ProxyConfig` is frozen, and `ProxyConfig(egress=<EgressConfig>)` constructs with every
+- [x] `ProxyConfig` is frozen, and `ProxyConfig(egress=<EgressConfig>)` constructs with every
       sibling field at its default
-- [ ] Every case above emits no log record (caplog at DEBUG, all loggers), and no `str(exc)` contains
+- [x] Every case above emits no log record (caplog at DEBUG, all loggers), and no `str(exc)` contains
       the temp path, a key or a sentinel value
-- [ ] A subprocess test shows that calling `load_proxy_config()` loads neither `retrieval_app` nor
+- [x] A subprocess test shows that calling `load_proxy_config()` loads neither `retrieval_app` nor
       `torch`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ## Edge Cases
 
