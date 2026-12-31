@@ -1651,3 +1651,35 @@ class TestTheTokenIsSent:
         captured = capsys.readouterr()
         assert "FORAGE_API_TOKEN" in captured.err
         assert _TOKEN not in captured.out + captured.err
+
+
+class TestEvaluateHealthEgress:
+    """The smoke starts no egress proxy, so `/health` must carry no egress trace."""
+
+    def test_the_unconfigured_shape_passes(self) -> None:
+        assert evaluate_health(_health_response()) == []
+
+    def test_an_advertised_egress_capability_fails(self) -> None:
+        failures = evaluate_health(
+            _health_response(capabilities={contract_smoke.CAPABILITY_EGRESS_PROXY: 1})
+        )
+        assert "egress_proxy" in _joined(failures)
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            contract.DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+            contract.DEGRADED_EGRESS_PROXY_DEGRADED,
+        ],
+    )
+    def test_an_egress_reason_fails(self, reason: str) -> None:
+        failures = evaluate_health(
+            _health_response(
+                degraded_reasons=[
+                    DEGRADED_PROMPTGUARD_UNAVAILABLE,
+                    DEGRADED_CACHE_UNAVAILABLE,
+                    reason,
+                ]
+            )
+        )
+        assert reason in _joined(failures)

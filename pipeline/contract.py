@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-CONTRACT_VERSION = "1.10.0"
+CONTRACT_VERSION = "1.11.0"
 """The retrieval sidecar's wire-shape version, carried on ``/health``.
 
 Bump MAJOR when a field is removed/renamed or its semantics change; bump
@@ -343,6 +343,20 @@ MINOR when fields are only added.
   ``/app/contract/`` and the ``v*`` Release assets). The artifact documents the
   surface rather than changing a shape, so it needs no bump beyond this held
   MINOR. This entry is closed.
+* ``1.11.0`` — ``egress-proxy``.
+  ``GET /health``'s ``capabilities`` presence map gains the optional key
+  ``egress_proxy`` (value 1), present only when an egress proxy is configured and
+  answered its last status poll within the freshness window. ``degraded_reasons``
+  gains ``egress_proxy_unavailable`` (a configured proxy has no fresh status,
+  including before the first poll completes) and ``egress_proxy_degraded`` (a
+  fresh status that itself says ``degraded``); the two are never both listed.
+  ``GET /metrics`` gains an ``egress`` section of totals only (polls, proxy
+  connection, outcome, refusal and byte totals), always present and zeroed when
+  no proxy is configured. Additive: a consumer that ignores the key, the two
+  reasons and the section keeps working, and with no proxy configured nothing
+  new is served but the zeroed section. The admin-socket document and the
+  registration protocol are internal interfaces, not part of this contract.
+  The epic's final spec closes this entry.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy
@@ -362,6 +376,8 @@ DegradedReason = Literal[
     "cache_unauthenticated",
     "promptguard_device_failover",
     "promptguard_device_oom",
+    "egress_proxy_unavailable",
+    "egress_proxy_degraded",
 ]
 """Every reason ``/health`` may list in ``degraded_reasons``.
 
@@ -386,6 +402,8 @@ DEGRADED_CACHE_UNAVAILABLE: DegradedReason = "cache_unavailable"
 DEGRADED_CACHE_UNAUTHENTICATED: DegradedReason = "cache_unauthenticated"
 DEGRADED_PROMPTGUARD_DEVICE_FAILOVER: DegradedReason = "promptguard_device_failover"
 DEGRADED_PROMPTGUARD_DEVICE_OOM: DegradedReason = "promptguard_device_oom"
+DEGRADED_EGRESS_PROXY_UNAVAILABLE: DegradedReason = "egress_proxy_unavailable"
+DEGRADED_EGRESS_PROXY_DEGRADED: DegradedReason = "egress_proxy_degraded"
 
 DEGRADED_REASONS = frozenset(get_args(DegradedReason))
 

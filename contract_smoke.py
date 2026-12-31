@@ -154,7 +154,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import yaml
 from pydantic import ValidationError
 
-from pipeline.contract import CONTRACT_VERSION, DEGRADED_PROMPTGUARD_UNAVAILABLE
+from pipeline.contract import (
+    CONTRACT_VERSION,
+    DEGRADED_EGRESS_PROXY_DEGRADED,
+    DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+    DEGRADED_PROMPTGUARD_UNAVAILABLE,
+)
 from pipeline.fetch_transport import (
     CURL_CFFI_FLOOR,
     HTTPX,
@@ -163,6 +168,7 @@ from pipeline.fetch_transport import (
 )
 from retrieval_app import (
     API_TOKEN_ENV_VAR,
+    CAPABILITY_EGRESS_PROXY,
     CAPABILITY_MCP,
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
@@ -557,6 +563,22 @@ def evaluate_health(
             f"capabilities {health.capabilities!r} while PromptGuard is "
             "unavailable — a consumer would send it unscannable work"
         )
+    # CI's smoke starts no egress proxy, so the unconfigured shape is the only
+    # one it may see: no capability and neither egress reason.
+    if CAPABILITY_EGRESS_PROXY in health.capabilities:
+        failures.append(
+            f"/health advertises {CAPABILITY_EGRESS_PROXY!r} in capabilities "
+            f"{health.capabilities!r} on a container with no egress proxy configured"
+        )
+    for egress_reason in (
+        DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+        DEGRADED_EGRESS_PROXY_DEGRADED,
+    ):
+        if egress_reason in health.degraded_reasons:
+            failures.append(
+                f"/health degraded_reasons {health.degraded_reasons!r} contains "
+                f"{egress_reason!r} on a container with no egress proxy configured"
+            )
     if (
         expect_requested_device is not None
         and health.promptguard_requested_device != expect_requested_device

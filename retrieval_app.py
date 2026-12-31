@@ -64,6 +64,8 @@ from pipeline.contract import (
     CONTRACT_VERSION,
     DEGRADED_CACHE_UNAUTHENTICATED,
     DEGRADED_CACHE_UNAVAILABLE,
+    DEGRADED_EGRESS_PROXY_DEGRADED,
+    DEGRADED_EGRESS_PROXY_UNAVAILABLE,
     DEGRADED_PROMPTGUARD_DEVICE_FAILOVER,
     DEGRADED_PROMPTGUARD_DEVICE_OOM,
     DEGRADED_PROMPTGUARD_UNAVAILABLE,
@@ -600,6 +602,8 @@ CAPABILITY_CACHE_HMAC_KEY = "cache_hmac_key"
 CAPABILITY_EXTRACT_ROUTE = "extract_route"
 # Contract 1.10.0: present only while the `/mcp` gate is open.
 CAPABILITY_MCP = "mcp"
+# Contract 1.11.0: present while a configured egress proxy's status is fresh.
+CAPABILITY_EGRESS_PROXY = "egress_proxy"
 
 
 class HealthResponse(BaseModel):
@@ -652,8 +656,8 @@ class HealthResponse(BaseModel):
         description=(
             "Capabilities this deployment advertises, as a presence map: a "
             "key is present with the value 1 when the capability is "
-            "available and absent otherwise. Five keys are defined as of "
-            "contract 1.10.0. 'search_sanitization' (contract 1.1.0) is a "
+            "available and absent otherwise. Six keys are defined as of "
+            "contract 1.11.0. 'search_sanitization' (contract 1.1.0) is a "
             "runtime claim, present when PromptGuard is loaded — or when "
             "the break-glass override is armed; see docs/configuration.md, "
             "which only ever forces this key. 'brave_api_key' (contract "
@@ -672,7 +676,11 @@ class HealthResponse(BaseModel):
             "override. 'mcp' (contract 1.10.0) is present when this start "
             "resolved the MCP surface's release gate open — FORAGE_MCP_ENABLED, "
             "else config.yaml's mcp.enabled — and absent when '/mcp' is not "
-            "served; untouched by the break-glass override. Deliberately a dict "
+            "served; untouched by the break-glass override. 'egress_proxy' "
+            "(contract 1.11.0) is present when a configured egress proxy "
+            "answered its last status poll within the freshness window, and "
+            "absent when no proxy is configured or its status is stale. "
+            "Deliberately a dict "
             "rather than an enum: a consumer reads the keys it knows and "
             "ignores the rest, so a future capability is an additive-safe "
             "MINOR change."
@@ -733,7 +741,11 @@ class HealthResponse(BaseModel):
             "from contract.DegradedReason, which is also what this field is "
             "validated against on the way out — so a reason added to the "
             "handler without being added to the alias fails response "
-            "validation loudly instead of reaching a consumer unannounced."
+            "validation loudly instead of reaching a consumer unannounced. "
+            "'egress_proxy_unavailable' (contract 1.11.0) means a configured "
+            "egress proxy has no fresh status, including before its first "
+            "poll completes; 'egress_proxy_degraded' means its fresh status "
+            "says degraded (see the proxy's status command for why)."
         ),
     )
     signals_only_routes: list[Literal["retrieve", "search", "extract"]] = Field(
@@ -3002,6 +3014,15 @@ async def health(request: Request) -> HealthResponse:
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
     if _mcp_gate_open(request.app.state):
         capabilities[CAPABILITY_MCP] = 1
+    # A plain in-memory read: /health never awaits the proxy's socket.
+    egress = _resolved_egress_watch(request.app.state).snapshot()
+    if egress.configured:
+        if not egress.fresh:
+            degraded_reasons.append(DEGRADED_EGRESS_PROXY_UNAVAILABLE)
+        else:
+            capabilities[CAPABILITY_EGRESS_PROXY] = 1
+            if egress.view is not None and egress.view.status == "degraded":
+                degraded_reasons.append(DEGRADED_EGRESS_PROXY_DEGRADED)
 
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state

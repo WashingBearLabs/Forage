@@ -1634,7 +1634,7 @@ def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint
     from pipeline.contract import CONTRACT_VERSION
     from retrieval_app import app as fastapi_app
 
-    assert CONTRACT_VERSION == "1.10.0"
+    assert CONTRACT_VERSION
     entry = _slice_entry(
         (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.10.0"
     )
@@ -1644,3 +1644,17 @@ def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint
     assert not [path for path in paths if path.startswith("/mcp")]
     frozen = yaml.safe_load((_REPO_ROOT / "contract" / "openapi.yaml").read_text())
     assert not [path for path in frozen["paths"] if path.startswith("/mcp")]
+
+
+def test_the_1_11_0_entry_names_the_egress_additions() -> None:
+    """Contract 1.11.0 names the capability key, the two reasons and the section."""
+    from pipeline.contract import CONTRACT_VERSION
+
+    assert CONTRACT_VERSION == "1.11.0"
+    entry = _slice_entry(
+        (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.11.0"
+    )
+    assert "``egress_proxy``" in entry
+    assert "``egress_proxy_unavailable``" in entry
+    assert "``egress_proxy_degraded``" in entry
+    assert "``GET /metrics`` gains an ``egress`` section" in entry
