@@ -890,3 +890,90 @@ class TestReproducibleImageContents:
             "`.pyc` still record the build clock, so Python recompiles on "
             f"import regardless. Instruction was: {check[:120]!r}"
         )
+
+
+# The egress socket groups and directories (forage-egress-proxy US-001). The
+# gid table lives once, in the Dockerfile comment; this is the table the
+# instructions are checked against, and the one every other file's gid
+# references (compose fragments) are checked against.
+EGRESS_GROUPS = {
+    "forage-egress": 3001,
+    "forage-egress-registry": 3002,
+    "forage-egress-admin": 3003,
+}
+# path -> (owner, gid, mode)
+EGRESS_DIRECTORIES = {
+    "/run/forage/egress": ("poppy", 3001, "2770"),
+    "/run/forage/egress-registry": ("poppy", 3002, "2770"),
+    "/run/forage/egress-admin": ("poppy", 3003, "2770"),
+    "/run/forage/egress-key": ("poppy", 3002, "2750"),
+}
+_EGRESS_GID_FILES = (
+    "compose/egress.yml",
+    "scripts/egress_conformance/compose.yml",
+)
+
+
+class TestEgressGroupsAndDirectories:
+    @pytest.fixture
+    def run_step(self, instructions: list[str]) -> str:
+        steps = [
+            line
+            for line in _instructions_named(instructions, "RUN")
+            if "useradd" in line
+        ]
+        assert len(steps) == 1, "Expected one RUN step creating the user"
+        return steps[0]
+
+    @pytest.mark.parametrize(("name", "gid"), sorted(EGRESS_GROUPS.items()))
+    def test_each_group_is_created_with_its_fixed_gid(
+        self, run_step: str, name: str, gid: int
+    ) -> None:
+        assert f"groupadd -g {gid} {name}" in run_step
+
+    @pytest.mark.parametrize(("path", "spec"), sorted(EGRESS_DIRECTORIES.items()))
+    def test_each_directory_is_baked_with_owner_group_and_mode(
+        self, run_step: str, path: str, spec: tuple[str, int, str]
+    ) -> None:
+        owner, gid, mode = spec
+        expected = f"install -d -o {owner} -g {gid} -m {mode} {path}"
+        assert re.search(re.escape(expected) + r"(?=\s|$)", run_step), (
+            f"Expected `{expected}`; a volume mounted over a directory the "
+            "image lacks comes up root:root 0755 and the proxy cannot bind()"
+        )
+
+    def test_poppy_is_not_a_member_of_the_egress_groups(self, run_step: str) -> None:
+        assert not re.search(r"usermod|useradd[^&]*(-G|--groups)", run_step)
+
+    def test_the_gid_table_appears_once_in_the_comments(self, raw: str) -> None:
+        tables = [
+            line
+            for line in raw.splitlines()
+            if line.startswith("#")
+            and "forage-egress-registry" in line
+            and "/run/forage/egress-registry" in line
+        ]
+        assert len(tables) == 1
+
+    def test_the_entrypoint_is_still_a_bare_exec(self) -> None:
+        body = [
+            line.strip()
+            for line in (_REPO_ROOT / "docker-entrypoint.sh").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert body[-1] == 'exec "$@"'
+        assert "chown" not in " ".join(body)
+
+    @pytest.mark.parametrize("relative", _EGRESS_GID_FILES)
+    def test_other_files_gid_references_match_the_dockerfile(
+        self, relative: str
+    ) -> None:
+        path = _REPO_ROOT / relative
+        if not path.exists():
+            pytest.skip(f"{relative} does not exist yet")
+        known = set(EGRESS_GROUPS.values())
+        for match in re.finditer(r"""['"]?\b(300\d)\b['"]?""", path.read_text()):
+            assert int(match.group(1)) in known, (
+                f"{relative} references gid {match.group(1)}, which is not in "
+                "the Dockerfile's table"
+            )
