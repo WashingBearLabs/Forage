@@ -729,38 +729,38 @@ the release-gate job. Gate wiring is US-007.
   on the job in `ci.yml` beside `smoke-arm64` so the gap is visible where the gates are defined.
 
 **Acceptance Criteria:**
-- [ ] `tests/test_ci_workflow.py` asserts that the job:
+- [x] `tests/test_ci_workflow.py` asserts that the job:
   - exists, has `needs: build-amd64` and smoke's cross-fire `if:`;
   - reuses smoke's disk-space, checkout (`persist-credentials: false`), artifact-download and
     load-with-ID-assertion steps;
   - never runs `docker build`;
   - pins every action by SHA and has `permissions` and `timeout-minutes: 45`
-- [ ] The workflow test asserts the step order above, including the explicit-path image-directory check
+- [x] The workflow test asserts the step order above, including the explicit-path image-directory check
       (no `*` in the step), the second `up -d --wait`, both stand-in runs with `--profile standin`,
       the completeness check over all three token files with `python3 -E -s -m`, `if: always()` on upload
       and teardown, and `if: failure()` on the diagnostics step
-- [ ] The diagnostics step never references the key path or `cat`s anything from a container, and
+- [x] The diagnostics step never references the key path or `cat`s anything from a container, and
       `filter_logs` has fixture tests: an allowed line passes, a non-vocabulary line (including one
       shaped like a 64-hex key) is dropped, a line carrying a compose `<service>-1  | ` prefix is
       dropped (so the test proves `--no-log-prefix` is needed), and an exception yields empty output;
       its prefix copy equals `egress.logs.LOG_FORMATS` (test). The workflow test asserts the step uses
       `--no-log-prefix --no-color` once per proxy
-- [ ] The workflow test asserts the job-level `env` carries `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME` and
+- [x] The workflow test asserts the job-level `env` carries `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME` and
       `FORAGE_EGRESS_IMAGE: forage:ci`, that no step repeats `-f` or `FORAGE_EGRESS_IMAGE=`, and that
       every multi-command `run:` sets `pipefail`
-- [ ] The workflow test asserts that the uploaded artifact paths are only `tokens-*.txt`
-- [ ] `check_api_health.py` has fixture tests for a passing body, a body without the capability, a
+- [x] The workflow test asserts that the uploaded artifact paths are only `tokens-*.txt`
+- [x] `check_api_health.py` has fixture tests for a passing body, a body without the capability, a
       body with `egress_proxy_unavailable`, an empty body and a non-JSON body (each of the last four
       writes a `fail:` line)
-- [ ] `kit_tools/docs/CI_CD.md` documents the job, its local reproduction commands, its timeout and
+- [x] `kit_tools/docs/CI_CD.md` documents the job, its local reproduction commands, its timeout and
       re-pin rule, and how to read a red run
-- [ ] The first green run on the epic's PR is recorded in this spec's Implementation Notes, with the
+- [x] The first green run on the epic's PR is recorded in this spec's Implementation Notes, with the
       case count and the job time. It is checked at epic validation, because the PR does not exist
       while the story runs
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
