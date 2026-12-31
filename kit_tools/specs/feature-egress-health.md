@@ -322,36 +322,36 @@ changes in this story.
   - The task is cancelled at lifespan exit and awaited.
 
 **Acceptance Criteria:**
-- [ ] Variable unset: no poller task exists in the lifespan state, and `_resolved_egress_watch` reports
+- [x] Variable unset: no poller task exists in the lifespan state, and `_resolved_egress_watch` reports
       "not configured" both with and without a lifespan
-- [ ] Every existing `/health` and `/metrics` test passes unchanged (no response shape change in this
+- [x] Every existing `/health` and `/metrics` test passes unchanged (no response shape change in this
       story)
-- [ ] `validate_socket_setting` raises `EgressStatusConfigurationError("egress_status_socket_invalid")`
+- [x] `validate_socket_setting` raises `EgressStatusConfigurationError("egress_status_socket_invalid")`
       for `relative/x.sock`, a value containing `\x00`, and one containing `\n`; returns `None` for
       `None`, `""` and `"   "`
-- [ ] `FORAGE_EGRESS_STATUS_SOCKET=relative/x.sock` makes lifespan startup raise that error; `caplog`
+- [x] `FORAGE_EGRESS_STATUS_SOCKET=relative/x.sock` makes lifespan startup raise that error; `caplog`
       shows the value in no record
-- [ ] Against a healthy in-process admin server, the first poll completes before the first interval
+- [x] Against a healthy in-process admin server, the first poll completes before the first interval
       elapses and the snapshot is `fresh` with the view stored
-- [ ] No socket → cause `unreachable`, `polls_failed` increments, not `fresh`; the proxy appearing makes
+- [x] No socket → cause `unreachable`, `polls_failed` increments, not `fresh`; the proxy appearing makes
       it `fresh` within one interval
-- [ ] A server that accepts and never answers, and one that drips one byte every 200 ms → cause
+- [x] A server that accepts and never answers, and one that drips one byte every 200 ms → cause
       `timeout` within 1 s plus scheduling slack, measured in the test
-- [ ] A reply with `Content-Length` over 64 KiB → `oversize`; one with no `Content-Length` →
+- [x] A reply with `Content-Length` over 64 KiB → `oversize`; one with no `Content-Length` →
       `malformed`; the poller reads no more than the cap in either case
-- [ ] A body with `schema_version: 2` or a missing top-level key → cause `schema`; the previous
+- [x] A body with `schema_version: 2` or a missing top-level key → cause `schema`; the previous
       `last_good` is kept and becomes stale after the window
-- [ ] A body with an extra refusal token and an extra top-level key → cause `ok` (image skew is not an
+- [x] A body with an extra refusal token and an extra top-level key → cause `ok` (image skew is not an
       outage)
-- [ ] A burst of 20 consecutive failures with the same cause produces one log line; a recovery produces
+- [x] A burst of 20 consecutive failures with the same cause produces one log line; a recovery produces
       one more; neither contains the socket path, and both match the fixed format
-- [ ] Lifespan exit cancels and awaits the task (no pending-task warning)
-- [ ] `egress_watch.py` is copied by the Dockerfile, listed in `tests/test_dockerfile.py`, in the wheel
+- [x] Lifespan exit cancels and awaits the task (no pending-task warning)
+- [x] `egress_watch.py` is copied by the Dockerfile, listed in `tests/test_dockerfile.py`, in the wheel
       include list, and in neither revision-source list
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
