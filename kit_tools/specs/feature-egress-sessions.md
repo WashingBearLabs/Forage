@@ -710,24 +710,24 @@ the proxy socket; delivers a working end-to-end process. Socket paths come from 
   `REGISTRY_COUNTER_KEYS`. Spec 4 US-001 serves both; this spec does not add the admin socket.
 
 **Acceptance Criteria:**
-- [ ] `serve` with a valid key: a signed register over the registry socket returns a credential, a
+- [x] `serve` with a valid key: a signed register over the registry socket returns a credential, a
       CONNECT through the proxy socket with it is allowed, a revoke aborts that tunnel before the
       reply, and a request without a credential gets 407
-- [ ] `serve` with no key file: it starts, registrations return `registry_unavailable`, every proxy
+- [x] `serve` with no key file: it starts, registrations return `registry_unavailable`, every proxy
       request is refused, and `sessions_status().key_available` is false
-- [ ] SIGTERM with an open tunnel and a pending (idle, connected) registry connection exits within
+- [x] SIGTERM with an open tunnel and a pending (idle, connected) registry connection exits within
       5 s, the reaper task and the registry handler are cancelled, and no `internal_error` is logged
-- [ ] `sessions_status()` reports `live` and `max_sessions` matching the table, `key_available`
+- [x] `sessions_status()` reports `live` and `max_sessions` matching the table, `key_available`
       matching the key state, `clock_regressed` matching the registry, and a `reaper_age_s` that stays
       under 2 s while the reaper runs and grows when the reaper task is cancelled
-- [ ] With `max_connections_per_session: 64` and `egress.max_connections: 8`, `egress_started` carries
+- [x] With `max_connections_per_session: 64` and `egress.max_connections: 8`, `egress_started` carries
       `session_cap=clamped`; with the shipped values it carries `session_cap=ok`
-- [ ] The registry socket is bound through `add_listener` (the server's `tracked_handles()` includes
+- [x] The registry socket is bound through `add_listener` (the server's `tracked_handles()` includes
       an open registry connection) and is unlinked at shutdown; the reaper runs as a background task
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
