@@ -784,29 +784,29 @@ decision order; delivers plain-HTTP forwarding with no smuggling path.
   decision; the proxy never follows redirects.
 
 **Acceptance Criteria:**
-- [ ] `GET http://allowed/x?y=1` reaches the fake upstream as `GET /x?y=1 HTTP/1.1` with
+- [x] `GET http://allowed/x?y=1` reaches the fake upstream as `GET /x?y=1 HTTP/1.1` with
       `Host: <allowed.host>`, `Connection: close` and none of the dropped headers (including one named
       in `Connection:`); `Proxy-Authorization` never reaches upstream
-- [ ] An IPv6-literal destination is sent `Host: [fd00::1]` on port 80 and `Host: [fd00::1]:8080` on
+- [x] An IPv6-literal destination is sent `Host: [fd00::1]` on port 80 and `Host: [fd00::1]:8080` on
       port 8080 (with 8080 in `allowed_ports`); an IPv4 literal and a name carry no brackets
-- [ ] A request to a port outside `allowed_ports` → `bad_port`, upstream not dialled
-- [ ] A `Content-Length: 5` request followed by a pipelined `GET http://other/ HTTP/1.1` delivers
+- [x] A request to a port outside `allowed_ports` → `bad_port`, upstream not dialled
+- [x] A `Content-Length: 5` request followed by a pipelined `GET http://other/ HTTP/1.1` delivers
       exactly 5 body bytes upstream with `Content-Length: 5`; the second request never reaches upstream
       or `decide()`, and the connection ends with `bad_request`
-- [ ] A chunked body is forwarded through its zero chunk with its trailers removed; a malformed
+- [x] A chunked body is forwarded through its zero chunk with its trailers removed; a malformed
       chunk-size line before any body byte is refused 400 `bad_request`
-- [ ] The fake upstream never observes EOF on its read side before it has written its response; a
+- [x] The fake upstream never observes EOF on its read side before it has written its response; a
       Node-style upstream that replies only after reading the full body returns its full response
-- [ ] A request with `Expect: 100-continue` whose client waits for the 100 before sending the body
+- [x] A request with `Expect: 100-continue` whose client waits for the 100 before sending the body
       completes; an upstream that answers 413 before reading the body delivers the 413 to the client
-- [ ] A request whose `Content-Length` exceeds `max_tunnel_bytes` → 400 `bad_request` (US-003); a
+- [x] A request whose `Content-Length` exceeds `max_tunnel_bytes` → 400 `bad_request` (US-003); a
       response over the cap closes the connection and increments `refusals.byte_cap`
-- [ ] A stalled body (CL 1000, 10 bytes sent, then silence) ends with `idle_timeout`
-- [ ] No log line contains the path or the query (sentinel in both)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] A stalled body (CL 1000, 10 bytes sent, then silence) ends with `idle_timeout`
+- [x] No log line contains the path or the query (sentinel in both)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
