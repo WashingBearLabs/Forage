@@ -31,7 +31,9 @@ Two jobs:
 from __future__ import annotations
 
 import importlib
+import shutil
 import sys
+import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -200,3 +202,16 @@ def restore_logging() -> Iterator[None]:
     """Undo ``configure_logging()`` after a test that calls it."""
     with logging_restored():
         yield
+
+
+@pytest.fixture
+def short_socket_dir() -> Iterator[Path]:
+    """A directory short enough for an AF_UNIX path (104 bytes on macOS).
+
+    pytest's ``tmp_path`` measures 111+ bytes there, so it cannot hold a socket.
+    """
+    path = Path(tempfile.mkdtemp(prefix="egp", dir="/tmp"))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
