@@ -459,35 +459,35 @@ tests; delivers the API-side capability, the two degraded reasons and contract 1
   of `tests/test_contract_smoke_mcp.py`.
 
 **Acceptance Criteria:**
-- [ ] Not configured: no `egress_proxy` capability and no egress reason, and the `/health` body's key
+- [x] Not configured: no `egress_proxy` capability and no egress reason, and the `/health` body's key
       set equals the `HealthResponse` properties in `tests/golden/contract_1_10_0.json` (the shape is
       unchanged; only `contract_version` and `sanitizer_revision` values differ)
-- [ ] Configured and fresh-healthy: `capabilities.egress_proxy == 1`, no egress reason
-- [ ] Configured and fresh-degraded: capability present, `egress_proxy_degraded` in
+- [x] Configured and fresh-healthy: `capabilities.egress_proxy == 1`, no egress reason
+- [x] Configured and fresh-degraded: capability present, `egress_proxy_degraded` in
       `degraded_reasons`, `status: degraded`
-- [ ] Configured and stale after a degraded view: `egress_proxy_unavailable` only (no capability, no
+- [x] Configured and stale after a degraded view: `egress_proxy_unavailable` only (no capability, no
       `egress_proxy_degraded`)
-- [ ] Configured and no poll yet: `egress_proxy_unavailable` from the first `/health`
-- [ ] `health()` reads only `snapshot()`: a test installs a watch whose `run()` would block forever and
+- [x] Configured and no poll yet: `egress_proxy_unavailable` from the first `/health`
+- [x] `health()` reads only `snapshot()`: a test installs a watch whose `run()` would block forever and
       whose `snapshot()` is plain data, and `/health` returns normally
-- [ ] `CONTRACT_VERSION == "1.11.0"`, `tests/golden/contract_1_11_0.json` exists,
+- [x] `CONTRACT_VERSION == "1.11.0"`, `tests/golden/contract_1_11_0.json` exists,
       `tests/test_contract_schema.py` and `tests/test_contract_export.py` pass, and
       `uv run python -m scripts.export_contract --check` is clean
-- [ ] Every starred (★) test above passes; `tests/test_governance_docs.py` passes in full with ruling
+- [x] Every starred (★) test above passes; `tests/test_governance_docs.py` passes in full with ruling
       (r), "Nineteen" and the four quoted anchors current; `git grep -n "1\.10\.0" -- CLAUDE.md README.md
       contract/GOVERNANCE.md` shows only historical mentions (the closed 1.10.0 entry, the golden list,
       ruling (q))
-- [ ] `contract_smoke.py` asserts the unconfigured `/health` shape; its new tests cover pass and fail
-- [ ] `test_degraded_reasons_and_dict_vocabularies_are_documented` passes with the two reasons at the
+- [x] `contract_smoke.py` asserts the unconfigured `/health` shape; its new tests cover pass and fail
+- [x] `test_degraded_reasons_and_dict_vocabularies_are_documented` passes with the two reasons at the
       end of the enum; `contract/mcp-tools.json` reads `"contract_version": "1.11.0"` and its anchor
       verifies; the capabilities description says six keys as of 1.11.0
-- [ ] `README.md:349`, `MONITORING.md:71`, `API_GUIDE.md:107` and `docs/configuration.md:~1794` list
+- [x] `README.md:349`, `MONITORING.md:71`, `API_GUIDE.md:107` and `docs/configuration.md:~1794` list
       the two egress reasons; ruling (r)'s `**Source:**` cites `pipeline/contract.py` and
       `egress/status.py`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`) — green at the end of this story, not after US-006
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`) — green at the end of this story, not after US-006
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
