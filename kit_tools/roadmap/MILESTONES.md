@@ -138,6 +138,13 @@ Poppy.
       anchored in the contract (`contract/mcp-tools.json`). `mcp` SDK is an optional extra shipped in the image; the
       built image is smoke-proven closed by default and serving the anchored tools when enabled. Wrapper
       `../specs/epic-forage-mcp-surface.md`.
+- [ ] **Egress proxy / T4.3 / contract 1.11.0**: planned 2026-12-28 (`epic-forage-egress-proxy`, six specs /
+      forty stories after validate-epic rounds 1–2; P1, Phase 8, gates T4.4 with T4.6). A Forage-owned forward proxy in its own container
+      from the same image: unix-socket listeners, `*` hosts and ports 80/443 by default, private/LAN reachable by
+      default (owner ruling; loopback, link-local and metadata refused), DNS resolved and pinned in the proxy,
+      per-session credentials over an authenticated, replay-protected registration socket, health in the API's
+      `/health` and `/metrics`, and a proxy-level conformance CI job that gates `publish`. Wrapper
+      `../specs/epic-forage-egress-proxy.md`.
 
 ## Exit Criteria for `v1.0.0`
 
