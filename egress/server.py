@@ -5,8 +5,8 @@ Every accepted connection runs under one wrapper that turns an unexpected
 treats ``CancelledError`` caused by ``ConnectionHandle.abort`` as a normal close.
 Nothing here logs a host, a path, a header or exception text.
 
-An allowed ``CONNECT`` is served by ``egress.tunnel``; plain HTTP is not
-forwarded yet (``_serve_allowed`` is the seam).
+An allowed ``CONNECT`` is served by ``egress.tunnel`` and an allowed plain
+request by ``egress.plain`` (``_serve_allowed`` is the seam).
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from egress.bounds import Bounds, ListenerConfig
 from egress.decide import decide
 from egress.logs import install_loop_exception_handler, install_process_hooks
 from egress.metrics import EgressMetrics
+from egress.plain import serve_plain
 from egress.request import (
     NoRequest,
     ProxyRequest,
@@ -550,9 +551,9 @@ class EgressServer:
         request: ProxyRequest,
         allowed: Allowed,
     ) -> None:
-        """CONNECT tunnels (US-007); plain HTTP is not forwarded yet (US-008)."""
+        """CONNECT tunnels (US-007) and one plain request (US-008)."""
         ctx = conn.ctx
-        if request.method != "CONNECT" or ctx is None:
+        if ctx is None:
             await self._refuse(reader, writer, handle, conn, "connect_failed", 502)
             return
 
@@ -565,20 +566,35 @@ class EgressServer:
             conn.response_sent = True
 
         try:
-            await serve_connect(
-                reader,
-                writer,
-                handle,
-                ctx,
-                allowed,
-                bounds=self._bounds,
-                metrics=self._metrics,
-                open_upstream=self._open_upstream,
-                refuse=refuse,
-                on_response_sent=response_sent,
-            )
+            if request.method == "CONNECT":
+                await serve_connect(
+                    reader,
+                    writer,
+                    handle,
+                    ctx,
+                    allowed,
+                    bounds=self._bounds,
+                    metrics=self._metrics,
+                    open_upstream=self._open_upstream,
+                    refuse=refuse,
+                    on_response_sent=response_sent,
+                )
+            else:
+                await serve_plain(
+                    reader,
+                    writer,
+                    handle,
+                    ctx,
+                    request,
+                    allowed,
+                    bounds=self._bounds,
+                    metrics=self._metrics,
+                    open_upstream=self._open_upstream,
+                    refuse=refuse,
+                    on_response_sent=response_sent,
+                )
         finally:
-            conn.ctx = None  # the tunnel released it
+            conn.ctx = None  # the serving function released it
 
     # -- shutdown ----------------------------------------------------------
 
