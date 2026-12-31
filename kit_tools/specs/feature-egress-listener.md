@@ -843,21 +843,21 @@ request mix; delivers the limits and the vocabulary proof spec 4 relies on.
   (token, session id, canonical host, IP, port, kind, exception type name, counts, switch states).
 
 **Acceptance Criteria:**
-- [ ] With `max_pending=4`, a fifth connection that has not finished its head gets 503 `busy` within
+- [x] With `max_pending=4`, a fifth connection that has not finished its head gets 503 `busy` within
       100 ms and `refusals.busy` is 1; after one completes or times out, a new connection is accepted
-- [ ] With `max_connections=4` and four authenticated tunnels open, a fifth authenticated request gets
+- [x] With `max_connections=4` and four authenticated tunnels open, a fifth authenticated request gets
       503 `busy` immediately; after one closes, a new one is accepted
-- [ ] For each token in `REFUSAL_TOKENS`, its trigger changes the `refusals` section of the snapshot by
+- [x] For each token in `REFUSAL_TOKENS`, its trigger changes the `refusals` section of the snapshot by
       exactly `{<token>: +1}` (other sections such as `connections` and gauges are not compared)
-- [ ] A request mix — CONNECT refused, plain refused, plain allowed, `bad_request` with a sentinel in
+- [x] A request mix — CONNECT refused, plain refused, plain allowed, `bad_request` with a sentinel in
       the target, a background request with a sentinel host, and sentinels in the path, query, a header
       value and `Proxy-Authorization` — leaves no sentinel in the root handler's captured output
-- [ ] The `ast` scan passes over `egress/` and fails on a deliberately bad fixture string and on a
+- [x] The `ast` scan passes over `egress/` and fails on a deliberately bad fixture string and on a
       format not in `LOG_FORMATS`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ## Edge Cases
 
