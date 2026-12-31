@@ -460,6 +460,8 @@ _CLOSED_ARGUMENTS = frozenset(
         "allowed.host",
         "pin.ip",
         "pin.port",
+        "op",  # a registry operation: register, renew or revoke
+        "session_id",  # a 32-hex session id
     }
 )
 

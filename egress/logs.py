@@ -28,6 +28,8 @@ LOG_FORMATS: Final[tuple[str, ...]] = (
     "refuse reason=",
     "close reason=",
     "challenge",
+    "registry ok op=",
+    "registry refuse reason=",
     "internal_error type=",
     "foreign_log level=",
 )
