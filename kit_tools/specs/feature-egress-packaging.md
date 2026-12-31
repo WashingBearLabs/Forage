@@ -477,31 +477,31 @@ delivers the runner the containerised job executes.
   to `registry.sock` twice.
 
 **Acceptance Criteria:**
-- [ ] `registry.py` registers exactly the 24 cases in the table with their token sources, and each
+- [x] `registry.py` registers exactly the 24 cases in the table with their token sources, and each
       in-process case has a hermetic test that shows `ok:` against the real proxy
-- [ ] Each control turns exactly the cases listed for it in the hints to `fail:` (one parametrised test
+- [x] Each control turns exactly the cases listed for it in the hints to `fail:` (one parametrised test
       per control)
-- [ ] Every expected token in the table is in `egress.tokens.REFUSAL_TOKENS` (or
+- [x] Every expected token in the table is in `egress.tokens.REFUSAL_TOKENS` (or
       `registry_protocol.REGISTRY_REASONS` for `replay`), and no case expects `session_denied` or a
       407 other than `no-credential-407` (test)
-- [ ] Every runner-side module — `registry.py`, `check_tokens.py`, `netns.py`, `check_topology.py`,
+- [x] Every runner-side module — `registry.py`, `check_tokens.py`, `netns.py`, `check_topology.py`,
       `filter_logs.py` and `check_api_health.py` — imports nothing outside the standard library (one
       `ast` import scan over that tuple), and `python3 -E -s -m scripts.egress_conformance.check_tokens`
       runs from the repo root in a subprocess with no `egress` on the path
-- [ ] The stand-in exits 0 after a run in which a case failed (it printed `fail:` for it), and 1 when
+- [x] The stand-in exits 0 after a run in which a case failed (it printed `fail:` for it), and 1 when
       it cannot print a line for every owned case (hermetic test)
-- [ ] `netns.py` passes on a fixture with only down, address-less tunnel devices, and fails on
+- [x] `netns.py` passes on a fixture with only down, address-less tunnel devices, and fails on
       fixtures with an up interface, an addressed interface, an IPv4 route row and an IPv6 route row
-- [ ] `check_tokens.py` exits non-zero on a `fail:` line, a missing case, a duplicate, an unregistered
+- [x] `check_tokens.py` exits non-zero on a `fail:` line, a missing case, a duplicate, an unregistered
       case, a case from the wrong source file, no files and an unreadable file, and exits 0 on a
       complete set merged from three files (fixture tests)
-- [ ] The stand-in never prints the key or the session secret (captured-output sentinel test)
-- [ ] `scripts/egress_conformance/` is not in the image: `tests/test_dockerfile.py` asserts there is
+- [x] The stand-in never prints the key or the session secret (captured-output sentinel test)
+- [x] `scripts/egress_conformance/` is not in the image: `tests/test_dockerfile.py` asserts there is
       no `COPY` of it and that `.dockerignore` still excludes `scripts/`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
