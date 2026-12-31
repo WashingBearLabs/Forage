@@ -870,6 +870,17 @@ delivers the release gate.
 
 ## Implementation Notes
 
+### US-006 (egress-conformance CI job)
+
+- Job `egress-conformance` added to `ci.yml` beside `smoke-arm64`; `filter_logs.py` and
+  `check_api_health.py` added under `scripts/egress_conformance/` (stdlib-only; `check_api_health`
+  also has a `--probe` form used by the 60 s wait loop).
+- First green run on the epic's PR: **not yet recorded**. The PR does not exist while the story
+  runs and the job was not booted locally (it needs the 3 GB candidate image). Record at epic
+  validation: case count (expected 24 `ok:` lines across the three token files), job time, and the
+  key-readability evidence (steps 5, 6 and 10: proxies healthy, registration cases `ok`,
+  `group-isolation` `ok`).
+
 ## Refinement Notes
 
 ### Research Findings

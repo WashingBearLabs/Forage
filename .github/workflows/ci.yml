@@ -1052,6 +1052,184 @@ jobs:
             -v "${tls_dir}:/smoke/tls:ro" \
             --entrypoint /app/.venv/bin/python "${IMAGE_REF}" /smoke/transport_smoke.py
 
+  # amd64 only, by decision: arm64 conformance is a known gap. It is the same
+  # code, the proxy-level refusals do not depend on the architecture, and a
+  # native arm64 run would need its own image load and a second topology boot
+  # (spec 6 records the gap). It is stated here, beside `smoke-arm64`, so the
+  # gap is visible where the gates are defined.
+  egress-conformance:
+    name: egress-conformance
+    # Ordering only; the image arrives through the artifact with its identity
+    # asserted, exactly as in `smoke`.
+    needs: build-amd64
+    # Cross-fire guard, service side — see `build-amd64`.
+    if: >-
+      !startsWith(github.ref, 'refs/tags/searxng-v')
+    runs-on: ubuntu-latest
+    # Read-only and nothing else: no secrets, no `pull_request_target`.
+    permissions:
+      contents: read
+    # `docker load` of the ~3 GB image plus the API's cold start (the compose
+    # healthcheck's start_period is 120 s). The smoke precedent; re-pin to
+    # ceil(1.5 x measured) per CI_CD.md after measured runs.
+    timeout-minutes: 45
+    env:
+      # Every `docker compose` step below targets this one project with the
+      # required variable set. The repository root has no compose file, and a
+      # step that omitted `-f` or the variable failed the `:?` check or found
+      # no project. Steps therefore carry no inline `-f` or image variable.
+      COMPOSE_FILE: scripts/egress_conformance/compose.yml
+      COMPOSE_PROJECT_NAME: egress-conformance
+      FORAGE_EGRESS_IMAGE: forage:ci
+    steps:
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          avail_kb="$(df --output=avail -k / | tail -n 1 | tr -d '[:space:]')"
+          echo "free on /: $((avail_kb / 1024 / 1024)) GiB"
+          if [ "${avail_kb}" -lt 20971520 ]; then
+            echo "::error::only $((avail_kb / 1024 / 1024)) GiB free on / after cleanup; this job needs at least 20 GiB"
+            exit 1
+          fi
+
+      # The checkout supplies the compose file, the stand-in and the runner-side
+      # checkers, which are mounted or run from the tree. The image itself is
+      # the one `build-amd64` built, never a rebuild.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the image artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ env.IMAGE_ARTIFACT }}
+          path: ${{ env.IMAGE_DOWNLOAD_DIR }}
+
+      - name: Load the image and assert it is the one build-amd64 built
+        run: |
+          set -euo pipefail
+          recorded="$(tr -d '[:space:]' < "${IMAGE_DOWNLOAD_DIR}/${IMAGE_ID_FILE}")"
+          if [ -z "${recorded}" ]; then
+            echo "::error::${IMAGE_ID_FILE} carried no image ID"
+            exit 1
+          fi
+          zstd -dc "${IMAGE_DOWNLOAD_DIR}/${IMAGE_TARBALL}" | docker load
+          loaded="$(docker image inspect --format '{{.Id}}' "${IMAGE_REF}")"
+          if [ "${loaded#sha256:}" != "${recorded#sha256:}" ]; then
+            echo "::error::loaded image ${loaded} is not the ${recorded} build-amd64 recorded — this job would be testing a different image than the one that was built"
+            exit 1
+          fi
+          echo "Loaded ${IMAGE_REF} = ${loaded} (identical to build-amd64's)"
+
+      - name: Image directories and the non-owner uid
+        # The socket and key directories are baked into the image because a
+        # named volume copies its ownership up from the image on first mount
+        # (the gid table is in the Dockerfile). The paths are explicit: the
+        # image entrypoint is a bare `exec "$@"`, so a glob would expand on the
+        # runner, not in the container. A drifted table fails here, not as a
+        # `PermissionError` three steps later.
+        run: |
+          set -euo pipefail
+          expected="$(printf '%s\n' \
+            'poppy 3001 2770 /run/forage/egress' \
+            'poppy 3002 2770 /run/forage/egress-registry' \
+            'poppy 3003 2770 /run/forage/egress-admin' \
+            'poppy 3002 2750 /run/forage/egress-key')"
+          actual="$(docker run --rm --entrypoint sh "${IMAGE_REF}" -c 'stat -c "%U %g %a %n" /run/forage/egress /run/forage/egress-registry /run/forage/egress-admin /run/forage/egress-key')"
+          echo "${actual}"
+          if [ "${actual}" != "${expected}" ]; then
+            echo "::error::the image's socket and key directories do not match the baked ownership table"
+            exit 1
+          fi
+          # The stand-in's uid owns nothing; it must still be able to run the
+          # image's code.
+          docker run --rm --user 4000:4000 "${IMAGE_REF}" python -c "import egress.registry_client"
+
+      - name: Boot the conformance topology
+        # Keygen completes successfully before the proxies start (their
+        # `depends_on` is `service_completed_successfully`), the proxies'
+        # healthchecks pass, and the API's healthcheck passes. The stand-ins
+        # are under the `standin` profile and are not started.
+        run: docker compose up -d --wait --wait-timeout 300
+
+      - name: Boot again over the same volumes
+        # Idempotency: keygen runs with `--if-missing`, prints
+        # `egress_key_present` and exits 0, and nothing is recreated badly.
+        run: docker compose up -d --wait --wait-timeout 300
+
+      - name: Wait for the API's first poll of the proxy
+        # The API counts a poll as fresh for 30 s, so 60 s covers two intervals.
+        # Not a gate: if the capability never appears, `api-health` below
+        # records the failure as a token.
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do
+            if docker compose exec -T api curl -fsS http://127.0.0.1:8020/health | python3 -E -s -m scripts.egress_conformance.check_api_health --probe; then
+              echo "the API reports capabilities.egress_proxy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::warning::capabilities.egress_proxy did not appear within 60 s"
+
+      - name: Run the stand-ins
+        # A red case does not stop the second run: the stand-in exits 0 once it
+        # has printed a line per owned case. The token files are the verdict.
+        run: |
+          set -euo pipefail
+          docker compose --profile standin run --rm -T standin > tokens-standin.txt
+          docker compose --profile standin run --rm -T standin-nogroup > tokens-nogroup.txt
+
+      - name: api-health
+        # Reads the API's own `/health` from inside its container (the image
+        # ships `curl`) and writes one `ok:` or `fail:` line to tokens-api.txt;
+        # an empty or non-JSON body is a `fail:` line, never nothing.
+        run: |
+          set -euo pipefail
+          docker compose exec -T api curl -fsS http://127.0.0.1:8020/health | python3 -E -s -m scripts.egress_conformance.check_api_health
+
+      - name: Check every case reported once, from its source
+        # The runner's system Python: the checker is standard-library only, so
+        # there is no `setup-uv` step. Fails on any `fail:`, a missing case, a
+        # wrong source or a count mismatch.
+        run: python3 -E -s -m scripts.egress_conformance.check_tokens tokens-standin.txt tokens-nogroup.txt tokens-api.txt
+
+      - name: Upload the token files
+        # Tokens only: closed `ok:`/`fail:` lines. Container logs are never
+        # uploaded.
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: egress-conformance-tokens
+          path: tokens-*.txt
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Diagnostics on failure
+        # A first red run is usually a topology problem (permissions, wait,
+        # DNS) and the token lines alone cannot show it. Each proxy's log goes
+        # through an allowlist filter that prints only the closed log
+        # vocabulary and prints nothing on any error. `--no-log-prefix` is
+        # required: with the compose prefix no line matches an allowed prefix.
+        # Nothing is read out of a container by hand and no secret path is
+        # named here.
+        if: failure()
+        run: |
+          set -euo pipefail
+          echo "--- docker compose ps -a ---"
+          docker compose ps -a || true
+          echo "--- proxy-a (allowlisted log lines) ---"
+          docker compose logs --no-log-prefix --no-color proxy-a | python3 -E -s -m scripts.egress_conformance.filter_logs || true
+          echo "--- proxy-b (allowlisted log lines) ---"
+          docker compose logs --no-log-prefix --no-color proxy-b | python3 -E -s -m scripts.egress_conformance.filter_logs || true
+          echo "--- end of diagnostics ---"
+
+      - name: Tear the topology down
+        if: always()
+        run: docker compose down -v
+
   publish:
     name: publish
     # The only job in this file that writes anything outside the run. It fires

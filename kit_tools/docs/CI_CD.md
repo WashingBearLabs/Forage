@@ -150,6 +150,7 @@ measurement run; "cold" means an empty GHA build cache.
 | `build-amd64` | reproducible amd64 image, saved as artifact | yes, required check | none | not a `searxng-v*` tag | 45 min | 1m39s (3m00s cold) |
 | `secret-grep` | grep the image's layer history for secrets | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 47 s |
 | `smoke` | run the candidate image, verify `/health`, `/metrics`, in-image contract | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 1m11s |
+| `egress-conformance` | boot the egress conformance topology from the candidate image, run every case | yes (gate wiring: US-007) | `build-amd64` | not a `searxng-v*` tag | 45 min (initial) | not measured |
 | `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all seven gates | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
 | `searxng-build` | companion image (amd64), saved as artifact | gates `searxng-publish` | none | not a `v*` tag | 20 min | seconds (no `RUN` steps) |
 | `searxng-smoke` | `searxng_smoke.py` hermetic phases, plus advisory live probe | gates `searxng-publish` | `searxng-build` | not a `v*` tag | 30 min | not measured |
@@ -332,6 +333,65 @@ needs `FORAGE_CACHE_HMAC_KEY` in the runtime env file; unsigned Valkey remains
 When verifying a release image from a checkout other than its tag, `--anchor`
 takes the file `git show vX.Y.Z:contract/openapi.yaml.sha256` prints — never a Release
 asset or the image's own copy.
+
+### `egress-conformance`
+
+Boots `scripts/egress_conformance/compose.yml` from the candidate image and runs all 24
+conformance cases (`scripts/egress_conformance/registry.py`) against real proxies on real
+network namespaces. amd64 only: arm64 conformance is a known gap (same code), stated in a
+comment beside `smoke-arm64` in `ci.yml`. Job-level `env` carries `COMPOSE_FILE`,
+`COMPOSE_PROJECT_NAME=egress-conformance` and `FORAGE_EGRESS_IMAGE=forage:ci`, so no step
+repeats `-f` or the variable. Permissions are `contents: read`; there are no secrets.
+
+Steps, in order: free disk (20 GiB floor), checkout, download and load the image with the
+identity assertion, then:
+
+1. **Image directories.** `stat` of the four baked `/run/forage/egress*` directories by
+   explicit path must equal the Dockerfile's gid table, and `--user 4000:4000` must import
+   `egress.registry_client`.
+2. `docker compose up -d --wait --wait-timeout 300`, then the same command again
+   (idempotency: keygen `--if-missing` prints `egress_key_present`). The stand-ins are under
+   profile `standin` and are not started.
+3. Wait up to 60 s for `capabilities.egress_proxy` in the API's `/health`.
+4. Run `standin` and `standin-nogroup`, each redirected to `tokens-standin.txt` and
+   `tokens-nogroup.txt`. A red case does not stop the second run.
+5. `api-health`: the API's own `/health` through `check_api_health` into `tokens-api.txt`.
+6. `check_tokens` over the three files: fails on any `fail:`, a missing case, a wrong source
+   or a count mismatch. Runner-side modules run as `python3 -E -s -m
+   scripts.egress_conformance.<mod>` from the checkout root (not `-I`: isolated mode drops
+   the working directory and `scripts` fails to import).
+7. Upload `tokens-*.txt` (`if: always()`). Container logs are never uploaded.
+8. On failure only: `docker compose ps -a`, then each proxy's `logs --no-log-prefix
+   --no-color` through `filter_logs`, an allowlist of `egress.logs.LOG_FORMATS` prefixes that
+   prints nothing on any error. The key is never read.
+9. `docker compose down -v` (`if: always()`).
+
+**Local reproduction** (from the repository root, with a locally built image):
+
+```bash
+docker build -t forage:ci .
+export COMPOSE_FILE=scripts/egress_conformance/compose.yml COMPOSE_PROJECT_NAME=egress-conformance FORAGE_EGRESS_IMAGE=forage:ci
+docker compose up -d --wait
+docker compose --profile standin run --rm -T standin > tokens-standin.txt
+docker compose --profile standin run --rm -T standin-nogroup > tokens-nogroup.txt
+docker compose exec -T api curl -fsS http://127.0.0.1:8020/health | python3 -E -s -m scripts.egress_conformance.check_api_health
+python3 -E -s -m scripts.egress_conformance.check_tokens tokens-standin.txt tokens-nogroup.txt tokens-api.txt
+docker compose down -v
+```
+
+**Timeout and re-pin.** 45 min is the smoke precedent (`docker load` of the ~3 GB image plus
+the API's cold start; its healthcheck `start_period` is 120 s). It is an initial value:
+after the first measured runs re-pin to `ceil(1.5 x measured)` here and in
+`tests/test_ci_workflow.py::_TIMEOUT_MINUTES`.
+
+**Reading a red run.** Start with the `check_tokens` step output: each problem is one
+`fail:<case>:<observed>` line from a closed vocabulary (`observed` is a status or refusal
+token). A key the proxy cannot read shows as a degraded proxy and the registration cases
+fail; a key the stand-in cannot read through gid 3002 fails registration; a key it can read
+without the group fails `group-isolation`. If the token lines do not explain it (usually a
+topology problem: permissions, wait, DNS), read the diagnostics step: `compose ps -a` and
+the allowlisted log lines per proxy. An empty diagnostics section means the proxy logged
+nothing in the vocabulary, or the filter failed closed.
 
 ---
 
@@ -712,6 +772,7 @@ Every cause below is one the workflow's own comments, `docs/releases.md`, or
 | `secret-grep` / `smoke` | loaded image ID differs from `image-id.txt` | artifact/identity mismatch | not a flake — investigate the artifact hand-off before re-running |
 | `smoke` | `/health` never reaches 200 within 120 s | the container did not bind (config error, import failure) | read the container log the job dumps on failure |
 | `smoke` | in-image contract sha256 or `info.version` mismatch | contract not re-exported, or `contract/` not copied | `uv run python -m scripts.export_contract`; check the `Dockerfile`'s `COPY contract/` line |
+| `egress-conformance` | `fail:<case>:<observed>` from `check_tokens` | the proxy-level behaviour for that case changed, or the topology is wrong | read the token, then the diagnostics step; reproduce locally with the commands in the job's section |
 | `publish` | diff_ids parity fails after push | rebuild did not come from the gated cache (cold cache, poisoned `publish` scope, or UTC-midnight bound) | tags are untrusted: withdraw tag + delete package version; `gh cache delete` the `index-publish-*` entries; re-run |
 | `publish` | push interrupted | orphan blobs, no tag moved | re-run the same tag; blobs already present are skipped |
 | `publish` | Release step fails after a successful push | image live, Release missing | re-run; if `gh release create` refuses an existing tag, delete the Release first |

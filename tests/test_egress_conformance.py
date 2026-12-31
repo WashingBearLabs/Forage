@@ -10,6 +10,8 @@ test_mapping:
   scripts/egress_conformance/standin.py: tests/test_egress_conformance.py
   scripts/egress_conformance/check_tokens.py: tests/test_egress_conformance.py
   scripts/egress_conformance/netns.py: tests/test_egress_conformance.py
+  scripts/egress_conformance/filter_logs.py: tests/test_egress_conformance.py
+  scripts/egress_conformance/check_api_health.py: tests/test_egress_conformance.py
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ from __future__ import annotations
 import ast
 import asyncio
 import dataclasses
+import io
+import json
 import os
 import subprocess
 import sys
@@ -26,6 +30,7 @@ from pathlib import Path
 
 import pytest
 
+from egress.logs import LOG_FORMATS
 from egress.registry import RegistryServer
 from egress.registry_client import EgressRegistryClient
 from egress.registry_protocol import REGISTRY_REASONS, SessionCredential
@@ -33,7 +38,14 @@ from egress.session_auth import SessionAuthenticator, SessionConnections
 from egress.tokens import REFUSAL_TOKENS
 from egress.types import Allowed, Pinned
 from pipeline.session_policy import SessionPolicy
-from scripts.egress_conformance import check_tokens, netns, registry, standin
+from scripts.egress_conformance import (
+    check_api_health,
+    check_tokens,
+    filter_logs,
+    netns,
+    registry,
+    standin,
+)
 from scripts.egress_conformance.cases import (
     CHALLENGE,
     SESSION_DENIED_HOST,
@@ -562,3 +574,147 @@ def test_check_tokens_runs_from_the_repo_root_with_no_egress_on_the_path(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == "ok:registry:24"
+
+
+# -- filter_logs: the diagnostics allowlist ----------------------------------
+
+_KEY_SHAPED = "a3" * 32
+
+
+def test_filter_logs_prefix_copy_equals_the_proxy_vocabulary() -> None:
+    assert filter_logs.LOG_FORMATS == LOG_FORMATS
+
+
+def test_filter_logs_passes_an_allowed_line() -> None:
+    line = "refuse reason=denied_host"
+    assert filter_logs.filter_lines([line + "\n"]) == [line]
+
+
+def test_filter_logs_drops_a_non_vocabulary_line() -> None:
+    lines = ["Traceback (most recent call last):\n", f"{_KEY_SHAPED}\n", "\n"]
+    assert filter_logs.filter_lines(lines) == []
+
+
+def test_filter_logs_drops_a_line_with_the_compose_prefix() -> None:
+    # Without `--no-log-prefix` every line starts `<service>-1  | `, so none
+    # match: this is why the workflow passes the flag.
+    assert filter_logs.filter_lines(["proxy-a-1  | refuse reason=denied_host\n"]) == []
+
+
+def test_filter_logs_prints_nothing_when_reading_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Broken:
+        def __iter__(self) -> Broken:
+            return self
+
+        def __next__(self) -> str:
+            raise OSError("boom")
+
+    monkeypatch.setattr(sys, "stdin", Broken())
+    assert filter_logs.main() == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_filter_logs_runs_as_a_module_from_the_repo_root() -> None:
+    result = subprocess.run(
+        [sys.executable, "-E", "-s", "-m", "scripts.egress_conformance.filter_logs"],
+        cwd=ROOT,
+        input=f"allow session=abc\n{_KEY_SHAPED}\nproxy-a-1  | allow session=x\n",
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0
+    assert result.stdout == "allow session=abc\n"
+
+
+# -- check_api_health --------------------------------------------------------
+
+
+def _health(
+    capabilities: dict[str, int] | None = None, reasons: list[str] | None = None
+) -> str:
+    return json.dumps(
+        {
+            "status": "degraded",
+            "capabilities": {"egress_proxy": 1}
+            if capabilities is None
+            else capabilities,
+            "degraded_reasons": ["promptguard_unavailable", *(reasons or [])],
+        }
+    )
+
+
+def test_api_health_passes_a_good_body() -> None:
+    assert check_api_health.token_line(_health()) == "ok:api-health"
+
+
+def test_api_health_fails_without_the_capability() -> None:
+    assert (
+        check_api_health.token_line(_health(capabilities={}))
+        == "fail:api-health:no_capability"
+    )
+
+
+def test_api_health_fails_on_an_egress_degraded_reason() -> None:
+    line = check_api_health.token_line(_health(reasons=["egress_proxy_unavailable"]))
+    assert line == "fail:api-health:egress_proxy_unavailable"
+
+
+def test_api_health_fails_on_an_empty_body() -> None:
+    assert check_api_health.token_line("") == "fail:api-health:empty"
+
+
+def test_api_health_fails_on_a_non_json_body() -> None:
+    assert (
+        check_api_health.token_line("<html>oops</html>") == "fail:api-health:malformed"
+    )
+    assert check_api_health.token_line("[1]") == "fail:api-health:malformed"
+
+
+def test_api_health_never_echoes_foreign_reason_text() -> None:
+    body = _health(reasons=["Bearer abc def"])
+    assert check_api_health.token_line(body) == "ok:api-health"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (_health(), "ok:api-health\n"),
+        ("", "fail:api-health:empty\n"),
+        ("nope", "fail:api-health:malformed\n"),
+        (_health(capabilities={}), "fail:api-health:no_capability\n"),
+    ],
+)
+def test_api_health_writes_exactly_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    expected: str,
+) -> None:
+    out = tmp_path / "tokens-api.txt"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(body))
+    assert check_api_health.main(["--out", str(out)]) == 0
+    assert out.read_text() == expected
+
+
+def test_api_health_probe_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "tokens-api.txt"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_health()))
+    assert check_api_health.main(["--probe", "--out", str(out)]) == 0
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert check_api_health.main(["--probe", "--out", str(out)]) == 1
+    assert not out.exists()
+
+
+def test_api_health_line_is_accepted_by_the_completeness_check(
+    tmp_path: Path,
+) -> None:
+    for text, ok in ((_health(), True), ("", False)):
+        path = tmp_path / "api.txt"
+        path.write_text(check_api_health.token_line(text) + "\n")
+        problems = check_tokens.check([str(path)])
+        assert ("fail:api-health:empty" in problems) is (not ok)
