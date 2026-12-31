@@ -133,6 +133,7 @@ include = [
     "model_fetcher.py",
     "mcp_surface.py",
     "mcp_relay.py",
+    "egress_watch.py",
     "weights_manifest.json",
     "pipeline",
     "promptguard",

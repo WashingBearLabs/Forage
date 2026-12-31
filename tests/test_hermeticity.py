@@ -144,6 +144,7 @@ def test_the_cleared_environment_is_the_expected_exact_set() -> None:
         "FORAGE_MCP_ENABLED",
         "FORAGE_CONFIG_OVERLAY",
         "FORAGE_FETCH_TRANSPORT",
+        "FORAGE_EGRESS_STATUS_SOCKET",
     }
 
 

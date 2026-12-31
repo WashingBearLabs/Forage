@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import State
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+import egress_watch
 import mcp_surface
 import model_fetcher
 from cache import (
@@ -2046,6 +2047,12 @@ def _mcp_gate_open(state: State | None) -> bool:
     return settings is not None and settings.enabled
 
 
+def _resolved_egress_watch(state: State | None) -> egress_watch.EgressWatch:
+    """This start's egress watch (not configured when no lifespan set one)."""
+    watch: egress_watch.EgressWatch | None = getattr(state, "egress_watch", None)
+    return watch if watch is not None else egress_watch.EgressWatch.unconfigured()
+
+
 def _count_mcp_refusal(state: State | None, kind: str) -> None:
     """Count one refused ``/mcp`` request, only while the gate is open."""
     metrics: McpMetrics | None = getattr(state, "mcp_metrics", None)
@@ -2328,6 +2335,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     model_id, model_allowed = model_fetcher.resolve_model_id()
     if not model_allowed:
         raise model_fetcher.ModelConfigurationError("model_id_not_allowed")
+    # Read once, validated before anything starts; the value is never logged.
+    egress_status_socket = egress_watch.validate_socket_setting(
+        os.environ.get("FORAGE_EGRESS_STATUS_SOCKET")
+    )
     app.state.promptguard_model = model_id
     # Device selection is resolved, and the GPU probed, before the classifier
     # exists or any weight acquisition starts: a bad setting, or no GPU under
@@ -2652,7 +2663,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # between here and the yield.
     mcp_stack = AsyncExitStack()
     app.state.mcp_app = None
+    app.state.egress_watch = (
+        egress_watch.EgressWatch.unconfigured()
+        if egress_status_socket is None
+        else egress_watch.EgressWatch.configured(egress_status_socket)
+    )
+    watch_task: asyncio.Task[None] | None = None
     try:
+        if egress_status_socket is not None:
+            watch_task = asyncio.create_task(_resolved_egress_watch(app.state).run())
+            app.state.egress_watch_task = watch_task
         if mcp_settings.enabled:
             app.state.mcp_app = await mcp_surface.start_mcp_surface(
                 app.state, mcp_stack, mcp_settings
@@ -2660,6 +2680,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         yield
     finally:
         app.state.mcp_app = None
+        if watch_task is not None:
+            watch_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await watch_task
+            app.state.egress_watch_task = None
         await mcp_stack.aclose()
 
     # Shutdown. The acquisition loop has no ending of its own short of a loaded
@@ -2747,6 +2772,8 @@ app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
 app.state.policy_metrics = PolicyMetrics()
 app.state.mcp_metrics = McpMetrics()
+# Lifespan-free default: not configured, so no poller and no egress view.
+app.state.egress_watch = egress_watch.EgressWatch.unconfigured()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.

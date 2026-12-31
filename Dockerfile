@@ -179,7 +179,7 @@ ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,garbage_collection_threshol
 # have to either load unverified bytes or refuse to load at all.
 COPY retrieval_app.py models.py cache.py url_validator.py config.yaml ./
 COPY model_fetcher.py weights_manifest.json ./
-COPY mcp_surface.py mcp_relay.py ./
+COPY mcp_surface.py mcp_relay.py egress_watch.py ./
 COPY promptguard/ ./promptguard/
 COPY pipeline/ ./pipeline/
 COPY egress/ ./egress/
