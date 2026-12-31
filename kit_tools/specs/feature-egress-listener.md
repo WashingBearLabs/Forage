@@ -714,26 +714,26 @@ handed to the server through the injected `open_upstream` (the spike's `Upstream
   never logged. Every post-response end logs `close reason=<token> session=<id> kind=connect`.
 
 **Acceptance Criteria:**
-- [ ] CONNECT to an allowed host on 443 tunnels bytes both ways; the injected `open_upstream` receives
+- [x] CONNECT to an allowed host on 443 tunnels bytes both ways; the injected `open_upstream` receives
       a `Pinned` equal to `allowed.pin` and never a host string
-- [ ] A refused decision never calls `open_upstream`; the client receives the token's status and
+- [x] A refused decision never calls `open_upstream`; the client receives the token's status and
       token and one `refuse reason=<token> session=<id>` line is logged; a stub `decide` returning
       `Refused("internal_error", exc_type="KeyError")` yields 500, one `internal_error type=KeyError`
       line and `refusals.internal_error` +1
-- [ ] `open_upstream` raising timeout / refusal → 504 `connect_timeout` / 502 `connect_failed` with the
+- [x] `open_upstream` raising timeout / refusal → 504 `connect_timeout` / 502 `connect_failed` with the
       header, and no 200 is sent
-- [ ] After the 200, a first record header that is not TLS (on 443 and on a configured non-80 port), or
+- [x] After the 200, a first record header that is not TLS (on 443 and on a configured non-80 port), or
       no 5 bytes within `first_byte_timeout`, aborts both sides, forwards nothing upstream, logs
       `close reason=not_tls session=<id> kind=connect` and increments `refusals.not_tls`
-- [ ] Port 80 CONNECT tunnels raw bytes (WebSocket upgrade bytes pass)
-- [ ] An allow-all context sees `admit` before `open_upstream` and `release` after close, and its
+- [x] Port 80 CONNECT tunnels raw bytes (WebSocket upgrade bytes pass)
+- [x] An allow-all context sees `admit` before `open_upstream` and `release` after close, and its
       tracked set is empty after the tunnel ends; an `admit` returning `Refusal("session_closed", 403)`
       never dials
-- [ ] The `allow` line carries `allowed.host`; a refused host appears in no log line
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] The `allow` line carries `allowed.host`; a refused host appears in no log line
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
