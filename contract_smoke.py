@@ -848,6 +848,10 @@ def evaluate_image_mcp_tools(
     return failures
 
 
+def _as_object(value: object) -> dict[str, object] | None:
+    return cast("dict[str, object]", value) if isinstance(value, dict) else None
+
+
 def evaluate_metrics(response: HttpResponse) -> list[str]:
     """Return every way ``/metrics`` fails its part of the contract."""
     failures: list[str] = []
@@ -867,6 +871,22 @@ def evaluate_metrics(response: HttpResponse) -> list[str]:
     if version != CONTRACT_VERSION:
         failures.append(
             f"/metrics contract_version is {version!r}, expected {CONTRACT_VERSION!r}"
+        )
+
+    # CI's smoke starts no egress proxy: the section is present and unknown.
+    egress = _as_object(payload.get("egress"))
+    proxy = _as_object(egress.get("proxy")) if egress is not None else None
+    configured = egress.get("configured") if egress is not None else None
+    if configured is not False:
+        failures.append(
+            f"/metrics egress.configured is {configured!r}, expected False on a "
+            "container with no egress proxy configured"
+        )
+    status = proxy.get("status") if proxy is not None else None
+    if status != "unknown":
+        failures.append(
+            f"/metrics egress.proxy.status is {status!r}, expected 'unknown' on a "
+            "container with no egress proxy configured"
         )
 
     return failures

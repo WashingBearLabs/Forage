@@ -1335,6 +1335,76 @@ class McpMetricsResponse(BaseModel):
     )
 
 
+class EgressPollsMetricsResponse(BaseModel):
+    """The API's own count of status polls of the egress proxy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: int = Field(description="Polls that returned a valid status document.")
+    failed: int = Field(description="Polls that failed, whatever the cause.")
+
+
+class EgressBytesMetricsResponse(BaseModel):
+    """Bytes the egress proxy has relayed, by direction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    upstream: int = Field(description="Bytes relayed toward the target.")
+    downstream: int = Field(description="Bytes relayed back to the client.")
+
+
+class EgressActiveMetricsResponse(BaseModel):
+    """Connections the egress proxy holds right now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    open: int = Field(description="Connections open.")
+    pending: int = Field(description="Connections accepted, not yet decided.")
+
+
+class EgressProxyMetricsResponse(BaseModel):
+    """The proxy's own totals, from its last status while that is fresh."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["healthy", "degraded", "unknown"] = Field(
+        description=(
+            "The proxy's reported status; `unknown` when no egress proxy is "
+            "configured, none has answered, or its last answer is stale. "
+            "While `unknown` every number in this object is 0."
+        )
+    )
+    connections_total: int = Field(description="All connections, every kind.")
+    refusals_total: int = Field(description="All refusals, every token.")
+    bytes: EgressBytesMetricsResponse = Field(
+        description="Bytes relayed, by direction."
+    )
+    sessions_live: int = Field(description="Sessions registered and unexpired.")
+    active: EgressActiveMetricsResponse = Field(
+        description="Connections open and pending right now."
+    )
+
+
+class EgressMetricsResponse(BaseModel):
+    """The ``egress`` section: the proxy's totals and the API's poll counters.
+
+    Every key is fixed; none is derived from a token, a host or a session.
+    Added in contract 1.11.0.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    configured: bool = Field(
+        description="Whether an egress proxy status socket is configured."
+    )
+    polls: EgressPollsMetricsResponse = Field(
+        description="This API's own poll counts; staleness never resets them."
+    )
+    proxy: EgressProxyMetricsResponse = Field(
+        description="The proxy's totals while its status is fresh, else zeroed."
+    )
+
+
 # ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
@@ -1372,6 +1442,7 @@ class MetricsResponse(BaseModel):
     model: ModelMetricsResponse
     policy: PolicyMetricsResponse
     mcp: McpMetricsResponse
+    egress: EgressMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -3190,6 +3261,40 @@ async def metrics(request: Request) -> dict[str, Any]:
             "tool_errors": dict(mcp_metrics.tool_errors),
             "refusals": dict(mcp_metrics.refusals),
         },
+        # The proxy's totals only while its status is fresh; the poll counts
+        # are this process's own and never reset (contract 1.11.0).
+        "egress": _egress_metrics(_resolved_egress_watch(request.app.state)),
+    }
+
+
+def _egress_metrics(watch: egress_watch.EgressWatch) -> dict[str, Any]:
+    """The ``/metrics`` ``egress`` block: an in-memory read, zeroed unless fresh."""
+    snap = watch.snapshot()
+    view = snap.view if snap.configured and snap.fresh else None
+    proxy: dict[str, Any] = {
+        "status": "unknown",
+        "connections_total": 0,
+        "refusals_total": 0,
+        "bytes": {"upstream": 0, "downstream": 0},
+        "sessions_live": 0,
+        "active": {"open": 0, "pending": 0},
+    }
+    if view is not None:
+        proxy = {
+            "status": "degraded" if view.status == "degraded" else "healthy",
+            "connections_total": sum(view.connections.values()),
+            "refusals_total": sum(view.refusals.values()),
+            "bytes": {
+                "upstream": view.bytes.get("upstream", 0),
+                "downstream": view.bytes.get("downstream", 0),
+            },
+            "sessions_live": view.sessions.live,
+            "active": {"open": view.active.open, "pending": view.active.pending},
+        }
+    return {
+        "configured": snap.configured,
+        "polls": {"ok": snap.polls_ok, "failed": snap.polls_failed},
+        "proxy": proxy,
     }
 
 

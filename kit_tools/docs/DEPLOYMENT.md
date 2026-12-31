@@ -115,7 +115,7 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
 
    `gh release download v$TAG --pattern 'openapi.yaml*'` is the alternative route to the
    same two files. The anchor at `HEAD` is
-   `c81d3eaa9c3a0f091645c500fd60058422dd5d0a13b2a48016b23f000d703c8c`.
+   `492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`.
 4. **Check contract compatibility.** The image tag and `contract_version` are independent
    semvers — image `1.5.0` serves contract `1.9.0`. Compare the consumer's expected MAJOR
    against `info.version` in the `openapi.yaml` you just extracted; a MAJOR mismatch means

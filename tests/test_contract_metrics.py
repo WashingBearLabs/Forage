@@ -64,6 +64,7 @@ from promptguard.classifier import (
 )
 from retrieval_app import (
     CacheMetricsResponse,
+    EgressMetricsResponse,
     ExtractionMetricsResponse,
     McpMetricsResponse,
     MetricsResponse,
@@ -138,12 +139,13 @@ _SECTION_MODELS = {
     "model": ModelMetricsResponse,
     "policy": PolicyMetricsResponse,
     "mcp": McpMetricsResponse,
+    "egress": EgressMetricsResponse,
 }
 
 # Sections that did not exist at 1.2.0; each is named by its own entry
 # (``policy`` by 1.9.0, tested below; ``mcp`` by 1.10.0, tested in
 # ``tests/test_mcp_metrics.py``).
-_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy", "mcp"})
+_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy", "mcp", "egress"})
 
 # Field sets from v1.1.0's published contract 1.2.0, without editing old goldens.
 _ONE_TWO_ZERO_SECTION_FIELDS = {
@@ -403,8 +405,8 @@ async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
     client: httpx.AsyncClient,
 ) -> None:
     payload = (await client.get("/metrics")).json()
-    # `mcp` joined after `policy` (contract 1.10.0).
-    assert list(payload)[-2:] == ["policy", "mcp"]
+    # `mcp` joined after `policy` (1.10.0), `egress` after `mcp` (1.11.0).
+    assert list(payload)[-3:] == ["policy", "mcp", "egress"]
     assert payload["policy"] == {
         "ignored": dict.fromkeys(IGNORED_TOKENS, 0),
         "served_flagged": {"retrieve": 0, "search": 0, "extract": 0},

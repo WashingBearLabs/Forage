@@ -172,6 +172,123 @@ components:
       - detail
       title: DetailResponse
       type: object
+    EgressActiveMetricsResponse:
+      additionalProperties: false
+      description: Connections the egress proxy holds right now.
+      properties:
+        open:
+          description: Connections open.
+          title: Open
+          type: integer
+        pending:
+          description: Connections accepted, not yet decided.
+          title: Pending
+          type: integer
+      required:
+      - open
+      - pending
+      title: EgressActiveMetricsResponse
+      type: object
+    EgressBytesMetricsResponse:
+      additionalProperties: false
+      description: Bytes the egress proxy has relayed, by direction.
+      properties:
+        downstream:
+          description: Bytes relayed back to the client.
+          title: Downstream
+          type: integer
+        upstream:
+          description: Bytes relayed toward the target.
+          title: Upstream
+          type: integer
+      required:
+      - upstream
+      - downstream
+      title: EgressBytesMetricsResponse
+      type: object
+    EgressMetricsResponse:
+      additionalProperties: false
+      description: 'The ``egress`` section: the proxy''s totals and the API''s poll counters.
+
+
+        Every key is fixed; none is derived from a token, a host or a session.
+
+        Added in contract 1.11.0.'
+      properties:
+        configured:
+          description: Whether an egress proxy status socket is configured.
+          title: Configured
+          type: boolean
+        polls:
+          $ref: '#/components/schemas/EgressPollsMetricsResponse'
+          description: This API's own poll counts; staleness never resets them.
+        proxy:
+          $ref: '#/components/schemas/EgressProxyMetricsResponse'
+          description: The proxy's totals while its status is fresh, else zeroed.
+      required:
+      - configured
+      - polls
+      - proxy
+      title: EgressMetricsResponse
+      type: object
+    EgressPollsMetricsResponse:
+      additionalProperties: false
+      description: The API's own count of status polls of the egress proxy.
+      properties:
+        failed:
+          description: Polls that failed, whatever the cause.
+          title: Failed
+          type: integer
+        ok:
+          description: Polls that returned a valid status document.
+          title: Ok
+          type: integer
+      required:
+      - ok
+      - failed
+      title: EgressPollsMetricsResponse
+      type: object
+    EgressProxyMetricsResponse:
+      additionalProperties: false
+      description: The proxy's own totals, from its last status while that is fresh.
+      properties:
+        active:
+          $ref: '#/components/schemas/EgressActiveMetricsResponse'
+          description: Connections open and pending right now.
+        bytes:
+          $ref: '#/components/schemas/EgressBytesMetricsResponse'
+          description: Bytes relayed, by direction.
+        connections_total:
+          description: All connections, every kind.
+          title: Connections Total
+          type: integer
+        refusals_total:
+          description: All refusals, every token.
+          title: Refusals Total
+          type: integer
+        sessions_live:
+          description: Sessions registered and unexpired.
+          title: Sessions Live
+          type: integer
+        status:
+          description: The proxy's reported status; `unknown` when no egress proxy is configured,
+            none has answered, or its last answer is stale. While `unknown` every number in
+            this object is 0.
+          enum:
+          - healthy
+          - degraded
+          - unknown
+          title: Status
+          type: string
+      required:
+      - status
+      - connections_total
+      - refusals_total
+      - bytes
+      - sessions_live
+      - active
+      title: EgressProxyMetricsResponse
+      type: object
     Extract422ErrorResponse:
       additionalProperties: false
       description: '``POST /extract`` document failure — the 422 ``PipelineError`` shape.
@@ -843,6 +960,8 @@ components:
             and the OpenAPI document's info.version carry.
           title: Contract Version
           type: string
+        egress:
+          $ref: '#/components/schemas/EgressMetricsResponse'
         extraction:
           $ref: '#/components/schemas/ExtractionMetricsResponse'
         mcp:
@@ -864,6 +983,7 @@ components:
       - model
       - policy
       - mcp
+      - egress
       title: MetricsResponse
       type: object
     ModelMetricsResponse:
