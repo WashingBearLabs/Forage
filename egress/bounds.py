@@ -15,6 +15,7 @@ DEFAULT_SOCKET_PATH = "/run/forage/egress/proxy.sock"
 DEFAULT_BACKGROUND_SOCKET_PATH = "/run/forage/egress/background.sock"
 DEFAULT_REGISTRY_SOCKET_PATH = "/run/forage/egress-registry/registry.sock"
 DEFAULT_REGISTRY_KEY_FILE = "/run/forage/egress-key/registry.key"
+DEFAULT_ADMIN_SOCKET_PATH = "/run/forage/egress-admin/admin.sock"
 
 
 @dataclass(frozen=True, slots=True)

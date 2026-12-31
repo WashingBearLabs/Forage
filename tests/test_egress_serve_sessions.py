@@ -49,6 +49,7 @@ def make_cfg(
     max_connections: int = 256,
 ) -> ProxyConfig:
     (root / "reg").mkdir(exist_ok=True)
+    (root / "adm").mkdir(exist_ok=True)
     key_file = root / "registry.key"
     if key is not None:
         key_file.write_bytes(key)
@@ -62,6 +63,7 @@ def make_cfg(
             background_socket_path=str(root / "background.sock"),
         ),
         bounds=Bounds(max_connections=max_connections),
+        admin_socket_path=str(root / "adm" / "a.sock"),
         sessions=SessionsConfig(
             max_connections_per_session=per_session,
             registry_socket_path=str(root / "reg" / "r.sock"),
@@ -213,6 +215,7 @@ def test_sigterm_with_open_tunnel_and_idle_registry_connection(
                     "background_socket_path": cfg.listener.background_socket_path,
                     "registry_socket_path": cfg.sessions.registry_socket_path,
                     "registry_key_file": cfg.sessions.registry_key_file,
+                    "admin_socket_path": cfg.admin_socket_path,
                 }
             }
         )

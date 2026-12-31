@@ -31,6 +31,7 @@ LOG_FORMATS: Final[tuple[str, ...]] = (
     "session_reaped session=",
     "registry ok op=",
     "registry refuse reason=",
+    "admin_refuse reason=",
     "internal_error type=",
     "foreign_log level=",
 )

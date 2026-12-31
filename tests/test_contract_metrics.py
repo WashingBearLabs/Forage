@@ -1163,6 +1163,7 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "egress.max_connections_per_session",
         "egress.registry_socket_path",
         "egress.registry_key_file",
+        "egress.admin_socket_path",
         "cache.max_entries",
         "cache.max_bytes",
         "cache.max_value_bytes",

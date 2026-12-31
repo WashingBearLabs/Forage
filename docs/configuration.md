@@ -1496,6 +1496,7 @@ refuses every destination and reports why. Any other malformed value (a bound ou
 | `max_connections_per_session` | `64` | integer, 1–4096 | Most connections one session may hold. Above `max_connections` it is clamped to it, not refused; `egress_started` then reports `session_cap=clamped`. |
 | `registry_socket_path` | `/run/forage/egress-registry/registry.sock` | absolute path; not equal to, and not in the directory of, `socket_path` or `background_socket_path` | The unix socket sessions are registered on. |
 | `registry_key_file` | `/run/forage/egress-key/registry.key` | absolute path | The file holding the registry's HMAC key. |
+| `admin_socket_path` | `/run/forage/egress-admin/admin.sock` | absolute path under 104 encoded bytes, no control characters; not equal to any other egress socket, and in a directory no other egress socket uses | The unix socket the proxy serves `GET /status` on. Keep it out of the browser side's reach. |
 
 ### The `policy:` block
 

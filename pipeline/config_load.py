@@ -77,6 +77,7 @@ KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
         "egress.max_connections_per_session",
         "egress.registry_socket_path",
         "egress.registry_key_file",
+        "egress.admin_socket_path",
         "cache",
         "cache.max_entries",
         "cache.max_bytes",

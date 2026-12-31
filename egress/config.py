@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, cast, get_args
 
-from egress.bounds import Bounds, ListenerConfig, SessionsConfig
+from egress.bounds import (
+    DEFAULT_ADMIN_SOCKET_PATH,
+    Bounds,
+    ListenerConfig,
+    SessionsConfig,
+)
 from egress.hostnames import canonical_host
 from egress.types import (
     ANY_HOST,
@@ -102,6 +107,14 @@ class RegistryPathInvalid(EgressConfigError):
     token = "registry_path_invalid"
 
 
+class AdminSocketPathInvalid(EgressConfigError):
+    token = "admin_socket_path_invalid"
+
+
+class SocketDirsShared(EgressConfigError):
+    token = "socket_dirs_shared"
+
+
 EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     EgressNotMapping.token,
     EgressUnknownKey.token,
@@ -115,6 +128,8 @@ EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     SocketPathsEqual.token,
     SessionsInvalid.token,
     RegistryPathInvalid.token,
+    AdminSocketPathInvalid.token,
+    SocketDirsShared.token,
 )
 
 
@@ -340,6 +355,7 @@ class ProxyConfig:
     listener: ListenerConfig = field(default_factory=ListenerConfig)
     bounds: Bounds = field(default_factory=Bounds)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
+    admin_socket_path: str = DEFAULT_ADMIN_SOCKET_PATH
 
 
 def _parse_sections(
@@ -353,17 +369,20 @@ def _parse_sections(
     import-time dependency on them. Each sibling story adds its call and its
     ``ProxyConfig`` field in the same commit.
     """
+    from egress.admin_config import admin_socket_path_from_config
     from egress.listener_config import parse_listener_config
     from egress.sessions_config import sessions_settings_from_config
 
     listener, bounds = parse_listener_config(merged)
     sessions = sessions_settings_from_config(merged)
+    admin_socket_path = admin_socket_path_from_config(merged)
     return ProxyConfig(
         egress=egress,
         overlay_keys=overlay_keys,
         listener=listener,
         bounds=bounds,
         sessions=sessions,
+        admin_socket_path=admin_socket_path,
     )
 
 
@@ -385,9 +404,39 @@ def check_registry_dir(proxy: ProxyConfig) -> None:
             raise RegistryPathInvalid
 
 
+def check_socket_dirs(proxy: ProxyConfig) -> None:
+    """Refuse four egress sockets that are not distinct, or that share a trust dir.
+
+    The proxy, background, registry and admin paths are pairwise distinct, and
+    the registry and admin sockets each live in a directory no other egress
+    socket uses. The registry/proxy clash is reported earlier, by
+    :func:`check_registry_dir`, as ``registry_path_invalid``.
+    """
+    paths = [
+        os.path.normpath(p)
+        for p in (
+            proxy.listener.socket_path,
+            proxy.listener.background_socket_path,
+            proxy.sessions.registry_socket_path,
+            proxy.admin_socket_path,
+        )
+    ]
+    if len(set(paths)) != len(paths):
+        raise SocketDirsShared
+    dirs = [os.path.dirname(p) for p in paths]
+    for guarded in (2, 3):
+        others = [d for i, d in enumerate(dirs) if i != guarded]
+        if dirs[guarded] in others:
+            raise SocketDirsShared
+
+
 # Run in order on the assembled object; each raises an EgressConfigError
-# subclass. The health spec appends its four-socket check after these.
-_CROSS_CHECKS: tuple[Callable[[ProxyConfig], None], ...] = (check_registry_dir,)
+# subclass. ``check_socket_dirs`` is last: the final socket was added by the
+# health spec.
+_CROSS_CHECKS: tuple[Callable[[ProxyConfig], None], ...] = (
+    check_registry_dir,
+    check_socket_dirs,
+)
 
 
 def _read_untyped(path: Path) -> object:

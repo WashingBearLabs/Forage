@@ -616,6 +616,7 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
     proxy = short_socket_dir / "proxy.sock"
     background = short_socket_dir / "background.sock"
     (short_socket_dir / "reg").mkdir()
+    (short_socket_dir / "adm").mkdir()
     overlay.write_text(
         yaml.safe_dump(
             {
@@ -624,6 +625,7 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
                     "background_socket_path": str(background),
                     "registry_socket_path": str(short_socket_dir / "reg" / "r.sock"),
                     "registry_key_file": str(short_socket_dir / "absent.key"),
+                    "admin_socket_path": str(short_socket_dir / "adm" / "a.sock"),
                 }
             }
         )
@@ -641,7 +643,8 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
         line = _wait_readable(proc.stderr, 30).rstrip("\n")
         assert re.fullmatch(
             r"egress_started — hosts=\w+ ports=\d+ private=(on|off) loopback=(on|off)"
-            r" link_local=(on|off) metadata=(on|off) overlay=\d+ session_cap=ok",
+            r" link_local=(on|off) metadata=(on|off) overlay=\d+ session_cap=ok"
+            r" admin=on",
             line,
         )
         for path in (proxy, background):

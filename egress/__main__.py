@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _run(cfg: ProxyConfig) -> int:
     """Build the one resolver and the server, and serve until a signal."""
+    from egress.admin import AdminEndpoint
     from egress.config import SocketPathTooLong
     from egress.metrics import EgressMetrics
     from egress.resolve import Resolver
@@ -65,6 +66,7 @@ async def _run(cfg: ProxyConfig) -> int:
 
     resolver = Resolver()
     wiring = SessionsWiring(cfg)
+    metrics = EgressMetrics()
     server = EgressServer(
         cfg.egress,
         cfg.listener,
@@ -72,10 +74,16 @@ async def _run(cfg: ProxyConfig) -> int:
         authenticator=wiring.authenticator,
         open_upstream=default_open_upstream,
         resolver=resolver,
-        metrics=EgressMetrics(),
+        metrics=metrics,
         overlay_keys=cfg.overlay_keys,
     )
     wiring.mount(server)
+    AdminEndpoint(
+        config=cfg.egress,
+        metrics=metrics,
+        sessions_status=wiring.sessions_status,
+        registry_counters=wiring.registry_counters,
+    ).mount(server, cfg.admin_socket_path)
     try:
         return await server.run_until_signal()
     except (SocketPathOccupiedError, SocketPathTooLong) as exc:

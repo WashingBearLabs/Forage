@@ -98,6 +98,7 @@ egress:
   max_connections_per_session: 64   # clamped to max_connections
   registry_socket_path: /run/forage/egress-registry/registry.sock
   registry_key_file: /run/forage/egress-key/registry.key
+  admin_socket_path: /run/forage/egress-admin/admin.sock
 cache:
   # Bounds for cache values on both backends and total in-memory storage.
   # The reference 1 GiB envelope reserves 512 MiB for the parent and 384 MiB
