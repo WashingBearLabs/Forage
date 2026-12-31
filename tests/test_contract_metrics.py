@@ -92,6 +92,7 @@ _CONFIG_READER_MODULES = (
     "retrieval_app.py",
     "mcp_surface.py",
     "cache.py",
+    "pipeline/config_load.py",
     "pipeline/extraction_limits.py",
     "pipeline/search_providers/brave.py",
     "pipeline/search_providers/searxng.py",
@@ -1385,7 +1386,7 @@ def test_config_registry_covers_every_reader() -> None:
         ("pipeline/search_providers/searxng.py", "searxng_settings_from_config"),
         ("promptguard/classifier.py", "promptguard_threads_from_config"),
         ("promptguard/classifier.py", "promptguard_cuda_batch_size_from_config"),
-        ("retrieval_app.py", "lifespan"),
+        ("pipeline/config_load.py", "policy_domain_entries_max_bytes_from_config"),
         ("retrieval_app.py", "promptguard_threshold_from_config"),
     ):
         assert reader in sweeps[module].bounded_readers, (module, reader)

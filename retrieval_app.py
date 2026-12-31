@@ -20,7 +20,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
 
-import yaml
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -50,8 +49,16 @@ from models import (
 )
 from pipeline import contract
 from pipeline.auth import verify_bearer
-from pipeline.config_bounds import bounded_float, bounded_int
-from pipeline.config_overlay import merge_config_overlay, read_overlay_file
+from pipeline.config_bounds import bounded_float
+from pipeline.config_load import (
+    CONFIG_OVERLAY_ENV_VAR as CONFIG_OVERLAY_ENV_VAR,
+)
+from pipeline.config_load import (
+    KNOWN_CONFIG_KEYS,
+    apply_config_overlay,
+    load_config_file,
+    policy_domain_entries_max_bytes_from_config,
+)
 from pipeline.contract import (
     CONTRACT_VERSION,
     DEGRADED_CACHE_UNAUTHENTICATED,
@@ -150,8 +157,6 @@ from promptguard.classifier import (
 from url_validator import domain_list_bytes, normalize_domain_entries
 
 logger = logging.getLogger(__name__)
-
-_DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES = 65536
 
 # Runtime configuration is 12-factor: every setting arrives as an environment
 # variable at container start (see ``docs/configuration.md``). There is no
@@ -527,70 +532,6 @@ def _resolved_search_key_capabilities(state: State) -> tuple[str, ...]:
     return capabilities if capabilities is not None else ()
 
 
-# Later hardening specs append search_searxng_*,
-# resource-envelope and contiguity keys here alongside their readers and docs.
-KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
-    {
-        "user_agents",
-        "news_domains",
-        "seed_blocklist",
-        "promptguard_threshold",
-        "promptguard_contiguity_windows",
-        "promptguard_contiguity_threshold",
-        "promptguard_threads",
-        "promptguard_cuda_batch_size",
-        "promptguard_fail_closed_floor",
-        "promptguard_threshold_ceiling",
-        "promptguard_wait_seconds",
-        "policy_domain_entries_max_bytes",
-        "search_promptguard_latency_target_ms",
-        "search_first_token_target_ms",
-        "search_brave_timeout_seconds",
-        "search_searxng_timeout_seconds",
-        "search_searxng_query_max_chars",
-        "search_brave_chunk_max_chars",
-        "search_brave_query_max_chars",
-        "extract_route_enabled",
-        "mcp",
-        "mcp.enabled",
-        "mcp.allowed_hosts",
-        "mcp.allowed_origins",
-        "cache",
-        "cache.max_entries",
-        "cache.max_bytes",
-        "cache.max_value_bytes",
-        "extraction",
-        "extraction.max_input_bytes",
-        "extraction.max_pages",
-        "extraction.child_cpu_seconds",
-        "extraction.child_address_space_bytes",
-        "extraction.wall_clock_seconds",
-        "extraction.max_promptguard_chunks",
-        "extraction.extraction_concurrency",
-        "extraction.classification_concurrency",
-        "extraction.admission_queue_depth",
-        "extraction.max_queued_upload_bytes",
-        "retrieve",
-        "retrieve.max_promptguard_chunks",
-        "retrieve.fetch_concurrency",
-        "retrieve.admission_queue_depth",
-        "retrieve.max_queued_fetch_bytes",
-        "retrieve.html_worker_threshold_bytes",
-        "retrieve.fetch_transport",
-        "policy",
-        "policy.trusted_domains",
-        "policy.verified_domains",
-        "policy.routes",
-        "policy.routes.retrieve",
-        "policy.routes.retrieve.enforcement",
-        "policy.routes.search",
-        "policy.routes.search.enforcement",
-        "policy.routes.extract",
-        "policy.routes.extract.enforcement",
-    }
-)
-
-
 def _warn_unknown_config_keys(config: object) -> list[str]:
     """Warn on names only; leave malformed values to the settings readers."""
     if not isinstance(config, dict):
@@ -614,14 +555,11 @@ def _warn_unknown_config_keys(config: object) -> list[str]:
 def _load_config() -> dict[str, Any]:
     """Load sidecar configuration from ``config.yaml``."""
     config_path = Path(__file__).parent / "config.yaml"
-    if config_path.exists():
-        with open(config_path) as f:
-            return yaml.safe_load(f) or {}
-    logger.warning("config.yaml not found at %s", config_path)
-    return {}
-
-
-CONFIG_OVERLAY_ENV_VAR = "FORAGE_CONFIG_OVERLAY"
+    config = load_config_file(config_path)
+    if config is None:
+        logger.warning("config.yaml not found at %s", config_path)
+        return {}
+    return config
 
 
 def _apply_config_overlay(base: dict[str, Any]) -> dict[str, Any]:
@@ -631,14 +569,13 @@ def _apply_config_overlay(base: dict[str, Any]) -> dict[str, Any]:
     half-applies. The one log line names validated dotted keys only: never the
     path, a value or operator text.
     """
-    path = os.environ.get(CONFIG_OVERLAY_ENV_VAR, "").strip()
-    if not path:
-        return base
-    overlay = read_overlay_file(path)
-    merged, set_keys = merge_config_overlay(base, overlay, KNOWN_CONFIG_KEYS)
-    logger.warning(
-        "config_overlay_applied — keys=%s count=%d", ",".join(set_keys), len(set_keys)
-    )
+    merged, set_keys = apply_config_overlay(base, KNOWN_CONFIG_KEYS, os.environ)
+    if merged is not base:
+        logger.warning(
+            "config_overlay_applied — keys=%s count=%d",
+            ",".join(set_keys),
+            len(set_keys),
+        )
     return merged
 
 
@@ -2454,18 +2391,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         "promptguard_threshold_resolved — value=%s",
         app.state.promptguard_threshold_default,
     )
-    try:
-        policy_domain_entries_max_bytes = bounded_int(
-            config,
-            "policy_domain_entries_max_bytes",
-            _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES,
-            minimum=4096,
-            maximum=1048576,
-            error=ValueError,
-        )
-    except ValueError:
+    policy_domain_entries_max_bytes, fell_back = (
+        policy_domain_entries_max_bytes_from_config(config)
+    )
+    if fell_back:
         logger.warning("config_invalid_value — key=policy_domain_entries_max_bytes")
-        policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
     app.state.policy_domain_entries_max_bytes = policy_domain_entries_max_bytes
     route_enabled, route_source = resolve_extract_route(config, os.environ)
     settings = extraction_settings_from_config(config, route_enabled=route_enabled)
@@ -2805,7 +2735,9 @@ app.state.operator_policy = OperatorPolicy(
     threshold_ceiling=app.state.promptguard_threshold_default,
 )
 app.state.promptguard_settings = PromptGuardSettings()
-app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
+app.state.policy_domain_entries_max_bytes = policy_domain_entries_max_bytes_from_config(
+    {}
+)[0]
 app.state.extraction_metrics = ExtractionMetrics()
 app.state.extraction_admission = ExtractionAdmissionController(
     _initial_extraction_settings,
