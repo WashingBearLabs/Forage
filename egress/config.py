@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, cast, get_args
 
-from egress.bounds import Bounds, ListenerConfig
+from egress.bounds import Bounds, ListenerConfig, SessionsConfig
 from egress.hostnames import canonical_host
 from egress.types import (
     ANY_HOST,
@@ -94,6 +94,14 @@ class SocketPathsEqual(EgressConfigError):
     token = "socket_paths_equal"
 
 
+class SessionsInvalid(EgressConfigError):
+    token = "sessions_invalid"
+
+
+class RegistryPathInvalid(EgressConfigError):
+    token = "registry_path_invalid"
+
+
 EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     EgressNotMapping.token,
     EgressUnknownKey.token,
@@ -105,6 +113,8 @@ EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     SocketPathNotAbsolute.token,
     SocketPathTooLong.token,
     SocketPathsEqual.token,
+    SessionsInvalid.token,
+    RegistryPathInvalid.token,
 )
 
 
@@ -329,6 +339,7 @@ class ProxyConfig:
     overlay_keys: tuple[str, ...] | None = None
     listener: ListenerConfig = field(default_factory=ListenerConfig)
     bounds: Bounds = field(default_factory=Bounds)
+    sessions: SessionsConfig = field(default_factory=SessionsConfig)
 
 
 def _parse_sections(
@@ -343,16 +354,40 @@ def _parse_sections(
     ``ProxyConfig`` field in the same commit.
     """
     from egress.listener_config import parse_listener_config
+    from egress.sessions_config import sessions_settings_from_config
 
     listener, bounds = parse_listener_config(merged)
+    sessions = sessions_settings_from_config(merged)
     return ProxyConfig(
-        egress=egress, overlay_keys=overlay_keys, listener=listener, bounds=bounds
+        egress=egress,
+        overlay_keys=overlay_keys,
+        listener=listener,
+        bounds=bounds,
+        sessions=sessions,
     )
 
 
+def check_registry_dir(proxy: ProxyConfig) -> None:
+    """Refuse a registry socket that shares a directory with a client socket.
+
+    The registry directory is a different trust boundary from the proxy's: a
+    client that may reach the proxy socket must not be able to reach (or, by
+    directory permissions, replace) the registry socket.
+    """
+    registry = os.path.normpath(proxy.sessions.registry_socket_path)
+    registry_dir = os.path.dirname(registry)
+    for other in (
+        proxy.listener.socket_path,
+        proxy.listener.background_socket_path,
+    ):
+        other = os.path.normpath(other)
+        if registry == other or registry_dir == os.path.dirname(other):
+            raise RegistryPathInvalid
+
+
 # Run in order on the assembled object; each raises an EgressConfigError
-# subclass. Socket-placement checks are appended by the sessions and health specs.
-_CROSS_CHECKS: tuple[Callable[[ProxyConfig], None], ...] = ()
+# subclass. The health spec appends its four-socket check after these.
+_CROSS_CHECKS: tuple[Callable[[ProxyConfig], None], ...] = (check_registry_dir,)
 
 
 def _read_untyped(path: Path) -> object:

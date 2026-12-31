@@ -1491,6 +1491,11 @@ refuses every destination and reports why. Any other malformed value (a bound ou
 | `max_tunnel_bytes` | `67108864` | integer bytes, 1048576–4294967296 | Byte cap per direction of one tunnel. |
 | `max_connections` | `256` | integer, 1–4096 | Authenticated connections served at once. |
 | `max_pending` | `64` | integer, 1–1024 | Connections awaiting authentication, plus background ones. |
+| `max_sessions` | `64` | integer, 1–1024 | Most live sessions the proxy holds. Closed sessions are remembered (4 × this many) so a stale credential is told apart from a never-issued one. |
+| `max_lease_seconds` | `900` | integer seconds, 60–3600 | Longest lease one `register` or `renew` may ask for. The shortest is fixed at 30. |
+| `max_connections_per_session` | `64` | integer, 1–4096 | Most connections one session may hold. Above `max_connections` it is clamped to it, not refused; `egress_started` then reports `session_cap=clamped`. |
+| `registry_socket_path` | `/run/forage/egress-registry/registry.sock` | absolute path; not equal to, and not in the directory of, `socket_path` or `background_socket_path` | The unix socket sessions are registered on. |
+| `registry_key_file` | `/run/forage/egress-key/registry.key` | absolute path | The file holding the registry's HMAC key. |
 
 ### The `policy:` block
 
