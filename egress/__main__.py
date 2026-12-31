@@ -66,6 +66,17 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     status_parser.add_argument("--socket", default=None)
+    keygen_parser = commands.add_parser(
+        "keygen",
+        usage=USAGE,
+        help="create or rotate the registry key file",
+        allow_abbrev=False,
+    )
+    keygen_parser.add_argument("--out", required=True)
+    keygen_parser.add_argument("--owner-only", action="store_true")
+    modes = keygen_parser.add_mutually_exclusive_group()
+    modes.add_argument("--if-missing", action="store_true")
+    modes.add_argument("--rotate", action="store_true")
     return parser
 
 
@@ -185,6 +196,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "status":
         return status(args.socket)
+    if args.command == "keygen":
+        from egress.keygen import keygen
+
+        return keygen(
+            args.out,
+            owner_only=args.owner_only,
+            if_missing=args.if_missing,
+            rotate=args.rotate,
+        )
     return serve()
 
 
