@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Final, Literal
+from ipaddress import IPv4Address, IPv6Address
+from typing import Final, Literal, get_args
 
 DegradedReason = Literal["allowlist_invalid", "ports_invalid"]
 HostsLabel = Literal["any", "listed", "invalid"]
@@ -22,6 +23,25 @@ AddressClass = Literal[
     "private",
     "public",
 ]
+RefuseReason = Literal[
+    "allowlist_invalid",
+    "ports_invalid",
+    "bad_port",
+    "bad_host",
+    "denied_host",
+    "not_allowlisted",
+    "dns_timeout",
+    "dns_failure",
+    "address_metadata",
+    "address_unspecified",
+    "address_multicast",
+    "address_reserved",
+    "address_loopback",
+    "address_link_local",
+    "address_private",
+    "internal_error",
+]
+REFUSE_REASONS: Final[frozenset[RefuseReason]] = frozenset(get_args(RefuseReason))
 
 
 class AnyHost(Enum):
@@ -85,3 +105,32 @@ class EgressConfig:
         if isinstance(self.hosts, AnyHost):
             return "any"
         return "listed"
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedAddress:
+    """One answer from the resolver."""
+
+    ip: IPv4Address | IPv6Address
+    scope_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class Pinned:
+    """The one address to dial. It has no host, so the dial cannot resolve."""
+
+    ip: IPv4Address | IPv6Address
+    port: int
+    scope_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class Refused:
+    """A closed refusal. It carries no host.
+
+    ``exc_type`` is the exception's class name, set only with
+    ``internal_error``; never its message.
+    """
+
+    reason: RefuseReason
+    exc_type: str | None = None
