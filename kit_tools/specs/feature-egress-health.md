@@ -233,21 +233,21 @@ against no server; delivers the healthcheck spec 5 wires into compose.
   fast: the healthcheck runs every interval.
 
 **Acceptance Criteria:**
-- [ ] Healthy proxy → exit 0 and the document on stdout; degraded proxy → exit 0 and `"degraded"` in
+- [x] Healthy proxy → exit 0 and the document on stdout; degraded proxy → exit 0 and `"degraded"` in
       the document
-- [ ] No socket, a refused connection, a timeout, a non-JSON answer and a JSON answer that fails
+- [x] No socket, a refused connection, a timeout, a non-JSON answer and a JSON answer that fails
       `StatusView` → exit 1 with exactly one fixed stderr line and no traceback
-- [ ] With an invalid `FORAGE_CONFIG_OVERLAY` and no `--socket`, the command still tries the shipped
+- [x] With an invalid `FORAGE_CONFIG_OVERLAY` and no `--socket`, the command still tries the shipped
       default path (in-process test with the default constant monkeypatched to a `short_socket_dir`
       path)
-- [ ] Run in a subprocess, the subcommand leaves neither `retrieval_app` nor `torch` in `sys.modules`
+- [x] Run in a subprocess, the subcommand leaves neither `retrieval_app` nor `torch` in `sys.modules`
       (checked by a `-c` wrapper that runs `main()` then prints `sys.modules` keys)
-- [ ] Against a live in-process server the subprocess completes in under 3 s (a generous ceiling for
+- [x] Against a live in-process server the subprocess completes in under 3 s (a generous ceiling for
       loaded CI runners, not a performance target)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
