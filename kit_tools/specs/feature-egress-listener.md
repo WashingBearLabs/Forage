@@ -261,23 +261,23 @@ entry point.
   import test to cover `python -m egress serve --help`.
 
 **Acceptance Criteria:**
-- [ ] Each bound is accepted at its floor and ceiling and refused one unit below the floor and one unit
+- [x] Each bound is accepted at its floor and ceiling and refused one unit below the floor and one unit
       above the ceiling with `bounds_out_of_range`; omitted bounds take the table defaults; `True` for an
       int bound is refused
-- [ ] A `FORAGE_CONFIG_OVERLAY` that sets only `egress.idle_timeout` leaves every other bound at its
+- [x] A `FORAGE_CONFIG_OVERLAY` that sets only `egress.idle_timeout` leaves every other bound at its
       shipped value (flat-key merge)
-- [ ] A relative socket path, a path of 104 encoded bytes and two equal paths each refuse boot with
+- [x] A relative socket path, a path of 104 encoded bytes and two equal paths each refuse boot with
       their token, exit code 2 and one `egress_refused_boot` line that does not contain the path
-- [ ] `python -m egress serve --bogus <sentinel>` prints the fixed usage line, exits non-zero and never
+- [x] `python -m egress serve --bogus <sentinel>` prints the fixed usage line, exits non-zero and never
       prints the sentinel
-- [ ] A subprocess test shows that `python -m egress serve --help` imports none of `retrieval_app`,
+- [x] A subprocess test shows that `python -m egress serve --help` imports none of `retrieval_app`,
       `torch`, `transformers` or `mcp`
-- [ ] `tests/test_contract_metrics.py` passes with every new key in `KNOWN_CONFIG_KEYS`, documented,
+- [x] `tests/test_contract_metrics.py` passes with every new key in `KNOWN_CONFIG_KEYS`, documented,
       classified and shipped
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
