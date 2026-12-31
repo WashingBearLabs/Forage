@@ -343,29 +343,29 @@ refusal.
   line); an EOF mid-head is `bad_request`.
 
 **Acceptance Criteria:**
-- [ ] Request line 8192 / 8193 bytes, header block 32768 / 32769 bytes and header lines 100 / 101 are
+- [x] Request line 8192 / 8193 bytes, header block 32768 / 32769 bytes and header lines 100 / 101 are
       accepted at the limit and refused one over with 414 / 431 / 431 and `request_too_large`
-- [ ] With `max_request_line` and `max_header_bytes` at their 65536 / 262144 ceilings, a request line
+- [x] With `max_request_line` and `max_header_bytes` at their 65536 / 262144 ceilings, a request line
       of 65536 bytes is accepted and one of 65540 bytes is refused 414 (no `LimitOverrunError` escapes)
-- [ ] A client that trickles one header byte per second is cut off at `header_timeout` with 408
+- [x] A client that trickles one header byte per second is cut off at `header_timeout` with 408
       `header_timeout` (test uses `header_timeout=1`)
-- [ ] `https://` absolute form → 400 `use_connect`; origin form, a CONNECT without a port, userinfo, a
+- [x] `https://` absolute form → 400 `use_connect`; origin form, a CONNECT without a port, userinfo, a
       duplicate `Proxy-Authorization`, NUL, obs-fold, a header name with `/` or a control byte, a zone
       id, a percent-encoded authority and `Connection: Content-Length` → 400 `bad_request`
-- [ ] A request line or header line ending in a bare LF, and a header value containing `\x01`,
+- [x] A request line or header line ending in a bare LF, and a header value containing `\x01`,
       `\x1b` or `\x7f`, → 400 `bad_request`; a value containing HTAB or a `0x80`+ byte is accepted
-- [ ] `Content-Length: 1_0`, `Content-Length: ١٠`, `Content-Length: +5`, a 20-digit value, and a CONNECT
+- [x] `Content-Length: 1_0`, `Content-Length: ١٠`, `Content-Length: +5`, a 20-digit value, and a CONNECT
       port of `000443` (six digits) or `4_43` → 400 `bad_request`
-- [ ] CL+TE, duplicate CL, `Content-Length: 1,1`, a non-numeric CL, `Transfer-Encoding: gzip, chunked`
+- [x] CL+TE, duplicate CL, `Content-Length: 1,1`, a non-numeric CL, `Transfer-Encoding: gzip, chunked`
       and a CONNECT with a body header → 400 `bad_request`; a valid CL and a valid `chunked` are
       classified `Length(n)` / `Chunked`
-- [ ] The parser output carries the raw host unchanged except for bracket removal (`127.1` stays
+- [x] The parser output carries the raw host unchanged except for bracket removal (`127.1` stays
       `127.1`; `[::1]:443` yields `::1`)
-- [ ] An immediate EOF yields `NoRequest`; an EOF after a partial request line yields `bad_request`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] An immediate EOF yields `NoRequest`; an EOF after a partial request line yields `bad_request`
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
