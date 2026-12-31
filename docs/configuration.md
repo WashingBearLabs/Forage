@@ -1465,7 +1465,7 @@ operator page: enabling, the allowlist, the token and client setup.
 What the egress proxy may reach. The proxy is a separate process; the API itself does not read
 this block. Every key is a direct scalar or list leaf, so an overlay changes one at a time. A
 missing, empty or unparsable `allowed_hosts` or `allowed_ports` does not stop the proxy: it boots,
-refuses every destination and reports why. Any other malformed value, an unknown key under
+refuses every destination and reports why. Any other malformed value (a bound outside its range, a socket path that is relative, too long or equal to the other), an unknown key under
 `egress:`, or a bad `seed_blocklist` entry stops the proxy from booting.
 
 | Key | Default | Allowed range | Purpose |
@@ -1478,6 +1478,19 @@ refuses every destination and reports why. Any other malformed value, an unknown
 | `allow_metadata` | `false` | boolean | Permits the fixed cloud-metadata addresses and names. |
 | `denied_hosts` | `[]` | list of names, IP literals and `.suffix` entries | Refused in addition to the top-level `seed_blocklist`. An entry covers its subdomains; a single-label entry matches only that name. |
 | `dns_timeout_seconds` | `5` | number, 0.5–30 | Time allowed for one name lookup, queueing included. |
+| `socket_path` | `/run/forage/egress/proxy.sock` | absolute path, under 104 encoded bytes, different from `background_socket_path` | The unix socket clients reach the proxy on. |
+| `background_socket_path` | `/run/forage/egress/background.sock` | absolute path, under 104 encoded bytes, different from `socket_path` | The unix socket for background traffic, refused with `background`. |
+| `max_request_line` | `8192` | integer bytes, 1024–65536 | Longest request line read before `request_too_large`. |
+| `max_header_bytes` | `32768` | integer bytes, 4096–262144 | Largest request head, and trailer block, read. |
+| `max_header_lines` | `100` | integer, 16–1000 | Most header lines in one request head. |
+| `header_timeout` | `10` | integer seconds, 1–60 | Time allowed to read a whole request head. |
+| `first_byte_timeout` | `10` | integer seconds, 1–60 | Time allowed to see the first TLS record of a `CONNECT` tunnel. |
+| `connect_timeout` | `10` | integer seconds, 1–60 | Time allowed to open the upstream connection. |
+| `idle_timeout` | `60` | integer seconds, 5–3600 | Time a tunnel may carry no byte in either direction. |
+| `max_lifetime` | `600` | integer seconds, 10–86400 | Longest a tunnel may live. |
+| `max_tunnel_bytes` | `67108864` | integer bytes, 1048576–4294967296 | Byte cap per direction of one tunnel. |
+| `max_connections` | `256` | integer, 1–4096 | Authenticated connections served at once. |
+| `max_pending` | `64` | integer, 1–1024 | Connections awaiting authentication, plus background ones. |
 
 ### The `policy:` block
 

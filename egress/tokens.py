@@ -41,12 +41,9 @@ REFUSAL_TOKENS: Final[tuple[str, ...]] = (
 
 OUTCOME_KEYS: Final[tuple[str, ...]] = ("client_gone", "upstream_gone")
 
+# The four listener config tokens are in PROXY_CONFIG_TOKENS already (US-002).
 BOOT_TOKENS: Final[tuple[str, ...]] = (
     "socket_path_occupied",
-    "socket_path_not_absolute",
-    "socket_path_too_long",
-    "socket_paths_equal",
-    "bounds_out_of_range",
     *PROXY_CONFIG_TOKENS,
 )
 

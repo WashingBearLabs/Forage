@@ -77,6 +77,22 @@ egress:
   allow_metadata: false     # the fixed cloud-metadata addresses and names
   denied_hosts: []
   dns_timeout_seconds: 5
+  # The listener: two unix sockets (each under 104 encoded bytes, and different)
+  # and its resource bounds. Each bound has a floor and a ceiling; see
+  # docs/configuration.md.
+  socket_path: /run/forage/egress/proxy.sock
+  background_socket_path: /run/forage/egress/background.sock
+  max_request_line: 8192
+  max_header_bytes: 32768
+  max_header_lines: 100
+  header_timeout: 10
+  first_byte_timeout: 10
+  connect_timeout: 10
+  idle_timeout: 60
+  max_lifetime: 600
+  max_tunnel_bytes: 67108864
+  max_connections: 256
+  max_pending: 64
 cache:
   # Bounds for cache values on both backends and total in-memory storage.
   # The reference 1 GiB envelope reserves 512 MiB for the parent and 384 MiB

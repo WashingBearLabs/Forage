@@ -1,0 +1,79 @@
+"""``python -m egress``: the proxy's command line.
+
+Argument errors print a fixed usage line and never echo the argument (the same
+rule as ``mcp_relay``). This module imports nothing heavy: not the API, not
+torch or transformers, not the MCP SDK.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from typing import NoReturn
+
+from egress.config import EgressConfigError, ProxyConfig, load_proxy_config
+from egress.logs import configure_logging
+
+USAGE = "usage: python -m egress serve"
+MSG_BAD_ARGUMENTS = "egress: invalid arguments"
+EXIT_USAGE = 2
+EXIT_BOOT_REFUSED = 2
+
+_log = logging.getLogger("egress")
+
+
+class _EgressArgumentParser(argparse.ArgumentParser):
+    """An argparse parser whose errors never echo the offending argument."""
+
+    def error(self, message: str) -> NoReturn:
+        print(USAGE, file=sys.stderr)
+        print(MSG_BAD_ARGUMENTS, file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _EgressArgumentParser(
+        prog="python -m egress",
+        usage=USAGE,
+        description="Forage's egress proxy.",
+        allow_abbrev=False,
+    )
+    commands = parser.add_subparsers(
+        dest="command",
+        required=True,
+        parser_class=_EgressArgumentParser,
+    )
+    commands.add_parser(
+        "serve",
+        usage=USAGE,
+        help="run the proxy",
+        allow_abbrev=False,
+    )
+    return parser
+
+
+def _serve(cfg: ProxyConfig) -> int:
+    """Run the proxy on ``cfg``. The listener itself arrives with the server shell."""
+    del cfg
+    return 0
+
+
+def serve() -> int:
+    """Load the effective configuration once, then serve on it."""
+    configure_logging()
+    try:
+        cfg = load_proxy_config()
+    except EgressConfigError as exc:
+        _log.error("egress_refused_boot reason=%s", exc)
+        return EXIT_BOOT_REFUSED
+    return _serve(cfg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    build_parser().parse_args(argv)
+    return serve()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, cast, get_args
 
+from egress.bounds import Bounds, ListenerConfig
 from egress.hostnames import canonical_host
 from egress.types import (
     ANY_HOST,
@@ -77,6 +78,22 @@ class SeedBlocklistInvalid(EgressConfigError):
     token = "seed_blocklist_invalid"
 
 
+class BoundsOutOfRange(EgressConfigError):
+    token = "bounds_out_of_range"
+
+
+class SocketPathNotAbsolute(EgressConfigError):
+    token = "socket_path_not_absolute"
+
+
+class SocketPathTooLong(EgressConfigError):
+    token = "socket_path_too_long"
+
+
+class SocketPathsEqual(EgressConfigError):
+    token = "socket_paths_equal"
+
+
 EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     EgressNotMapping.token,
     EgressUnknownKey.token,
@@ -84,6 +101,10 @@ EGRESS_CONFIG_TOKENS: tuple[str, ...] = (
     EgressTimeoutOutOfRange.token,
     EgressDeniedHostInvalid.token,
     SeedBlocklistInvalid.token,
+    BoundsOutOfRange.token,
+    SocketPathNotAbsolute.token,
+    SocketPathTooLong.token,
+    SocketPathsEqual.token,
 )
 
 
@@ -306,6 +327,8 @@ class ProxyConfig:
 
     egress: EgressConfig
     overlay_keys: tuple[str, ...] | None = None
+    listener: ListenerConfig = field(default_factory=ListenerConfig)
+    bounds: Bounds = field(default_factory=Bounds)
 
 
 def _parse_sections(
@@ -319,8 +342,12 @@ def _parse_sections(
     import-time dependency on them. Each sibling story adds its call and its
     ``ProxyConfig`` field in the same commit.
     """
-    del merged
-    return ProxyConfig(egress=egress, overlay_keys=overlay_keys)
+    from egress.listener_config import parse_listener_config
+
+    listener, bounds = parse_listener_config(merged)
+    return ProxyConfig(
+        egress=egress, overlay_keys=overlay_keys, listener=listener, bounds=bounds
+    )
 
 
 # Run in order on the assembled object; each raises an EgressConfigError
