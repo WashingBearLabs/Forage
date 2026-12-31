@@ -159,53 +159,53 @@ read.
   - This document is an **internal interface** (ruling (r)), not part of the contract.
 
 **Acceptance Criteria:**
-- [ ] `GET /status` on the admin socket returns a body that parses as both `StatusDocument` and
+- [x] `GET /status` on the admin socket returns a body that parses as both `StatusDocument` and
       `StatusView`, with every key present and zeroed counters at start
-- [ ] The key sets of `connections`, `outcomes`, `refusals` and `registry` equal `CONNECTION_KINDS`,
+- [x] The key sets of `connections`, `outcomes`, `refusals` and `registry` equal `CONNECTION_KINDS`,
       `OUTCOME_KEYS`, `REFUSAL_TOKENS` and `REGISTRY_COUNTER_KEYS` (parity test importing the tuples,
       not a literal list)
-- [ ] `StatusView` accepts a document with an extra counter key, an extra top-level key and an extra
+- [x] `StatusView` accepts a document with an extra counter key, an extra top-level key and an extra
       key inside `sessions`; it rejects a missing top-level key, a non-int counter value and
       `schema_version: 2`
-- [ ] `StatusDocument.model_validate` rejects a `refusals` map with one key added or one removed
-- [ ] `python -m egress serve` (through `tests/egress_helpers.make_server` plus this story's
+- [x] `StatusDocument.model_validate` rejects a `refusals` map with one key added or one removed
+- [x] `python -m egress serve` (through `tests/egress_helpers.make_server` plus this story's
       `add_listener` wiring) starts the admin listener; SIGTERM with one admin
       connection held mid-head still exits within spec 2's 5 s budget and unlinks `admin.sock`
-- [ ] `GET /status` sent to the proxy socket or the background socket gets spec 2's normal refusal there
+- [x] `GET /status` sent to the proxy socket or the background socket gets spec 2's normal refusal there
       and never the document
-- [ ] Shipped config → `healthy`, `[]`; invalid `allowed_hosts` → `degraded` with `allowlist_invalid`;
+- [x] Shipped config → `healthy`, `[]`; invalid `allowed_hosts` → `degraded` with `allowlist_invalid`;
       invalid ports → `ports_invalid`; no registry key → `registry_unavailable`; a `SessionsStatus`
       stub with `reaper_age_s = 11` → `reaper_stalled`; a stub with `clock_regressed = True` →
       `registry_clock_regressed`; all five at once → all five, sorted, equal to
       `list(PROXY_DEGRADED_REASONS)`
-- [ ] After one allowed and one refused request through the proxy socket, the matching
+- [x] After one allowed and one refused request through the proxy socket, the matching
       `connections`/`refusals` counters and `bytes` moved
-- [ ] No host name, session id, secret or path appears in the document (sentinel values used in config
+- [x] No host name, session id, secret or path appears in the document (sentinel values used in config
       and traffic, then searched for in the body)
-- [ ] `POST /status` and `GET /other` → `404` with an empty body; a head over 4 KiB → `431` with an
+- [x] `POST /status` and `GET /other` → `404` with an empty body; a head over 4 KiB → `431` with an
       empty body, connection closed
-- [ ] A head not completed within 2 s (injectable timeout, tested at a short value) → connection closed
+- [x] A head not completed within 2 s (injectable timeout, tested at a short value) → connection closed
       with no bytes written
-- [ ] With 16 admin connections held open, a 17th is closed immediately and a CONNECT through the proxy
+- [x] With 16 admin connections held open, a 17th is closed immediately and a CONNECT through the proxy
       socket still succeeds
-- [ ] After start, `stat(admin.sock).st_mode & 0o777 == 0o660`
-- [ ] `admin_socket_path` relative, empty or containing `\n` → `AdminSocketPathInvalid`; 104 encoded
+- [x] After start, `stat(admin.sock).st_mode & 0o777 == 0o660`
+- [x] `admin_socket_path` relative, empty or containing `\n` → `AdminSocketPathInvalid`; 104 encoded
       bytes → `SocketPathTooLong` (`socket_path_too_long`); equal to the registry path, or in the
       proxy's, background's or registry's directory → `SocketDirsShared` (`socket_dirs_shared`), raised
       from `load_proxy_config()`; each refuses boot with exit 2, and neither message nor any log record
       contains the path
-- [ ] `admin_refuse` is in `LOG_FORMATS` with every reason drawn from `egress.admin.ADMIN_REFUSE_REASONS`
+- [x] `admin_refuse` is in `LOG_FORMATS` with every reason drawn from `egress.admin.ADMIN_REFUSE_REASONS`
       (none of which is in `REFUSAL_TOKENS`); `egress_started` carries `admin=on`; spec 2's all-loggers
       closed-vocabulary test passes with admin traffic included
-- [ ] `egress.admin_socket_path` is in `KNOWN_CONFIG_KEYS`, classified, documented, and shipped in
+- [x] `egress.admin_socket_path` is in `KNOWN_CONFIG_KEYS`, classified, documented, and shipped in
       `config.yaml` at the code default; the config-key guards in `tests/test_contract_metrics.py` pass
-- [ ] A subprocess importing `egress.status` has none of `retrieval_app`, `torch`, `egress.server` (or
+- [x] A subprocess importing `egress.status` has none of `retrieval_app`, `torch`, `egress.server` (or
       spec 2's listener module), `egress.registry` in `sys.modules`
-- [ ] Socket paths in tests use the `short_socket_dir` fixture (`tests/conftest.py`, spec 2 US-004)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Socket paths in tests use the `short_socket_dir` fixture (`tests/conftest.py`, spec 2 US-004)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
