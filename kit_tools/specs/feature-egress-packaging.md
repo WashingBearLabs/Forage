@@ -100,17 +100,17 @@ bindable socket directories for every later story.
   volume created by an earlier image keeps its old ownership, and the fix is `docker volume rm`.
 
 **Acceptance Criteria:**
-- [ ] `tests/test_dockerfile.py` asserts the three `groupadd -g` lines with gids 3001/3002/3003 and the
+- [x] `tests/test_dockerfile.py` asserts the three `groupadd -g` lines with gids 3001/3002/3003 and the
       four `install -d` lines with the owner, gid and mode in the table above
-- [ ] `test_the_build_takes_no_arguments_at_all` still passes (no `ARG` added) and
+- [x] `test_the_build_takes_no_arguments_at_all` still passes (no `ARG` added) and
       `docker-entrypoint.sh` is unchanged
-- [ ] The gid table appears once, in the Dockerfile comment, and every other gid reference in this
+- [x] The gid table appears once, in the Dockerfile comment, and every other gid reference in this
       spec's files (`compose/egress.yml`, `scripts/egress_conformance/compose.yml`) is checked against
       it by a test that reads the Dockerfile
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
