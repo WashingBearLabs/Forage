@@ -259,6 +259,18 @@ jobs:
           docker compose -f compose/full.yml -f compose/egress.yml --profile egress config -q
           echo "The egress overlay merges onto both fragments."
 
+      - name: Validate the egress conformance topology
+        # The conformance compose extends the shipped overlay, and `extends:`
+        # merges what it inherits (the `egress` profile, the network and volume
+        # lists). `config -q` alone passes on an empty project, so the rendered
+        # JSON is also checked. pipefail makes a failing `config` fail the step.
+        env:
+          FORAGE_EGRESS_IMAGE: forage:lint-placeholder
+        run: |
+          set -euo pipefail
+          docker compose -f scripts/egress_conformance/compose.yml --profile standin config -q
+          docker compose -f scripts/egress_conformance/compose.yml --profile standin config --format json | python3 -E -s -m scripts.egress_conformance.check_topology
+
   typecheck:
     name: typecheck
     runs-on: ubuntu-latest

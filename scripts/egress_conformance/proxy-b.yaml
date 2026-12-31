@@ -1,0 +1,9 @@
+# Operator overlay for conformance proxy B (the invalid-allowlist one).
+#
+# An empty `allowed_hosts` is classified Invalid, not a parse failure: the proxy
+# still boots and serves, refuses every connection with `allowlist_invalid` and
+# reports itself `degraded` on its admin socket. That is the state the
+# `allowlist-invalid` case observes. A value the loader rejects outright would
+# refuse boot instead, and there would be nothing to observe.
+egress:
+  allowed_hosts: []

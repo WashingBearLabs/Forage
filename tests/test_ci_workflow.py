@@ -779,6 +779,16 @@ def _compose_egress_step(jobs: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+_COMPOSE_CONFORMANCE_STEP = "Validate the egress conformance topology"
+
+
+def _compose_step_named(jobs: dict[str, Any], name: str) -> dict[str, Any]:
+    for step in _steps(jobs, _COMPOSE_VALIDATE_JOB):
+        if step.get("name") == name:
+            return step
+    raise AssertionError(f"No step in {_COMPOSE_VALIDATE_JOB!r} named {name!r}")
+
+
 def _compose_envelope_step(jobs: dict[str, Any]) -> dict[str, Any]:
     name = "Validate the compose fragments with the resource envelope set"
     for step in _steps(jobs, _COMPOSE_VALIDATE_JOB):
@@ -860,6 +870,26 @@ class TestComposeFragmentValidation:
                 "Without `--profile egress`, `config` renders the overlay's "
                 "profiled services as absent and passes on nothing"
             )
+        assert "set -euo pipefail" in script
+        assert step.get("continue-on-error") is not True
+        assert step.get("if") is None
+
+    def test_a_step_validates_the_conformance_topology(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _compose_step_named(jobs, _COMPOSE_CONFORMANCE_STEP)
+        assert step["env"] == {"FORAGE_EGRESS_IMAGE": "forage:lint-placeholder"}
+        script = str(step.get("run", ""))
+        compose = "docker compose -f scripts/egress_conformance/compose.yml"
+        assert f"{compose} --profile standin config -q" in script
+        rendered = f"{compose} --profile standin config --format json | "
+        assert (
+            f"{rendered}python3 -E -s -m scripts.egress_conformance.check_topology"
+            in script
+        ), (
+            "`config -q` passes on an empty project (extends: copies the "
+            "`egress` profile), so the merged JSON must be checked too"
+        )
         assert "set -euo pipefail" in script
         assert step.get("continue-on-error") is not True
         assert step.get("if") is None

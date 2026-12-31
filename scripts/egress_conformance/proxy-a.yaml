@@ -1,0 +1,5 @@
+# Operator overlay for conformance proxy A (the healthy one): the shipped
+# defaults plus one operator denylist entry, so `denied-operator` has a host to
+# be refused for. Delivered through FORAGE_CONFIG_OVERLAY (compose.yml).
+egress:
+  denied_hosts: ["denied.test"]
