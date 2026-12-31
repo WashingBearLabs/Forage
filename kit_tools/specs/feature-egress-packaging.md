@@ -787,16 +787,16 @@ delivers the release gate.
   it in its docs; this story only notes it in `CI_CD.md`.
 
 **Acceptance Criteria:**
-- [ ] `publish` needs `egress-conformance`, and `_PUBLISH_GATES` includes it;
+- [x] `publish` needs `egress-conformance`, and `_PUBLISH_GATES` includes it;
       `test_publish_needs_every_gate` passes
-- [ ] The docstrings naming the required set are updated, and no new text states a gate count as a
+- [x] The docstrings naming the required set are updated, and no new text states a gate count as a
       number word (grep in the test, scoped to the files this story touches)
-- [ ] `kit_tools/docs/CI_CD.md` lists the job as a `publish` gate and names the owner action to make
+- [x] `kit_tools/docs/CI_CD.md` lists the job as a `publish` gate and names the owner action to make
       it a required check
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ## Edge Cases
 
