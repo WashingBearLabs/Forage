@@ -210,12 +210,6 @@ def test_boot_refusal_is_one_line_exit_two(
     assert SENTINEL not in result.stdout + result.stderr
 
 
-def test_serve_with_the_shipped_config_boots_clean() -> None:
-    result = _cli("serve")
-    assert result.returncode == 0
-    assert result.stderr == ""
-
-
 def test_serve_help_imports_nothing_heavy() -> None:
     code = (
         "import sys\n"

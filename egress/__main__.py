@@ -8,6 +8,7 @@ torch or transformers, not the MCP SDK.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import sys
 from typing import NoReturn
@@ -53,10 +54,41 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def _run(cfg: ProxyConfig) -> int:
+    """Build the one resolver and the server, and serve until a signal."""
+    from egress.auth import NoSessionAuthenticator
+    from egress.config import SocketPathTooLong
+    from egress.metrics import EgressMetrics
+    from egress.resolve import Resolver
+    from egress.server import EgressServer, default_open_upstream
+    from egress.sockets import SocketPathOccupiedError
+
+    resolver = Resolver()
+    server = EgressServer(
+        cfg.egress,
+        cfg.listener,
+        cfg.bounds,
+        authenticator=NoSessionAuthenticator(),
+        open_upstream=default_open_upstream,
+        resolver=resolver,
+        metrics=EgressMetrics(),
+        overlay_keys=cfg.overlay_keys,
+    )
+    try:
+        return await server.run_until_signal()
+    except (SocketPathOccupiedError, SocketPathTooLong) as exc:
+        _log.error("egress_refused_boot reason=%s", exc)
+        return EXIT_BOOT_REFUSED
+    except OSError as exc:
+        _log.error("internal_error type=%s", type(exc).__name__)
+        return 1
+    finally:
+        resolver.close()
+
+
 def _serve(cfg: ProxyConfig) -> int:
-    """Run the proxy on ``cfg``. The listener itself arrives with the server shell."""
-    del cfg
-    return 0
+    """Run the proxy on ``cfg`` until SIGTERM or SIGINT."""
+    return asyncio.run(_run(cfg))
 
 
 def serve() -> int:
