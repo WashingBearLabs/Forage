@@ -585,11 +585,11 @@ whole-file reversal control; delivers the rotation record.
 - Doc-only story: no code changes.
 
 **Acceptance Criteria:**
-- [ ] `docs/bootstrap-notes.md` has a heading for this rotation with before/after values, the moved
+- [x] `docs/bootstrap-notes.md` has a heading for this rotation with before/after values, the moved
       source, the reversal control under the three configs, and the cuda value
-- [ ] The GOTCHAS summary table has the row, and CLAUDE.md's rotation count reads "eighty-eight"
-- [ ] The record says sanitization behaviour did not change and that it was not replayed to Poppy
-- [ ] Full test suite passes (`uv run pytest`)
+- [x] The GOTCHAS summary table has the row, and CLAUDE.md's rotation count reads "eighty-eight"
+- [x] The record says sanitization behaviour did not change and that it was not replayed to Poppy
+- [x] Full test suite passes (`uv run pytest`)
 
 ## Edge Cases
 
