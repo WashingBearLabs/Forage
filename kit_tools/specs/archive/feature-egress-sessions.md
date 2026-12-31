@@ -1,6 +1,6 @@
 ---
 feature: egress-sessions
-status: active
+status: completed
 session_ready: true
 depends_on: [egress-listener]
 vision_ref: "T4.3 — Egress proxy: per-session identity over an authenticated registration channel (DECISIONS 2026-12-24 Q3)"
@@ -10,7 +10,8 @@ epic: forage-egress-proxy
 epic_seq: 3
 epic_final: false
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Feature Spec: Egress Sessions — Registration Channel and Per-Session Credentials
