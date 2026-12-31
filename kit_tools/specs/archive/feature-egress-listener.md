@@ -1,6 +1,6 @@
 ---
 feature: egress-listener
-status: active
+status: completed
 session_ready: true
 depends_on: [egress-policy]
 vision_ref: "T4.3 — Egress proxy: the forward proxy listener (CONNECT and plain HTTP), bounds, closed log vocabulary"
@@ -10,7 +10,8 @@ epic: forage-egress-proxy
 epic_seq: 2
 epic_final: false
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Feature Spec: Egress Listener — the Forward Proxy Process
