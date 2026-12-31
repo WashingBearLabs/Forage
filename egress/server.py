@@ -133,6 +133,8 @@ class _Conn:
     role: Role
     response_sent: bool = False
     ctx: SessionContext | None = None
+    pending_held: bool = False
+    open_held: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +169,10 @@ class EgressServer:
         self._resolver = resolver
         self._metrics = metrics
         self._overlay_keys = overlay_keys
+        # Two caps, never queued: unauthenticated slots (and background
+        # connections), then authenticated connections.
+        self._pending = asyncio.Semaphore(bounds.max_pending)
+        self._open = asyncio.Semaphore(bounds.max_connections)
         self._specs: list[_ListenerSpec] = [
             _ListenerSpec(
                 Path(listener_config.socket_path), "proxy", None, 0o660, None
@@ -370,6 +376,14 @@ class EgressServer:
         conn: _Conn,
         spec: _ListenerSpec,
     ) -> None:
+        if spec.role in ("proxy", "background"):
+            if self._pending.locked():
+                # Refused without reading the head: no slot, no queue.
+                await self._refuse(reader, writer, handle, conn, "busy", 503)
+                return
+            await self._pending.acquire()  # unlocked, so it never suspends
+            conn.pending_held = True
+            self._metrics.adjust_active("pending", 1)
         if spec.role == "proxy":
             await self._proxy_connection(reader, writer, handle, conn)
         elif spec.role == "background":
@@ -390,6 +404,7 @@ class EgressServer:
                 handle.session_id or "-",
                 handle.kind or "-",
             )
+        self._release_slots(conn)
         ctx = conn.ctx
         if ctx is not None:
             try:
@@ -400,6 +415,19 @@ class EgressServer:
         self._tracked.discard(handle)
         with contextlib.suppress(Exception):
             writer.close()
+
+    def _release_pending(self, conn: _Conn) -> None:
+        if conn.pending_held:
+            conn.pending_held = False
+            self._pending.release()
+            self._metrics.adjust_active("pending", -1)
+
+    def _release_slots(self, conn: _Conn) -> None:
+        self._release_pending(conn)
+        if conn.open_held:
+            conn.open_held = False
+            self._open.release()
+            self._metrics.adjust_active("open", -1)
 
     async def _internal_error(
         self,
@@ -521,6 +549,13 @@ class EgressServer:
             return
         conn.ctx = outcome
         handle.session_id = outcome.session_id
+        self._release_pending(conn)
+        if self._open.locked():
+            await self._refuse(reader, writer, handle, conn, "busy", 503)
+            return
+        await self._open.acquire()  # unlocked, so it never suspends
+        conn.open_held = True
+        self._metrics.adjust_active("open", 1)
         decision = await decide(
             request.host,
             request.port,
