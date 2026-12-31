@@ -429,60 +429,60 @@ oversize and slow messages from a raw client; delivers the registration channel 
   proxy refusals).
 
 **Acceptance Criteria:**
-- [ ] A correctly signed `register` returns an id, a secret and an expiry, and the session is live in
+- [x] A correctly signed `register` returns an id, a secret and an expiry, and the session is live in
       the table
-- [ ] A wrong MAC, a non-JSON line, a missing field, an unknown op and each strict-type violation
+- [x] A wrong MAC, a non-JSON line, a missing field, an unknown op and each strict-type violation
       return their token, and none changes the table or the nonce store
-- [ ] 4096 bad-MAC messages leave the nonce store empty, and a valid message afterwards succeeds
-- [ ] Replaying a byte-identical accepted message returns `replay`; a message stamped `now+30` accepted
+- [x] 4096 bad-MAC messages leave the nonce store empty, and a valid message afterwards succeeds
+- [x] Replaying a byte-identical accepted message returns `replay`; a message stamped `now+30` accepted
       at `now` and replayed at `now+60` returns `replay` and at `now+61` returns `stale` (the time check
       runs before the nonce lookup); `ts` at ±30 is accepted and ±31 is `stale`
-- [ ] With `started_at_wall = 1000.7`, a message with `ts = 1000` is accepted and `ts = 999` is `stale`
-- [ ] Backward step: a message accepted at wall 2000, then the wall clock set to 1990 and later back to
+- [x] With `started_at_wall = 1000.7`, a message with `ts = 1000` is accepted and `ts = 999` is `stale`
+- [x] Backward step: a message accepted at wall 2000, then the wall clock set to 1990 and later back to
       2040 — the captured message replayed at every point returns `replay` or `stale`, never `ok`; a
       fresh message signed at 1990 while `wall_hw` is 2000 is accepted (within 30 of the mark)
-- [ ] With the store full of unexpired nonces, a new valid message gets `registry_busy` and no
+- [x] With the store full of unexpired nonces, a new valid message gets `registry_busy` and no
       unexpired nonce is evicted; after the clock passes their `ts + 35`, the next message succeeds
-- [ ] A register carrying the largest valid snapshot (US-001) succeeds (above the 64 KiB asyncio
+- [x] A register carrying the largest valid snapshot (US-001) succeeds (above the 64 KiB asyncio
       default); a line of exactly `MAX_LINE_BYTES` content bytes is decoded (and refused on content, not
       size); lines of `MAX_LINE_BYTES + 1` and 2 MiB each receive an `oversize` reply line that the raw
       client reads after finishing its write
-- [ ] A line of 100 000 nested `[`, a `mac` of `"é"*64`, and a `mac` of `null` each return `malformed`;
+- [x] A line of 100 000 nested `[`, a `mac` of `"é"*64`, and a `mac` of `null` each return `malformed`;
       the server keeps serving and no traceback reaches any logger
-- [ ] With 16 connections held open, a 17th client writing a 300 KB line reads a `registry_busy` reply
+- [x] With 16 connections held open, a 17th client writing a 300 KB line reads a `registry_busy` reply
       (not `BrokenPipeError`)
-- [ ] With 16 serving and 16 discarding connections held, a 33rd connection is closed within 100 ms
+- [x] With 16 serving and 16 discarding connections held, a 33rd connection is closed within 100 ms
       and `registry_busy` is counted; the number of open server-side registry transports never exceeds
       32 (test over 100 connection attempts)
-- [ ] A wall clock stepped forward 120 s for one message and then back sets `clock_regressed` true; a
+- [x] A wall clock stepped forward 120 s for one message and then back sets `clock_regressed` true; a
       fresh message is then `stale`; once the wall clock passes `wall_hw - 30` it is false again and a
       fresh message is accepted
-- [ ] `registry_socket_path` equal to the proxy socket path, or in the proxy socket's directory, refuses
+- [x] `registry_socket_path` equal to the proxy socket path, or in the proxy socket's directory, refuses
       boot with `registry_path_invalid` (through US-002's cross-check)
-- [ ] With `key=None` and a valid key file created afterwards, the next message more than 1 s later
+- [x] With `key=None` and a valid key file created afterwards, the next message more than 1 s later
       loads it and succeeds; messages within that second do not re-read the file
-- [ ] `close()` with one idle and one half-written registry connection returns within 1 s and leaves no
+- [x] `close()` with one idle and one half-written registry connection returns within 1 s and leaves no
       pending handler task
-- [ ] `REGISTRY_COUNTER_KEYS` is importable from `egress.registry_protocol` in a subprocess that then
+- [x] `REGISTRY_COUNTER_KEYS` is importable from `egress.registry_protocol` in a subprocess that then
       has no `egress.registry` or `egress.server` in `sys.modules`
-- [ ] A client that connects and sends nothing gets `malformed` and is closed at 5 s (injected
+- [x] A client that connects and sends nothing gets `malformed` and is closed at 5 s (injected
       deadline); the 17th concurrent connection gets `registry_busy`
-- [ ] Renew and revoke follow every row of the Protocol semantics table (one test per row)
-- [ ] Revoke of a live session, and of a lapsed-but-unreaped session, awaits the `on_close` stub before
+- [x] Renew and revoke follow every row of the Protocol semantics table (one test per row)
+- [x] Revoke of a live session, and of a lapsed-but-unreaped session, awaits the `on_close` stub before
       the reply is written (the stub records ordering); a stub that never returns delays the reply by at
       most ~1 s and the session is still closed
-- [ ] With `key=None`: every op returns `registry_unavailable`, `key_available` is false, and no
+- [x] With `key=None`: every op returns `registry_unavailable`, `key_available` is false, and no
       captured log line contains the key file's contents or a key length
-- [ ] The socket file is mode 0660 after start; a live socket at the path is not replaced; a regular
+- [x] The socket file is mode 0660 after start; a live socket at the path is not replaced; a regular
       file at the path refuses start
-- [ ] Captured logs (all loggers) contain no secret, MAC, nonce or snapshot sentinel, and every line
+- [x] Captured logs (all loggers) contain no secret, MAC, nonce or snapshot sentinel, and every line
       matches a `LOG_FORMATS` prefix
-- [ ] `REGISTRY_COUNTER_KEYS` counters increment once per reply with the matching key
-- [ ] Tests use the `short_socket_dir` fixture for socket paths (macOS 104-byte `sun_path` limit)
-- [ ] Tests written/updated for new functionality (`tests/test_egress_registry.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] `REGISTRY_COUNTER_KEYS` counters increment once per reply with the matching key
+- [x] Tests use the `short_socket_dir` fixture for socket paths (macOS 104-byte `sun_path` limit)
+- [x] Tests written/updated for new functionality (`tests/test_egress_registry.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
