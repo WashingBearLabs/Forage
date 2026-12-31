@@ -3292,3 +3292,15 @@ is also the all-reverted control and reproduces `894ee4c3…` under default, `co
 (`1c3ce26c8e2b50cf790b7129633c0430d84b0cffceb2a2f7842dbd3b90e150ce`; reverted: `e5329cf0…`).
 **No sanitization-behaviour change**: docstring text only, not in the exported document, so
 `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.
+
+### The eighty-eighth rotation: contract 1.11.0 opens (`egress-health` US-004)
+
+`35fcaf83…` → `89c1f765…` (`89c1f7654499324ecc8116ffbce5b705cbc79676eb4cfcac346f9dce0808d668`).
+One hashed source moves: `pipeline/contract.py` (`CONTRACT_VERSION` `1.10.0` → `1.11.0`, a held
+`1.11.0` entry, and the `DegradedReason` additions). `egress_watch.py` and `egress/` are not hashed,
+and no hashed input changed. A read-only whole-file reversal of `contract.py` against `88815e8^`, run
+on a copy of the tree, is also the all-reverted control and reproduces `35fcaf83…` under default,
+`config.yaml` and `bench/config.yaml`. With `FORAGE_DEVICE=cuda` the value is `dd7a5ff1…`
+(`dd7a5ff1b3ccec74bad76d81b035bcb115efeb72b9cf062ed9589f376c86ef5c`; reverted: `1c3ce26c…`).
+**No sanitization-behaviour change**: the contract docstring and `DegradedReason` only. Not replayed
+to Poppy. The epic's final spec records its own, later rotation when it closes the `1.11.0` entry.
