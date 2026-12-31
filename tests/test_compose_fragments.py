@@ -1039,3 +1039,186 @@ class TestGpuOverlay:
         assert env["FORAGE_DEVICE"] == "cuda"
         # The base's own settings survive the merge.
         assert set(_environment(base)) <= set(env)
+
+
+# ---------------------------------------------------------------------------
+# The egress overlay (forage-egress-proxy US-003)
+# ---------------------------------------------------------------------------
+
+_EGRESS_PATH = _COMPOSE_DIR / "egress.yml"
+_EGRESS_PROFILE = "egress"
+_EGRESS_KEY_PATH = "/run/forage/egress-key/registry.key"
+_EGRESS_IMAGE_RE = re.compile(r"^\$\{FORAGE_EGRESS_IMAGE:\?[^}]+\}$")
+# The header's canonical command lines, shared with spec 6's guide.
+_EGRESS_HEADER_COMMANDS = [
+    "#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml"
+    " -f compose/egress.yml --profile egress up -d",
+    "#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml"
+    " -f compose/egress.yml --profile egress run --rm egress-keygen --rotate",
+]
+_EGRESS_HEADER_COMMAND_RE = re.compile(
+    r"^#   (FORAGE_EGRESS_IMAGE=\S+ )?docker compose ", re.MULTILINE
+)
+
+
+def _egress_gids() -> set[int]:
+    from tests.test_dockerfile import EGRESS_GROUPS
+
+    return set(EGRESS_GROUPS.values())
+
+
+class TestEgressOverlay:
+    @pytest.fixture
+    def overlay(self) -> dict[str, Any]:
+        return _load(_EGRESS_PATH)
+
+    @pytest.fixture
+    def raw(self) -> str:
+        return _EGRESS_PATH.read_text()
+
+    @pytest.fixture
+    def services(self, overlay: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return _services(overlay)
+
+    def test_it_defines_and_overrides_exactly_three_services(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        assert set(services) == {"egress-keygen", "egress-proxy", _FORAGE_SERVICE}
+
+    @pytest.mark.parametrize("name", ["egress-keygen", "egress-proxy"])
+    def test_the_new_services_are_profiled(
+        self, services: dict[str, dict[str, Any]], name: str
+    ) -> None:
+        assert services[name]["profiles"] == [_EGRESS_PROFILE]
+
+    def test_every_image_is_the_same_required_variable(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        images = {name: svc["image"] for name, svc in services.items()}
+        assert len(set(images.values())) == 1, images
+        image = next(iter(images.values()))
+        assert _EGRESS_IMAGE_RE.match(image), image
+        assert "docs/egress.md" in image and "1.11.0" in image
+
+    @pytest.mark.parametrize("name", ["egress-keygen", "egress-proxy"])
+    def test_the_new_services_are_hardened(
+        self, services: dict[str, dict[str, Any]], name: str
+    ) -> None:
+        svc = services[name]
+        assert svc["read_only"] is True
+        assert svc["cap_drop"] == ["ALL"]
+        assert svc["security_opt"] == ["no-new-privileges:true"]
+        assert "user" not in svc
+        assert "ports" not in svc
+
+    def test_keygen_runs_offline_once_and_never_restarts(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        svc = services["egress-keygen"]
+        assert svc["network_mode"] == "none"
+        assert svc["restart"] == "no"
+        assert svc["entrypoint"] == [
+            "python",
+            "-m",
+            "egress",
+            "keygen",
+            "--out",
+            _EGRESS_KEY_PATH,
+        ]
+        assert svc["command"] == ["--if-missing"]
+        assert svc["volumes"] == ["egress-key:/run/forage/egress-key"]
+
+    def test_the_proxy_waits_for_keygen_to_complete(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        assert services["egress-proxy"]["depends_on"] == {
+            "egress-keygen": {"condition": "service_completed_successfully"}
+        }
+
+    def test_the_proxy_runs_serve_with_its_limits_and_healthcheck(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        svc = services["egress-proxy"]
+        assert svc["command"] == ["python", "-m", "egress", "serve"]
+        assert svc["tmpfs"] == ["/tmp"]
+        assert svc["mem_limit"] == "256m"
+        assert svc["pids_limit"] == 256
+        assert svc["healthcheck"] == {
+            "test": ["CMD", "python", "-m", "egress", "status"],
+            "interval": "30s",
+            "start_period": "10s",
+            "retries": 3,
+        }
+
+    def test_only_the_proxy_joins_the_outbound_network(
+        self, overlay: dict[str, Any], services: dict[str, dict[str, Any]]
+    ) -> None:
+        assert services["egress-proxy"]["networks"] == ["egress-out"]
+        assert overlay["networks"]["egress-out"] in (None, {})
+        assert not overlay["networks"]["egress-out"] or not overlay["networks"][
+            "egress-out"
+        ].get("internal")
+        for name in ("egress-keygen", _FORAGE_SERVICE):
+            assert "networks" not in services[name]
+
+    def test_the_proxy_mounts_its_four_volumes(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        assert _volume_mounts(services["egress-proxy"]) == [
+            "egress-proxy-sock:/run/forage/egress",
+            "egress-registry:/run/forage/egress-registry",
+            "egress-admin:/run/forage/egress-admin",
+            "egress-key:/run/forage/egress-key:ro",
+        ]
+
+    def test_no_key_material_reaches_the_proxy_through_the_environment(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        for name in ("egress-keygen", "egress-proxy"):
+            assert _environment(services[name]) == {}
+
+    def test_forage_mounts_only_the_admin_volume_read_only(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        svc = services[_FORAGE_SERVICE]
+        assert _volume_mounts(svc) == ["egress-admin:/run/forage/egress-admin:ro"]
+        assert _environment(svc) == {
+            "FORAGE_EGRESS_STATUS_SOCKET": "/run/forage/egress-admin/admin.sock"
+        }
+        assert svc["group_add"] == ["3003"]
+        assert "ports" not in svc
+
+    def test_every_gid_is_in_the_dockerfile_table(self, raw: str) -> None:
+        known = _egress_gids()
+        found = {int(m) for m in re.findall(r"""['"]?\b(300\d)\b['"]?""", raw)}
+        assert found and found <= known
+
+    @pytest.mark.parametrize("name", _FRAGMENTS)
+    def test_the_base_fragments_know_nothing_about_egress(
+        self, raw_fragments: dict[str, str], name: str
+    ) -> None:
+        text = raw_fragments[name].lower()
+        assert "egress" not in text
+        assert "FORAGE_EGRESS_" not in raw_fragments[name]
+
+    def test_the_header_carries_the_two_canonical_command_lines(self, raw: str) -> None:
+        found = [
+            line for line in raw.splitlines() if _EGRESS_HEADER_COMMAND_RE.match(line)
+        ]
+        assert found == _EGRESS_HEADER_COMMANDS
+
+    def test_the_header_states_the_posture_and_points_at_the_guide(
+        self, raw: str
+    ) -> None:
+        prose = _comment_prose(raw)
+        assert "private addresses are reachable by default" in prose
+        assert "docs/egress.md" in prose
+        assert "1.11.0" in prose
+        assert "egress-overlay.yaml" in prose
+        assert "forage_config_overlay" in prose
+
+    def test_the_config_overlay_recipe_is_not_active(
+        self, services: dict[str, dict[str, Any]]
+    ) -> None:
+        env = _environment(services["egress-proxy"])
+        assert "FORAGE_CONFIG_OVERLAY" not in env

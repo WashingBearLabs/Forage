@@ -753,6 +753,9 @@ class TestLintJob:
 
 _COMPOSE_FRAGMENTS = ("compose/minimal.yml", "compose/full.yml")
 _COMPOSE_VALIDATE_JOB = "lint"
+# The overlay is validated on top of each fragment, with the profile on.
+_COMPOSE_EGRESS_FRAGMENTS = ("compose/minimal.yml", "compose/full.yml")
+_COMPOSE_EGRESS_STEP = "Validate the egress overlay on both fragments"
 # `${NAME:?message}` — Compose's required-or-fail interpolation. A fragment
 # that declares one cannot be `config`-validated without a value for it.
 _REQUIRED_COMPOSE_VAR_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):\?")
@@ -764,6 +767,15 @@ def _compose_validate_step(jobs: dict[str, Any]) -> dict[str, Any]:
             return step
     raise AssertionError(
         f"No step in the {_COMPOSE_VALIDATE_JOB!r} job runs `docker compose`"
+    )
+
+
+def _compose_egress_step(jobs: dict[str, Any]) -> dict[str, Any]:
+    for step in _steps(jobs, _COMPOSE_VALIDATE_JOB):
+        if step.get("name") == _COMPOSE_EGRESS_STEP:
+            return step
+    raise AssertionError(
+        f"No step in {_COMPOSE_VALIDATE_JOB!r} named {_COMPOSE_EGRESS_STEP!r}"
     )
 
 
@@ -830,6 +842,36 @@ class TestComposeFragmentValidation:
         assert "set -euo pipefail" in script
         assert envelope.get("continue-on-error") is not True
         assert envelope.get("if") is None
+
+    def test_a_step_validates_the_egress_overlay_with_the_profile_on(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _compose_egress_step(jobs)
+        assert step["env"] == {
+            "SEARXNG_SECRET": "compose-config-validation-placeholder",
+            "FORAGE_EGRESS_IMAGE": "forage:lint-placeholder",
+        }
+        script = str(step.get("run", ""))
+        for fragment in _COMPOSE_EGRESS_FRAGMENTS:
+            assert (
+                f"docker compose -f {fragment} -f compose/egress.yml "
+                "--profile egress config -q"
+            ) in script, (
+                "Without `--profile egress`, `config` renders the overlay's "
+                "profiled services as absent and passes on nothing"
+            )
+        assert "set -euo pipefail" in script
+        assert step.get("continue-on-error") is not True
+        assert step.get("if") is None
+
+    def test_the_overlays_required_variables_are_supplied(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        text = (_REPO_ROOT / "compose/egress.yml").read_text()
+        declared = set(_REQUIRED_COMPOSE_VAR_RE.findall(text))
+        assert declared == {"FORAGE_EGRESS_IMAGE"}
+        supplied = set(_compose_egress_step(jobs).get("env") or {})
+        assert declared <= supplied
 
     def test_the_validation_runs_in_a_required_job(self, jobs: dict[str, Any]) -> None:
         assert _COMPOSE_VALIDATE_JOB in _PUBLISH_GATES, (

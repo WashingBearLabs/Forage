@@ -244,6 +244,21 @@ jobs:
           docker compose -f compose/full.yml config -q
           echo "Both compose fragments accept the resource envelope."
 
+      - name: Validate the egress overlay on both fragments
+        # `compose/egress.yml` is an overlay: its services sit under the `egress`
+        # profile, and without `--profile egress` `config` renders them as
+        # absent and passes on nothing. Every overlay service takes its image
+        # from the required FORAGE_EGRESS_IMAGE, so a placeholder is supplied.
+        # Kept in `lint` for the same required-context reason as the step above.
+        env:
+          SEARXNG_SECRET: compose-config-validation-placeholder
+          FORAGE_EGRESS_IMAGE: forage:lint-placeholder
+        run: |
+          set -euo pipefail
+          docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress config -q
+          docker compose -f compose/full.yml -f compose/egress.yml --profile egress config -q
+          echo "The egress overlay merges onto both fragments."
+
   typecheck:
     name: typecheck
     runs-on: ubuntu-latest
