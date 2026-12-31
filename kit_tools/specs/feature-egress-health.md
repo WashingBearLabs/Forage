@@ -538,25 +538,25 @@ fresh, stale and failing; delivers the always-present `egress` section in contra
   `proxy.status` is `"unknown"`.
 
 **Acceptance Criteria:**
-- [ ] Not configured: `/metrics.egress` is present with `configured: false`, `polls` zero,
+- [x] Not configured: `/metrics.egress` is present with `configured: false`, `polls` zero,
       `proxy.status: "unknown"`, every proxy number 0 — with and without a lifespan
-- [ ] Configured and fresh: after proxy traffic, `connections_total`, `refusals_total` and `bytes` equal
+- [x] Configured and fresh: after proxy traffic, `connections_total`, `refusals_total` and `bytes` equal
       the sums in the stored view, and `status` matches it
-- [ ] A fresh view carrying an extra refusal token: its count is included in `refusals_total` and
+- [x] A fresh view carrying an extra refusal token: its count is included in `refusals_total` and
       `/metrics` validates
-- [ ] Configured, one good poll, then the admin server stopped: once the staleness window passes,
+- [x] Configured, one good poll, then the admin server stopped: once the staleness window passes,
       `proxy.status` is `"unknown"` and the proxy numbers are 0, while `polls.failed` keeps rising
-- [ ] Configured and never reachable: `configured: true`, `polls.failed > 0`, `proxy.status: "unknown"`
-- [ ] `list(payload)[-3:] == ["policy", "mcp", "egress"]` and `tests/test_contract_metrics.py` passes
-- [ ] Adding a token to `REFUSAL_TOKENS` in a test (monkeypatched) changes neither the OpenAPI document
+- [x] Configured and never reachable: `configured: true`, `polls.failed > 0`, `proxy.status: "unknown"`
+- [x] `list(payload)[-3:] == ["policy", "mcp", "egress"]` and `tests/test_contract_metrics.py` passes
+- [x] Adding a token to `REFUSAL_TOKENS` in a test (monkeypatched) changes neither the OpenAPI document
       nor `/metrics` validity
-- [ ] `pipeline/contract.py` is unchanged by this story; `export_contract --check`, the export twin test
+- [x] `pipeline/contract.py` is unchanged by this story; `export_contract --check`, the export twin test
       and the 1.11.0 golden test pass
-- [ ] `contract_smoke.py` asserts the unconfigured `/metrics.egress` shape; its tests cover pass and fail
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] `contract_smoke.py` asserts the unconfigured `/metrics.egress` shape; its tests cover pass and fail
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
