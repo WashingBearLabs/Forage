@@ -568,29 +568,29 @@ challenge, the per-session cap and connection tracking.
   holds the header value or the secret, and their `repr` shows the session id at most.
 
 **Acceptance Criteria:**
-- [ ] Every row of the header-case table has its own test with the expected status and
+- [x] Every row of the header-case table has its own test with the expected status and
       `X-Egress-Refused` token; only the absent row carries `Proxy-Authenticate`
-- [ ] A live session's CONNECT and plain-HTTP request are both allowed; their `allow` lines carry the
+- [x] A live session's CONNECT and plain-HTTP request are both allowed; their `allow` lines carry the
       session id and never the secret
-- [ ] A host in the session's `denied_hosts` but not the operator's is refused `denied_host` for that
+- [x] A host in the session's `denied_hosts` but not the operator's is refused `denied_host` for that
       session and allowed for another session
-- [ ] With `max_connections_per_session=2`, a third concurrent connection for the same session gets
+- [x] With `max_connections_per_session=2`, a third concurrent connection for the same session gets
       503 `session_busy` while another session still connects; after one closes, a new one succeeds
-- [ ] After a connection closes (normally, refused, or by error), it is no longer in
+- [x] After a connection closes (normally, refused, or by error), it is no longer in
       `SessionConnections` (no leak across 100 connections); `ctx.release` called twice, on a
       never-admitted handle, and after `abort_session` popped the set each succeed with no error
-- [ ] A recursive walk of the `SessionContext`'s and every `Refusal`'s attributes, and their `repr`,
+- [x] A recursive walk of the `SessionContext`'s and every `Refusal`'s attributes, and their `repr`,
       finds no sentinel secret or header value; the sentinel is absent from every captured log line (all
       loggers) and exception text across allow, challenge and refuse paths
-- [ ] A session revoked between `authenticate` and `admit` (the test revokes inside a stub resolver)
+- [x] A session revoked between `authenticate` and `admit` (the test revokes inside a stub resolver)
       gets 403 `session_closed` from `admit` and is never dialled
-- [ ] `session_closed` and `session_busy` are in `REFUSAL_TOKENS`, `TOKEN_DELIVERY` and
+- [x] `session_closed` and `session_busy` are in `REFUSAL_TOKENS`, `TOKEN_DELIVERY` and
       `TOKEN_STATUSES` as above, spec 2's token-table tests pass, and spec 2's log-vocabulary scan passes
-- [ ] Tests use `short_socket_dir` for sockets and the injected `open_upstream` for upstreams
-- [ ] Tests written/updated for new functionality (`tests/test_egress_session_auth.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests use `short_socket_dir` for sockets and the injected `open_upstream` for upstreams
+- [x] Tests written/updated for new functionality (`tests/test_egress_session_auth.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
