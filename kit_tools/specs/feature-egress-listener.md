@@ -642,32 +642,32 @@ CONNECT and plain HTTP share one bounded implementation.
 - `on_bytes(direction, n)` feeds `EgressMetrics.bytes.upstream` / `bytes.downstream` (US-001).
 
 **Acceptance Criteria:**
-- [ ] With `idle_timeout=0.2`, a download that sends a chunk downstream every 0.05 s for 1 s with a
+- [x] With `idle_timeout=0.2`, a download that sends a chunk downstream every 0.05 s for 1 s with a
       silent upload survives; 0.3 s with no byte in either direction closes with `idle_timeout`
-- [ ] Each direction is capped independently: `max_tunnel_bytes + 1` downstream while 0 upstream →
+- [x] Each direction is capped independently: `max_tunnel_bytes + 1` downstream while 0 upstream →
       `byte_cap`, and the reverse; `max_tunnel_bytes` exactly in both directions passes
-- [ ] A client that reads slowly receives all 1,000,000 bytes of a normal finish (byte-for-byte
+- [x] A client that reads slowly receives all 1,000,000 bytes of a normal finish (byte-for-byte
       equal); a client that stops reading entirely closes with `slow_reader` after `idle_timeout` and
       both transports are aborted within 1 s
-- [ ] `max_lifetime` closes an active tunnel with `lifetime_exceeded`
-- [ ] Tunnel mode propagates half-close in each direction; a reset on either side yields
+- [x] `max_lifetime` closes an active tunnel with `lifetime_exceeded`
+- [x] Tunnel mode propagates half-close in each direction; a reset on either side yields
       `client_gone` / `upstream_gone` and no ERROR record
-- [ ] Framed mode never half-closes upstream (the fake upstream sees no EOF before it replies), reads
+- [x] Framed mode never half-closes upstream (the fake upstream sees no EOF before it replies), reads
       the response while the body is still pending (an upstream that answers `100 Continue` first
       receives the body after the client sees the 100), and a trailing client byte ends with
       `bad_request` without forwarding it
-- [ ] At a normal finish, a client that stops reading with bytes still buffered makes the pump return
+- [x] At a normal finish, a client that stops reading with bytes still buffered makes the pump return
       `slow_reader` within `idle_timeout` + 0.2 s even when `wait_closed()` is the blocking step (a
       writer stub whose `wait_closed` never returns)
-- [ ] An upstream that writes a 413 and closes while the client is still sending a `Content-Length`
+- [x] An upstream that writes a 413 and closes while the client is still sending a `Content-Length`
       body delivers the full 413 to the client over a real `socketpair` (no reset), the remaining body
       bytes are not forwarded, and the outcome is a normal finish, not `bad_request`
-- [ ] With the idle clock expiring, a pending drain toward the client yields `slow_reader` and a
+- [x] With the idle clock expiring, a pending drain toward the client yields `slow_reader` and a
       silent tunnel yields `idle_timeout`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
