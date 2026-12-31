@@ -541,41 +541,41 @@ that runs a test-only entry script; delivers a running proxy shell that answers 
   (`EgressServer.run_until_signal()`). No test flag or env hook is added to the real CLI.
 
 **Acceptance Criteria:**
-- [ ] `python -m egress serve` with the shipped config (socket paths overridden by an overlay into
+- [x] `python -m egress serve` with the shipped config (socket paths overridden by an overlay into
       `short_socket_dir`) listens on both unix sockets with mode 0660 and logs exactly one
       `egress_started` line containing no host name
-- [ ] With the default authenticator, a CONNECT and a plain `GET http://…` each get 403 `no_session`;
+- [x] With the default authenticator, a CONNECT and a plain `GET http://…` each get 403 `no_session`;
       an injected authenticator returning `Refusal("no_session", 407, challenge=True)` produces 407 with
       `Proxy-Authenticate` and one `challenge` log line
-- [ ] Every connection on the background socket is answered 403 `background`, including with
+- [x] Every connection on the background socket is answered 403 `background`, including with
       `allowed_hosts` invalid, and the client reads the full response even after sending a request body
-- [ ] A handler forced to raise `ValueError("<sentinel>")` yields 500 `internal_error`, one
+- [x] A handler forced to raise `ValueError("<sentinel>")` yields 500 `internal_error`, one
       `internal_error type=ValueError` line, `refusals.internal_error` +1, and the next connection is
       served; the sentinel appears in no captured output (root handler captured)
-- [ ] `ConnectionHandle.abort()` on a connection parked in head read, in a stub `decide()` and in a
+- [x] `ConnectionHandle.abort()` on a connection parked in head read, in a stub `decide()` and in a
       tunnel ends its handler with no `internal_error`, no ERROR record and `release` called once
-- [ ] `abort("session_closed")` on a tunnel logs exactly one `close reason=session_closed session=<id>
+- [x] `abort("session_closed")` on a tunnel logs exactly one `close reason=session_closed session=<id>
       kind=connect` and `refusals.session_closed` +1; a second `abort("idle_timeout")` changes neither
       the reason nor the count; `abort()` with no reason logs nothing; `abort("busy")` raises
       `ValueError`; `handle.task` is the handler task and cannot be assigned
-- [ ] An `add_listener` extension socket in `short_socket_dir` accepts, its handler receives a tracked
+- [x] An `add_listener` extension socket in `short_socket_dir` accepts, its handler receives a tracked
       handle, its connections do not change `active.pending`/`active.open`, and it is unlinked at
       shutdown; `on_shutdown` callbacks run in order before handles are aborted; an
       `add_background_task` task is cancelled at shutdown; an `add_started_fields` provider's pairs
       appear on `egress_started`, and one returning `{"k": "Has Space"}` raises `ValueError`; any of
       the five called after `start()` raises `RuntimeError`
-- [ ] `egress_started` carries `overlay=unset` with no overlay variable and `overlay=0` with a
+- [x] `egress_started` carries `overlay=unset` with no overlay variable and `overlay=0` with a
       comments-only overlay
-- [ ] `tests/egress_helpers.make_server` builds a serving proxy in `short_socket_dir` with no argument
+- [x] `tests/egress_helpers.make_server` builds a serving proxy in `short_socket_dir` with no argument
       besides the directory
-- [ ] A connection that closes before sending any byte (as the stale-socket probe does) increments
+- [x] A connection that closes before sending any byte (as the stale-socket probe does) increments
       `outcomes.client_gone` and logs nothing
-- [ ] SIGTERM to `tests/egress_serve_stub.py` with one client parked mid-head and one CONNECT blocked in
+- [x] SIGTERM to `tests/egress_serve_stub.py` with one client parked mid-head and one CONNECT blocked in
       the stub resolver removes both socket files, logs `egress_stopped` and exits 0 within 5 s
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
