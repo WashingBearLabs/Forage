@@ -425,7 +425,7 @@ IPv4, IPv6 and embedded-IPv4 literals. Delivers the classification the decision 
   address. This stops the proxy's tables from losing a range the API refuses.
 
 **Acceptance Criteria:**
-- [ ] A parametrized table asserts **every one** of these `address → class` pairs. The expected
+- [x] A parametrized table asserts **every one** of these `address → class` pairs. The expected
       classes were computed with a prototype of the tables above.
   - `public`:
     - `8.8.8.8` → public
@@ -481,19 +481,19 @@ IPv4, IPv6 and embedded-IPv4 literals. Delivers the classification the decision 
     - `2001:db8::1` → reserved
     - `100::1` → reserved
     - `::127.0.0.1` → reserved
-- [ ] A source scan of `egress/addresses.py` finds none of `.is_private`, `.is_reserved`, `.is_global`
+- [x] A source scan of `egress/addresses.py` finds none of `.is_private`, `.is_reserved`, `.is_global`
       and `.is_loopback`
-- [ ] `embedded_ipv4` returns `(IPv4Address("192.168.1.1"),)` for `::ffff:192.168.1.1`,
+- [x] `embedded_ipv4` returns `(IPv4Address("192.168.1.1"),)` for `::ffff:192.168.1.1`,
       `64:ff9b::c0a8:101` and `2002:c0a8:0101::1`, and `()` for `192.168.1.1` and `2606:4700::1111`
-- [ ] `permitted` refuses `unspecified`, `multicast` and `reserved` under every switch combination
+- [x] `permitted` refuses `unspecified`, `multicast` and `reserved` under every switch combination
       (exhaustive over the 16 combinations). With the shipped switches, `public` and `private` are
       permitted and `loopback`, `link_local` and `metadata` are not.
-- [ ] The drift guard passes: the first and last address of every `url_validator._PRIVATE_NETWORKS_V4`
+- [x] The drift guard passes: the first and last address of every `url_validator._PRIVATE_NETWORKS_V4`
       and `_V6` network classify as non-`public`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
