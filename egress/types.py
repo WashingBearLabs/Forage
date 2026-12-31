@@ -134,3 +134,16 @@ class Refused:
 
     reason: RefuseReason
     exc_type: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Allowed:
+    """A permitted destination.
+
+    ``host`` is the canonical hostname, or the bare canonical IP text for a
+    literal host (an IPv6 literal carries no brackets). ``pin`` is the one
+    address to dial.
+    """
+
+    host: str
+    pin: Pinned
