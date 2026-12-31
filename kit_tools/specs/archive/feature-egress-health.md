@@ -1,6 +1,6 @@
 ---
 feature: egress-health
-status: active
+status: completed
 session_ready: true
 depends_on: [egress-listener, egress-sessions]
 vision_ref: "T4.3 — Egress proxy: honest health and counters, surfaced in the API's /health and /metrics (contract 1.11.0)"
@@ -10,7 +10,8 @@ epic: forage-egress-proxy
 epic_seq: 4
 epic_final: false
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Feature Spec: Egress Health — Admin Socket, Healthcheck, and the API's View
