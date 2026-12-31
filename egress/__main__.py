@@ -56,24 +56,26 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _run(cfg: ProxyConfig) -> int:
     """Build the one resolver and the server, and serve until a signal."""
-    from egress.auth import NoSessionAuthenticator
     from egress.config import SocketPathTooLong
     from egress.metrics import EgressMetrics
     from egress.resolve import Resolver
     from egress.server import EgressServer, default_open_upstream
     from egress.sockets import SocketPathOccupiedError
+    from egress.wiring import SessionsWiring
 
     resolver = Resolver()
+    wiring = SessionsWiring(cfg)
     server = EgressServer(
         cfg.egress,
         cfg.listener,
         cfg.bounds,
-        authenticator=NoSessionAuthenticator(),
+        authenticator=wiring.authenticator,
         open_upstream=default_open_upstream,
         resolver=resolver,
         metrics=EgressMetrics(),
         overlay_keys=cfg.overlay_keys,
     )
+    wiring.mount(server)
     try:
         return await server.run_until_signal()
     except (SocketPathOccupiedError, SocketPathTooLong) as exc:

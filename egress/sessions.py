@@ -49,6 +49,7 @@ __all__ = [
     "SessionRefusedError",
     "SessionTable",
     "SessionsConfig",
+    "SessionsStatus",
     "effective_session_cap",
     "sessions_settings_from_config",
 ]
@@ -72,6 +73,17 @@ class SessionRefusedError(Exception):
     def __init__(self, reason: SessionRefusal) -> None:
         super().__init__(reason)
         self.reason: SessionRefusal = reason
+
+
+@dataclass(frozen=True, slots=True)
+class SessionsStatus:
+    """What spec 4 reports about the session machinery. Carries no credential."""
+
+    live: int
+    max_sessions: int
+    key_available: bool
+    reaper_age_s: float
+    clock_regressed: bool
 
 
 def effective_session_cap(cfg: ProxyConfig) -> int:

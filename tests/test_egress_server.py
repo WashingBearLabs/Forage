@@ -615,12 +615,15 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
     overlay = tmp_path / "overlay.yaml"
     proxy = short_socket_dir / "proxy.sock"
     background = short_socket_dir / "background.sock"
+    (short_socket_dir / "reg").mkdir()
     overlay.write_text(
         yaml.safe_dump(
             {
                 "egress": {
                     "socket_path": str(proxy),
                     "background_socket_path": str(background),
+                    "registry_socket_path": str(short_socket_dir / "reg" / "r.sock"),
+                    "registry_key_file": str(short_socket_dir / "absent.key"),
                 }
             }
         )
@@ -638,7 +641,7 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
         line = _wait_readable(proc.stderr, 30).rstrip("\n")
         assert re.fullmatch(
             r"egress_started — hosts=\w+ ports=\d+ private=(on|off) loopback=(on|off)"
-            r" link_local=(on|off) metadata=(on|off) overlay=\d+",
+            r" link_local=(on|off) metadata=(on|off) overlay=\d+ session_cap=ok",
             line,
         )
         for path in (proxy, background):
@@ -646,11 +649,11 @@ def test_python_dash_m_serve_listens_on_both_sockets_and_stops_on_sigterm(
         client = socket.socket(socket.AF_UNIX)
         client.connect(str(proxy))
         client.sendall(CONNECT)
-        assert b"403 Forbidden" in client.recv(4096)
+        assert b"407" in client.recv(4096)
         client.close()
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=5) == 0
-        assert proc.stderr.read() == "refuse reason=no_session\negress_stopped\n"
+        assert proc.stderr.read() == "challenge reason=no_session\negress_stopped\n"
         assert not proxy.exists()
         assert not background.exists()
     finally:
