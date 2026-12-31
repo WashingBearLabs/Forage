@@ -620,28 +620,28 @@ compose has merged `extends:`.
   above. Extend the US-003 step tests.
 
 **Acceptance Criteria:**
-- [ ] `compose.yml` matches the topology table: services, profiles (`!reset []` on every extending
+- [x] `compose.yml` matches the topology table: services, profiles (`!reset []` on every extending
       service, `[standin]` on both stand-ins), networks and volumes (`!override` on every extending
       service, `:ro` where shown), users, `group_add`, the `extends:` targets, the `api`
       healthcheck, and `pull_policy: never` on every service (structure test with the tag-aware
       loader)
-- [ ] `check_topology.py` passes on a committed fixture of correctly merged `config --format json`
+- [x] `check_topology.py` passes on a committed fixture of correctly merged `config --format json`
       output and fails on fixtures where a proxy keeps the `egress` profile, `proxy-b` is on
       `egress-out`, a stand-in runs as `poppy`, `standin-nogroup` has a `group_add`, or a stand-in
       mount target differs from the mount-point table, and exits non-zero on empty input (fixture
       tests); `lint` runs it under `set -o pipefail` on the real rendered project (workflow test)
-- [ ] No service names an image other than `${FORAGE_EGRESS_IMAGE}`, and the stand-in has
+- [x] No service names an image other than `${FORAGE_EGRESS_IMAGE}`, and the stand-in has
       `network_mode: none` and no `networks:` (test)
-- [ ] `proxy-a` and `proxy-b` share no socket, registry or admin volume (test)
-- [ ] `proxy-a.yaml` and `proxy-b.yaml` load through spec 1's config loader, and `proxy-b.yaml`
+- [x] `proxy-a` and `proxy-b` share no socket, registry or admin volume (test)
+- [x] `proxy-a.yaml` and `proxy-b.yaml` load through spec 1's config loader, and `proxy-b.yaml`
       yields the `allowlist_invalid` degraded state, not a boot refusal (hermetic test)
-- [ ] `targets.py` serves the fixed body on 80, echoes after `0x16` on 443 and accepts on 22 (hermetic
+- [x] `targets.py` serves the fixed body on 80, echoes after `0x16` on 443 and accepts on 22 (hermetic
       test against in-memory streams)
-- [ ] `lint` validates the conformance compose with `--profile standin config -q` (workflow test)
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] `lint` validates the conformance compose with `--profile standin config -q` (workflow test)
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
