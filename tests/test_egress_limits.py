@@ -479,6 +479,7 @@ _CLOSED_ARGUMENTS = frozenset(
         "pin.port",
         "op",  # a registry operation: register, renew or revoke
         "session_id",  # a 32-hex session id
+        "count",  # session_reaped: how many connections were aborted
     }
 )
 

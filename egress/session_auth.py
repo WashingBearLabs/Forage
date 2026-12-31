@@ -16,7 +16,9 @@ holds it or the secret, and no exception or log line here carries either.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import logging
 import re
 from collections.abc import Callable, Sequence
 from typing import Final
@@ -24,7 +26,12 @@ from typing import Final
 from egress.auth import ConnectionHandle, Refusal, SessionContext
 from egress.sessions import SessionTable
 
-__all__ = ["SessionAuthenticator", "SessionConnections"]
+__all__ = ["Reaper", "SessionAuthenticator", "SessionConnections"]
+
+_log = logging.getLogger("egress")
+
+ABORT_WAIT_SECONDS: Final = 0.5
+"""Bound on waiting for aborted handlers to unwind."""
 
 _MAX_DECODED_BYTES: Final = 256
 # base64 of 256 bytes is 344 characters; anything longer cannot decode to a fit.
@@ -68,6 +75,35 @@ class SessionConnections:
 
     def total(self) -> int:
         return sum(len(h) for h in self._by_session.values())
+
+    def abort_session(self, session_id: str) -> list[asyncio.Task[object]]:
+        """Abort every connection of a session; return the handler tasks.
+
+        Synchronous, and it logs and counts nothing: the listener writes the
+        ``close`` line and counts it once per connection, in its cancellation
+        path. ``abort`` is a transport abort, never a graceful ``close()``,
+        which would wait for a non-reading peer's buffer to drain.
+        """
+        tasks: list[asyncio.Task[object]] = []
+        for handle in self.pop(session_id):
+            handle.abort("session_closed")
+            task = handle.task
+            if task is not None:
+                tasks.append(task)
+        return tasks
+
+    async def abort_and_wait(self, session_id: str) -> int:
+        """Abort a session's connections and wait until they are really closed.
+
+        Returns the number aborted. The one caller-facing home of the sequence:
+        the registry's ``on_close`` and the reaper both use it.
+        """
+        tasks = self.abort_session(session_id)
+        # transport.abort() releases the fd on the next loop iteration.
+        await asyncio.sleep(0)
+        if tasks:
+            await asyncio.wait(tasks, timeout=ABORT_WAIT_SECONDS)
+        return len(tasks)
 
 
 class _SessionContext:
@@ -195,3 +231,49 @@ def _parse_basic(value: str) -> tuple[str, str] | None:
     if _SECRET_PATTERN.fullmatch(secret) is None:
         return None
     return session_id, secret
+
+
+class Reaper:
+    """Closes lapsed sessions' connections on a timer.
+
+    ``last_tick_mono`` starts at construction and advances only after a tick
+    that raised nothing, so a reaper failing every tick shows a growing age.
+    """
+
+    def __init__(
+        self,
+        table: SessionTable,
+        connections: SessionConnections,
+        clock_mono: Callable[[], float],
+        interval: float = 1.0,
+    ) -> None:
+        self._table = table
+        self._connections = connections
+        self._clock = clock_mono
+        self._interval = interval
+        self.last_tick_mono: float = clock_mono()
+
+    def __repr__(self) -> str:
+        return f"Reaper(interval={self._interval})"
+
+    async def tick(self) -> None:
+        """One pass. Raises after attempting every lapsed session."""
+        failure: Exception | None = None
+        for session_id in self._table.expire(self._clock()):
+            try:
+                count = await self._connections.abort_and_wait(session_id)
+            except Exception as exc:
+                failure = failure or exc
+                continue
+            _log.info("session_reaped session=%s count=%d", session_id, count)
+        if failure is not None:
+            raise failure
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+                self.last_tick_mono = self._clock()
+            except Exception as exc:
+                _log.error("internal_error type=%s", type(exc).__name__)
+            await asyncio.sleep(self._interval)
