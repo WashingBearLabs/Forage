@@ -82,6 +82,7 @@ class _Pump:
         bounds: Bounds,
         on_bytes: OnBytes,
         request_body: BodyForwarder | None,
+        upstream_sent: int = 0,
     ) -> None:
         self._cr, self._cw = client
         self._ur, self._uw = upstream
@@ -93,7 +94,10 @@ class _Pump:
         self._drains = 0
         self._reason: PumpReason | None = None
         self._stopped = asyncio.Event()
-        self._counts: dict[Direction, int] = {"upstream": 0, "downstream": 0}
+        self._counts: dict[Direction, int] = {
+            "upstream": upstream_sent,
+            "downstream": 0,
+        }
         self._body_done = False
 
     # -- shared state -------------------------------------------------------
@@ -317,6 +321,13 @@ async def pump(
     *,
     on_bytes: OnBytes,
     request_body: BodyForwarder | None = None,
+    upstream_sent: int = 0,
 ) -> PumpOutcome:
-    """Move bytes until a normal finish or a limit; see the module docstring."""
-    return await _Pump(client, upstream, bounds, on_bytes, request_body).run()
+    """Move bytes until a normal finish or a limit; see the module docstring.
+
+    ``upstream_sent`` is the bytes the caller already forwarded upstream (the
+    tunnel's TLS record header); they count against the upstream byte cap.
+    """
+    return await _Pump(
+        client, upstream, bounds, on_bytes, request_body, upstream_sent
+    ).run()

@@ -5,8 +5,8 @@ Every accepted connection runs under one wrapper that turns an unexpected
 treats ``CancelledError`` caused by ``ConnectionHandle.abort`` as a normal close.
 Nothing here logs a host, a path, a header or exception text.
 
-In this story an allowed request is not yet forwarded: ``_serve_allowed`` is the
-seam the tunnel and the plain-HTTP forwarder replace.
+An allowed ``CONNECT`` is served by ``egress.tunnel``; plain HTTP is not
+forwarded yet (``_serve_allowed`` is the seam).
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from egress.resolve import Resolver
 from egress.responses import refusal_response
 from egress.sockets import bind_unix_socket, unlink_socket
 from egress.tokens import TOKEN_STATUSES
+from egress.tunnel import serve_connect
 from egress.types import Allowed, EgressConfig, Pinned, Refused
 
 _log = logging.getLogger("egress")
@@ -549,9 +550,35 @@ class EgressServer:
         request: ProxyRequest,
         allowed: Allowed,
     ) -> None:
-        """The seam for the tunnel and the forwarder; nothing is dialled yet."""
-        del request, allowed
-        await self._refuse(reader, writer, handle, conn, "connect_failed", 502)
+        """CONNECT tunnels (US-007); plain HTTP is not forwarded yet (US-008)."""
+        ctx = conn.ctx
+        if request.method != "CONNECT" or ctx is None:
+            await self._refuse(reader, writer, handle, conn, "connect_failed", 502)
+            return
+
+        async def refuse(token: str, status: int, challenge: bool) -> None:
+            await self._refuse(
+                reader, writer, handle, conn, token, status, challenge=challenge
+            )
+
+        def response_sent() -> None:
+            conn.response_sent = True
+
+        try:
+            await serve_connect(
+                reader,
+                writer,
+                handle,
+                ctx,
+                allowed,
+                bounds=self._bounds,
+                metrics=self._metrics,
+                open_upstream=self._open_upstream,
+                refuse=refuse,
+                on_response_sent=response_sent,
+            )
+        finally:
+            conn.ctx = None  # the tunnel released it
 
     # -- shutdown ----------------------------------------------------------
 
