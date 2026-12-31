@@ -153,36 +153,36 @@ socket.
 - No logging in this module.
 
 **Acceptance Criteria:**
-- [ ] `canonical` is key-order independent, compact and ASCII, and covers the nested snapshot object
+- [x] `canonical` is key-order independent, compact and ASCII, and covers the nested snapshot object
       (a test reorders keys at both levels and gets identical bytes)
-- [ ] `verify(key, fields, sign(key, fields))` is true; flipping one byte of any field, of the nested
+- [x] `verify(key, fields, sign(key, fields))` is true; flipping one byte of any field, of the nested
       snapshot, or of the MAC makes it false
-- [ ] `decode_line` refuses non-JSON, non-object top level, a duplicate key at the top level, a
+- [x] `decode_line` refuses non-JSON, non-object top level, a duplicate key at the top level, a
       duplicate key inside `snapshot`, and `NaN`, each as `malformed`, and the raised exception's
       `__cause__` and `__context__` are `None`
-- [ ] `validate_fields` refuses each row of the strict-type list (one parametrised case per row,
+- [x] `validate_fields` refuses each row of the strict-type list (one parametrised case per row,
       including `ts=true`, `ts=1.0`, `lease="60"`, a 31-char nonce, an uppercase-hex id, an extra
       field) as `malformed`
-- [ ] The largest valid snapshot (64 read and 64 act origins, each at the maximum host length `parse`
+- [x] The largest valid snapshot (64 read and 64 act origins, each at the maximum host length `parse`
       accepts, and 256 denied hosts of 253 characters), wrapped in a signed register message, is at most
       `MAX_LINE_BYTES`; the test prints its size so the headroom is visible
-- [ ] `decode_line` on 100 000 nested `[` characters, on invalid UTF-8, and on a top-level number each
+- [x] `decode_line` on 100 000 nested `[` characters, on invalid UTF-8, and on a top-level number each
       raise `ProtocolError("malformed")` (no `RecursionError` or `TypeError` escapes)
-- [ ] `verify` returns `False` (and raises nothing) for a `mac` of `None`, `123`, `"é"*64`, 63 hex
+- [x] `verify` returns `False` (and raises nothing) for a `mac` of `None`, `123`, `"é"*64`, 63 hex
       chars and 64 uppercase hex chars
-- [ ] `parse_key`: 32 bytes accepted; 31 refused; `b"<64 hex>\n"` yields the 64 bytes; `b"x"*40 +
+- [x] `parse_key`: 32 bytes accepted; 31 refused; `b"<64 hex>\n"` yields the 64 bytes; `b"x"*40 +
       b"\n\n"` keeps one newline; the exception text contains neither the bytes nor a length
-- [ ] `parse_key(generate_key())` returns 64 bytes; two calls differ
-- [ ] `key_from_file`: a 0440 and a 0400 regular file load; a 0460 (group-writable) file, a 0442
+- [x] `parse_key(generate_key())` returns 64 bytes; two calls differ
+- [x] `key_from_file`: a 0440 and a 0400 regular file load; a 0460 (group-writable) file, a 0442
       (world-writable) file, a symlink and a directory each raise `key_unsafe`; a missing path raises
       `key_unavailable`; no exception text contains the path's contents
-- [ ] `repr(cred)` and `str(cred)` do not contain the secret; `proxy_authorization()` round-trips
-- [ ] A subprocess import of `egress.registry_protocol` leaves none of `retrieval_app`, `torch`,
+- [x] `repr(cred)` and `str(cred)` do not contain the secret; `proxy_authorization()` round-trips
+- [x] A subprocess import of `egress.registry_protocol` leaves none of `retrieval_app`, `torch`,
       `egress.registry`, `egress.sessions` in `sys.modules`
-- [ ] Tests written/updated for new functionality (`tests/test_egress_registry_protocol.py`)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality (`tests/test_egress_registry_protocol.py`)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
