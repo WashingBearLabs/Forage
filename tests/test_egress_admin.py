@@ -610,3 +610,138 @@ def test_serve_starts_the_admin_socket_and_sigterm_unlinks_it(
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+# -- the status subcommand (egress-health US-002) ---------------------------
+
+
+async def _status_proc(*args: str) -> tuple[int, str, str]:
+    code = (
+        "import sys; from egress.__main__ import main;"
+        "rc = main(sys.argv[1:]);"
+        "print('MODS=' + ','.join(m for m in ('retrieval_app', 'torch')"
+        " if m in sys.modules), file=sys.stderr); sys.exit(rc)"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        "-c",
+        code,
+        "status",
+        *args,
+        cwd=_ROOT,
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(_ROOT)},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 10)
+    return proc.returncode or 0, out.decode(), err.decode()
+
+
+async def test_status_healthy_subprocess_fast_and_light(
+    short_socket_dir: Path,
+) -> None:
+    server, path = build(short_socket_dir)
+    async with running(server):
+        start = time.monotonic()
+        rc, out, err = await _status_proc("--socket", path)
+        elapsed = time.monotonic() - start
+    assert rc == 0 and elapsed < 3
+    assert StatusView.model_validate_json(out).status == "healthy"
+    assert err.strip() == "MODS="
+
+
+async def test_status_degraded_is_still_exit_0(short_socket_dir: Path) -> None:
+    server, path = build(
+        short_socket_dir,
+        sessions=SessionsStatus(
+            live=0,
+            max_sessions=64,
+            key_available=False,
+            reaper_age_s=0.1,
+            clock_regressed=False,
+        ),
+    )
+    async with running(server):
+        rc, out, _ = await _status_proc("--socket", path)
+    assert rc == 0 and '"degraded"' in out
+
+
+async def _serve_raw(path: str, reply: bytes | None, hang: bool = False) -> Any:
+    async def handler(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        if hang:
+            await asyncio.sleep(10)
+        elif reply is not None:
+            writer.write(reply)
+            await writer.drain()
+        writer.close()
+
+    return await asyncio.start_unix_server(handler, path)
+
+
+def _http(body: bytes) -> bytes:
+    return b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _http(b"not json"),
+        _http(b'{"schema_version": 1}'),
+        _http(b"[]"),
+        b"HTTP/1.1 404 Not Found\r\n\r\n",
+        b"",
+    ],
+)
+async def test_status_bad_answers_exit_1(short_socket_dir: Path, reply: bytes) -> None:
+    path = str(short_socket_dir / "s.sock")
+    srv = await _serve_raw(path, reply)
+    try:
+        rc, out, err = await _status_proc("--socket", path)
+    finally:
+        srv.close()
+    assert rc == 1 and out == ""
+    assert err.strip().splitlines() == [
+        "egress status: unavailable",
+        "MODS=",
+    ]
+
+
+async def test_status_no_socket_and_refused_exit_1(short_socket_dir: Path) -> None:
+    missing = str(short_socket_dir / "none.sock")
+    rc, _, err = await _status_proc("--socket", missing)
+    assert rc == 1 and "egress status: unavailable" in err
+    stale = short_socket_dir / "stale.sock"
+    srv = await asyncio.start_unix_server(lambda r, w: None, str(stale))
+    srv.close()
+    rc, _, err = await _status_proc("--socket", str(stale))
+    assert rc == 1 and "Traceback" not in err
+
+
+async def test_status_timeout_exit_1(short_socket_dir: Path) -> None:
+    path = str(short_socket_dir / "h.sock")
+    srv = await _serve_raw(path, None, hang=True)
+    try:
+        start = time.monotonic()
+        rc, _, err = await _status_proc("--socket", path)
+        elapsed = time.monotonic() - start
+    finally:
+        srv.close()
+    assert rc == 1 and elapsed < 5
+    assert "egress status: unavailable" in err
+
+
+async def test_invalid_overlay_still_tries_the_shipped_default(
+    short_socket_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import egress.__main__ as cli
+
+    server, path = build(short_socket_dir)
+    monkeypatch.setenv(CONFIG_OVERLAY_ENV_VAR, str(short_socket_dir / "missing.yaml"))
+    monkeypatch.setattr(cli, "DEFAULT_ADMIN_SOCKET_PATH", path)
+    async with running(server):
+        rc = await asyncio.to_thread(cli.main, ["status"])
+    assert rc == 0

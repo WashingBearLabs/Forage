@@ -10,9 +10,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import socket
 import sys
+import time
 from typing import NoReturn
 
+from egress.bounds import DEFAULT_ADMIN_SOCKET_PATH
 from egress.config import EgressConfigError, ProxyConfig, load_proxy_config
 from egress.logs import configure_logging
 
@@ -20,6 +23,11 @@ USAGE = "usage: python -m egress serve"
 MSG_BAD_ARGUMENTS = "egress: invalid arguments"
 EXIT_USAGE = 2
 EXIT_BOOT_REFUSED = 2
+MSG_STATUS_UNAVAILABLE = "egress status: unavailable"
+EXIT_STATUS_UNAVAILABLE = 1
+STATUS_TIMEOUT_SECONDS = 2.0
+STATUS_MAX_BYTES = 1 << 20
+_STATUS_REQUEST = b"GET /status HTTP/1.1\r\nHost: egress\r\nConnection: close\r\n\r\n"
 
 _log = logging.getLogger("egress")
 
@@ -51,6 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="run the proxy",
         allow_abbrev=False,
     )
+    status_parser = commands.add_parser(
+        "status",
+        usage=USAGE,
+        help="probe the admin socket (the container healthcheck)",
+        allow_abbrev=False,
+    )
+    status_parser.add_argument("--socket", default=None)
     return parser
 
 
@@ -112,8 +127,64 @@ def serve() -> int:
     return _serve(cfg)
 
 
+def _admin_socket_path(explicit: str | None) -> str:
+    """``--socket``, else the effective config's path, else the shipped default.
+
+    The healthcheck must not depend on an overlay being valid.
+    """
+    if explicit is not None:
+        return explicit
+    try:
+        return load_proxy_config().admin_socket_path
+    except Exception:
+        return DEFAULT_ADMIN_SOCKET_PATH
+
+
+def _fetch_status(path: str) -> str:
+    """One ``GET /status`` under a single deadline; the body text or an error."""
+    deadline = time.monotonic() + STATUS_TIMEOUT_SECONDS
+    chunks: list[bytes] = []
+    size = 0
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(STATUS_TIMEOUT_SECONDS)
+        sock.connect(path)
+        sock.sendall(_STATUS_REQUEST)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            sock.settimeout(remaining)
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > STATUS_MAX_BYTES:
+                raise ValueError
+            chunks.append(chunk)
+    head, sep, body = b"".join(chunks).partition(b"\r\n\r\n")
+    if not sep or not head.startswith((b"HTTP/1.1 200 ", b"HTTP/1.0 200 ")):
+        raise ValueError
+    return body.decode("utf-8")
+
+
+def status(explicit_socket: str | None) -> int:
+    """Liveness probe: exit 0 on any valid document (degraded included)."""
+    from egress.status import StatusView
+
+    try:
+        body = _fetch_status(_admin_socket_path(explicit_socket))
+        StatusView.model_validate_json(body)
+    except Exception:
+        print(MSG_STATUS_UNAVAILABLE, file=sys.stderr)
+        return EXIT_STATUS_UNAVAILABLE
+    print(body)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
+    if args.command == "status":
+        return status(args.socket)
     return serve()
 
 
