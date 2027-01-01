@@ -313,6 +313,23 @@ Backed by `retrieval_app.McpMetrics` (contract 1.10.0). Always present; every co
 | `tool_errors.<kind>` | counter | A tool call ends `isError`. Kinds: `invalid_arguments` (arguments failed the mirrored route's request model), `unknown_tool`, `internal` (an unexpected failure, or a pipeline error code not listed), and one per pipeline error code: `blocked_domain`, `busy`, `content_too_large`, `extraction_failed`, `fetch_error`, `fetch_timeout`, `invalid_url`, `private_ip`, `search_unavailable`, `searxng_error`, `searxng_unavailable`. | Read it like the matching `/search` or `/retrieve` error counter. A rising `invalid_arguments` or `unknown_tool` means a client is calling with a stale tool schema (compare against `contract/mcp-tools.json`); a rising `internal` deserves a log read. |
 | `refusals.<kind>` | counter | A request under `/mcp` is refused before a tool runs, counted once under the first check that refused it. Kinds: `auth` (401), `too_large` (413), `bad_request` (400), `host` (421), `origin` (403), `method_not_allowed` (405), `not_acceptable` (406), `not_found` (404). | `host` or `origin` rising: a client is reaching `/mcp` under a name or page origin not in the allowlist (misconfiguration or a DNS-rebinding attempt). `auth` rising: a client without the token. |
 
+### `egress`
+
+Contract 1.11.0. Always present; read from memory on each scrape, never from the network. `configured` is `false` without `FORAGE_EGRESS_STATUS_SOCKET`. Every key is fixed; none is derived from a token, host or session. The proxy's own full counters are on its admin socket (`python -m egress status`); `/metrics` carries totals only. See `docs/egress.md`.
+
+| Key | Kind | Meaning | A rising value means |
+|-----|------|---------|----------------------|
+| `configured` | bool | An egress proxy status socket is configured. | `false` while you expect the proxy: the compose profile is off or the variable is unset. |
+| `polls.ok`, `polls.failed` | counter | This API's own status polls that returned a valid document, or failed for any cause. Staleness never resets them. | `failed` rising: the proxy is down, slow or on an incompatible schema; read the `egress_watch` log line for the cause. |
+| `proxy.status` | enum | `healthy`, `degraded`, or `unknown`. `unknown` is the **staleness flag**: no proxy is configured, none has answered, or its last answer is more than 30 seconds old. While `unknown` every number in `proxy` is `0`, so a dead proxy never shows old numbers as current. | `degraded`: see `/health` `egress_proxy_degraded`. `unknown` with `configured: true`: `egress_proxy_unavailable`. |
+| `proxy.connections_total` | counter | Every connection the proxy accepted, all kinds. | Egress traffic. |
+| `proxy.refusals_total` | counter | Every refusal, all tokens. The per-token split is on the admin socket only. | A client is asking for refused destinations. |
+| `proxy.bytes.upstream`, `proxy.bytes.downstream` | counter | Bytes relayed toward the target and back to the client. | Volume through the proxy. |
+| `proxy.sessions_live` | gauge | Sessions registered and unexpired. | Sessions are not being closed or expiring. |
+| `proxy.active.open`, `proxy.active.pending` | gauge | Connections open, and accepted but not yet decided. | Approaching `max_connections` or `max_pending`. |
+
+The proxy's status document also carries `outcomes`, the connections that ended without a refusal. The keys are closed (`egress/tokens.py` `OUTCOME_KEYS`): `client_gone` (the client closed first) and `upstream_gone` (the target closed first). They are not refusals and are not in `/metrics`; read them with `python -m egress status`.
+
 ### Reading `promptguard_loaded: false`
 
 `/health` says the classifier is not loaded; `/metrics.model` says why it is not loaded *yet*:
@@ -444,6 +461,26 @@ A token-less container logs `weights_fetch_skipped`, `weights_mirror_skipped`, `
 - `mcp_tool_internal_error — <ExceptionType>` (`mcp_surface`): a tool failed unexpectedly; the call ends `isError` and counts under `/metrics.mcp.tool_errors.internal`.
 - `mcp_response_replaced — invalid JSON body` and `mcp_response_replaced — non-JSON content type, status <code>` (`mcp_surface`): the response scrub could not read an SDK response and served the fixed `-32603` body instead (fail closed).
 - `Invalid Host header` / `Invalid Origin header` (`mcp.server.transport_security`, the SDK): a Host/Origin refusal, with the caller's value stripped by `mcp_surface.TransportSecurityLogFilter`.
+
+**Egress proxy (`python -m egress serve`, contract 1.11.0)** — fixed lines on the proxy's stderr; no URL, host, credential, session token or exception text is ever logged, and any foreign log record is rewritten to a fixed line. The prefixes (`egress/logs.py` `LOG_FORMATS`):
+
+| Line prefix | Operator meaning |
+|-------------|------------------|
+| `egress_started —` | The proxy booted and is listening. |
+| `egress_stopped` | The proxy shut down. |
+| `egress_refused_boot reason=` | The proxy refused to boot on a fixed token (bad socket path, bad denylist entry, ...). |
+| `allow session=` | A connection passed every check. |
+| `refuse reason=` | A connection was refused with a closed refusal token. |
+| `close reason=` | A connection ended for a closed reason (idle, lifetime, byte cap, session closed). |
+| `challenge` | A client was sent an authentication challenge. |
+| `session_reaped session=` | An expired session was removed. |
+| `registry ok op=` | The registration socket served a `register`, `renew` or `revoke`. |
+| `registry refuse reason=` | The registration socket refused a request with a closed reason. |
+| `admin_refuse reason=` | The admin socket refused a request. |
+| `internal_error type=` | An unexpected failure; the exception's type name only. |
+| `foreign_log level=` | A record from outside the egress logger, rewritten to this fixed line. |
+
+The API side logs `egress_watch fresh=<true/false> cause=<ok/unreachable/timeout/oversize/malformed/schema> type=<name>` on the `egress_watch` logger, once per change of freshness or cause.
 
 ### Per-request lines on a degraded container
 

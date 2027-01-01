@@ -111,6 +111,7 @@ FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egr
 
 - **Both `-f` files are named on purpose.** `minimal.yml` sets the project name `forage-minimal`; a command naming only `egress.yml` lands in another project with empty volumes. `full.yml` users substitute it for the first file.
 - **`--profile egress` is required.** Without it nothing starts, and `/health` reports `egress_proxy_unavailable`, loudly and as intended.
+- **`FORAGE_EGRESS_STATUS_SOCKET`** is set by `compose/egress.yml` on the API service to the admin socket path (`/run/forage/egress-admin/admin.sock`), so `/health` and `/metrics` can read the proxy's status. Unset, nothing is polled and the API reports no egress proxy. The key reference is in [`docs/configuration.md`](configuration.md).
 - **`egress-keygen`** is a one-shot service that runs `keygen --if-missing`. The first `up` writes the key; every later `up` exits 0 with one fixed line saying a valid key already exists. The proxy waits on it with `condition: service_completed_successfully`.
 
 ### Socket directories and groups

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, cast, get_args
 
 import pytest
 import yaml
 
+from egress import logs as egress_logs
 from egress import status as egress_status
 from egress import tokens as egress_tokens
 from egress.registry_protocol import CLIENT_REASONS, REGISTRY_REASONS
@@ -226,3 +228,92 @@ def test_a_token_with_no_docs_row_fails_the_token_check(
     assert _missing_from_docs(_proxy_code_side()) == {"new_token"}
     with pytest.raises(AssertionError):
         assert set(_proxy_doc_rows()) == _proxy_code_side()
+
+
+# --- Reference pages: config table, env names, monitoring ------------------
+
+_CONFIG_DOC = (_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+_ENV_REF = (_ROOT / "kit_tools" / "docs" / "ENV_REFERENCE.md").read_text(
+    encoding="utf-8"
+)
+_MONITORING = (_ROOT / "kit_tools" / "docs" / "MONITORING.md").read_text(
+    encoding="utf-8"
+)
+_ENV_NAME = re.compile(r"FORAGE_EGRESS_[A-Z_]+")
+
+
+def _git_grep_names(*pathspec: str) -> set[str]:
+    done = subprocess.run(
+        ["git", "grep", "-hoE", _ENV_NAME.pattern, "--", *pathspec],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return set(done.stdout.split())
+
+
+def _code_env_names() -> set[str]:
+    return _git_grep_names("*.py", ":!tests/", ":!scripts/")
+
+
+def _compose_env_names() -> set[str]:
+    return _git_grep_names("compose/")
+
+
+def test_every_egress_config_row_has_default_range_and_purpose() -> None:
+    rows = _rows(_section(_CONFIG_DOC, "### The `egress:` block"))
+    assert rows
+    for row in rows:
+        assert len(row) == 4, row
+        assert all(cell.strip() for cell in row), row
+
+
+def test_the_egress_block_links_to_the_operator_guide() -> None:
+    assert "docs/egress.md" in _section(_CONFIG_DOC, "### The `egress:` block")
+
+
+def test_every_env_name_the_code_reads_is_in_both_references() -> None:
+    names = _code_env_names()
+    assert "FORAGE_EGRESS_STATUS_SOCKET" in names
+    env_table = _section(_CONFIG_DOC, "### Runtime")
+    for name in names:
+        assert f"`{name}`" in env_table, name
+        assert f"`{name}`" in _ENV_REF, name
+
+
+def test_every_compose_env_name_is_in_env_reference_and_the_guide() -> None:
+    names = _compose_env_names()
+    assert "FORAGE_EGRESS_IMAGE" in names
+    for name in names:
+        assert f"`{name}`" in _ENV_REF, name
+        assert name in _DOC, name
+
+
+def test_a_compose_only_name_is_never_read_by_code_or_in_the_env_table() -> None:
+    compose_only = _compose_env_names() - _code_env_names()
+    assert "FORAGE_EGRESS_IMAGE" in compose_only
+    env_table = _section(_CONFIG_DOC, "### Runtime")
+    for name in compose_only:
+        assert name not in env_table, name
+    assert "not read by the app" in _ENV_REF
+
+
+def test_every_proxy_log_prefix_is_in_the_closed_vocabularies() -> None:
+    vocab = _section(_MONITORING, "### Closed vocabularies")
+    for prefix in egress_logs.LOG_FORMATS:
+        assert prefix in vocab, prefix
+
+
+def test_every_outcome_key_is_in_the_egress_metrics_subsection() -> None:
+    section = _section(_MONITORING, "### `egress`")
+    for key in egress_tokens.OUTCOME_KEYS:
+        assert key in section, key
+
+
+def test_monitoring_names_the_capability_and_both_api_reasons() -> None:
+    assert "egress_proxy" in _MONITORING
+    reasons = [r for r in get_args(DegradedReason) if r.startswith("egress_")]
+    assert len(reasons) == 2
+    for reason in reasons:
+        assert reason in _MONITORING, reason
