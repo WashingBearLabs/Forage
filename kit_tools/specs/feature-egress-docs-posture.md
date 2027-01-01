@@ -418,29 +418,29 @@ honest posture for T4.3.
     address-class policy + DNS pinning".
 
 **Acceptance Criteria:**
-- [ ] `git grep -n -e "never optional" -e "controls are non-optional" -- ':!docs/bootstrap-notes.md'
+- [x] `git grep -n -e "never optional" -e "controls are non-optional" -- ':!docs/bootstrap-notes.md'
       ':!kit_tools/SESSION_LOG.md' ':!kit_tools/arch/DECISIONS.md' ':!kit_tools/specs/'
       ':!tests/test_posture_wording.py'` returns nothing (specs discuss the phrase by name; the
       tracked-file guard below covers them against the whole needles)
-- [ ] Each of the six posture locations carries the replacement wording (or, for
+- [x] Each of the six posture locations carries the replacement wording (or, for
       `docs/configuration.md:77-79`, is scoped to the fetch routes); `PRODUCT_VISION.md:168`, `:233` and
       `README.md:46-49` carry the stated wording; the five "checked and kept" locations are recorded in
       Implementation Notes with their reasons
-- [ ] `tests/test_posture_wording.py::test_no_tracked_file_carries_a_stale_posture_sentence` passes with
+- [x] `tests/test_posture_wording.py::test_no_tracked_file_carries_a_stale_posture_sentence` passes with
       every spec under `kit_tools/specs/` tracked
-- [ ] README and `SECURITY.md` have their egress subsections at the stated positions, and SECURITY.md's
+- [x] README and `SECURITY.md` have their egress subsections at the stated positions, and SECURITY.md's
       "In scope" distinguishes default LAN reach (policy) from a refused-class reach (a bypass)
-- [ ] DECISIONS has the two entries named above (by heading), the 2026-12-23 entry carries the pointer,
+- [x] DECISIONS has the two entries named above (by heading), the 2026-12-23 entry carries the pointer,
       and the "Last updated" header is bumped
-- [ ] `tests/test_posture_wording.py` has both new stale needles, `REQUIRED_SENTENCES` with six entries,
+- [x] `tests/test_posture_wording.py` has both new stale needles, `REQUIRED_SENTENCES` with six entries,
       and both negative tests, and it passes
-- [ ] `kit_tools/arch/SECURITY.md` has a `## Egress Proxy` section that names the socket directories,
+- [x] `kit_tools/arch/SECURITY.md` has a `## Egress Proxy` section that names the socket directories,
       gids and modes as the control, and does not mention a read-only mount as a control
-- [ ] The vision's T4.3, T4.5 and Tier 4 slice lines carry the stated wording
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] The vision's T4.3, T4.5 and Tier 4 slice lines carry the stated wording
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
