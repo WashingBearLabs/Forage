@@ -857,9 +857,10 @@ class TestComposeFragmentValidation:
         self, jobs: dict[str, Any]
     ) -> None:
         step = _compose_egress_step(jobs)
+        # No FORAGE_EGRESS_IMAGE: the step validates the overlay's shipped
+        # default (the release pin), not a placeholder.
         assert step["env"] == {
             "SEARXNG_SECRET": "compose-config-validation-placeholder",
-            "FORAGE_EGRESS_IMAGE": "forage:lint-placeholder",
         }
         script = str(step.get("run", ""))
         for fragment in _COMPOSE_EGRESS_FRAGMENTS:
@@ -899,7 +900,10 @@ class TestComposeFragmentValidation:
     ) -> None:
         text = (_REPO_ROOT / "compose/egress.yml").read_text()
         declared = set(_REQUIRED_COMPOSE_VAR_RE.findall(text))
-        assert declared == {"FORAGE_EGRESS_IMAGE"}
+        # Since the v1.6.0 release prep FORAGE_EGRESS_IMAGE has a default, so
+        # the overlay declares no required variable. One added later must be
+        # supplied by the validating step.
+        assert declared == set()
         supplied = set(_compose_egress_step(jobs).get("env") or {})
         assert declared <= supplied
 

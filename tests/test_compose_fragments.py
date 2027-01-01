@@ -77,7 +77,7 @@ _FORAGE_SERVICE = "forage"
 
 # The forage release the fragments pin (hardening-release US-004). One edit here
 # at the next release, together with the two `image:` lines it checks.
-_FORAGE_RELEASE_TAG = "1.5.0"
+_FORAGE_RELEASE_TAG = "1.6.0"
 
 # Passed through to the forage service as bare names, like HF_TOKEN: set in
 # `compose/.env` they reach the container, left out they are genuinely unset
@@ -1048,12 +1048,14 @@ class TestGpuOverlay:
 _EGRESS_PATH = _COMPOSE_DIR / "egress.yml"
 _EGRESS_PROFILE = "egress"
 _EGRESS_KEY_PATH = "/run/forage/egress-key/registry.key"
-_EGRESS_IMAGE_RE = re.compile(r"^\$\{FORAGE_EGRESS_IMAGE:\?[^}]+\}$")
+# Since the v1.6.0 release prep the variable has a default: the same forage
+# release the base fragments pin (docs/releases.md "Cutting a release").
+_EGRESS_IMAGE_RE = re.compile(r"^\$\{FORAGE_EGRESS_IMAGE:-([^}]+)\}$")
 # The header's canonical command lines, shared with spec 6's guide.
 _EGRESS_HEADER_COMMANDS = [
-    "#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml"
+    "#   docker compose -f compose/minimal.yml"
     " -f compose/egress.yml --profile egress up -d",
-    "#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml"
+    "#   docker compose -f compose/minimal.yml"
     " -f compose/egress.yml --profile egress run --rm egress-keygen --rotate",
 ]
 _EGRESS_HEADER_COMMAND_RE = re.compile(
@@ -1091,14 +1093,23 @@ class TestEgressOverlay:
     ) -> None:
         assert services[name]["profiles"] == [_EGRESS_PROFILE]
 
-    def test_every_image_is_the_same_required_variable(
-        self, services: dict[str, dict[str, Any]]
+    def test_every_image_is_the_same_variable_defaulting_to_the_release_pin(
+        self, services: dict[str, dict[str, Any]], fragments: dict[str, dict[str, Any]]
     ) -> None:
         images = {name: svc["image"] for name, svc in services.items()}
         assert len(set(images.values())) == 1, images
         image = next(iter(images.values()))
-        assert _EGRESS_IMAGE_RE.match(image), image
-        assert "docs/egress.md" in image and "1.11.0" in image
+        match = _EGRESS_IMAGE_RE.match(image)
+        assert match, image
+        default = match.group(1)
+        assert default.endswith(f":{_FORAGE_RELEASE_TAG}"), default
+        for name in _FRAGMENTS:
+            base = _services(fragments[name])[_FORAGE_SERVICE]
+            assert base["image"] == default, (
+                f"compose/egress.yml's FORAGE_EGRESS_IMAGE default {default!r} is "
+                f"not compose/{name}.yml's forage pin {base['image']!r}; move "
+                "them together at every release cut."
+            )
 
     @pytest.mark.parametrize("name", ["egress-keygen", "egress-proxy"])
     def test_the_new_services_are_hardened(

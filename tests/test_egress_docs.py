@@ -178,7 +178,7 @@ def test_the_compose_block_is_the_canonical_up_command() -> None:
     (expected,) = [c for c in commands if c.endswith(" up -d")]
     line = _single_line("egress-compose")
     assert line == expected
-    assert line.startswith("FORAGE_EGRESS_IMAGE=")
+    assert line.startswith("docker compose ")
     assert "-f compose/minimal.yml -f compose/egress.yml" in line
     assert "--profile egress" in line
 

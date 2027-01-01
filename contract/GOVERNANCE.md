@@ -70,15 +70,18 @@ contract `1.3.0`, whose window opened in
 US-002. Withdrawing a defective image does not withdraw its contract version.
 The archived release spec's US-005 handoff records replacement verification;
 `docs/releases.md` records completed recovery and withdrawal.
-The last published mapping is image `v1.5.0` (2026-12-27, verified): contract `1.9.0`, which
+The next mapping is **prepared, not yet published**: image `v1.6.0` serves contract `1.11.0`,
+which carries 1.10.0 too (it was not published separately). The last published mapping is
+image `v1.5.0` (2026-12-27, verified): contract `1.9.0`, which
 carries 1.6.0, 1.7.0 and 1.8.0 too (none was published separately). Before it, image `v1.4.0`
 (2026-10-11, verified) served contract `1.5.0`, which
 carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10). Before that,
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
 **No compatibility window is open.** A process built from this tree reports contract
-`1.11.0` on `/health`: `1.11.0` is on `main`, unreleased, and `1.9.0` ships in image `v1.5.0`.
-The `1.11.0` entry (`egress-proxy`) is held open: `/health` capabilities gains `egress_proxy`,
+`1.11.0` on `/health`: `1.11.0` is on `main`, prepared as image `v1.6.0` and not yet published,
+and `1.9.0` ships in image `v1.5.0`.
+The `1.11.0` entry (`egress-proxy`) is closed: `/health` capabilities gains `egress_proxy`,
 `degraded_reasons` gains `egress_proxy_unavailable` and `egress_proxy_degraded`, and `/metrics`
 gains an `egress` section of totals (ruling (r)).
 The `1.10.0` entry (`mcp-surface`) is closed: `/health` capabilities gains `mcp`, `/metrics`

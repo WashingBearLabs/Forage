@@ -421,7 +421,7 @@ too-short value refuses boot with `ApiTokenConfigurationError`, after a WARNING
 (`api_token_invalid` or `api_token_too_short`) that names the variable, never its value.
 
 **Check that it took effect:** `/health` `auth_required` must be `true`. An image older
-than contract `1.9.0` (image `1.5.0`, the compose pin; `1.4.0` and earlier) ignores
+than contract `1.9.0` (image `1.4.0` and earlier; `1.5.0` and the `1.6.0` compose pin honour it) ignores
 the variable and stays unauthenticated.
 
 **Guarded routes.** When the token is set, `/metrics`, `/search`, `/retrieve`,

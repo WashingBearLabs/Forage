@@ -10,6 +10,7 @@ entries, bounded providers, an operator-sizable envelope, and model-selection to
 at contract **1.3.0**. At v1.2.1 only the 22M was allowlisted.
 **Status:** Shipped and verified (2026-09-23). v1.2.0 was withdrawn after its
 default-model failure. [Handoff](../specs/archive/feature-hardening-release.md).
+**Next release:** MINOR `v1.6.0` / contract `1.11.0` (T4.3 egress proxy and T4.2 MCP surface; carries 1.10.0), prepared and **not yet published**.
 **Current release:** MINOR `v1.5.0` / contract `1.9.0` (policy core, TLS impersonation, web fidelity, config overlay; carries 1.6.0–1.8.0), **published 2026-12-27 and verified**. `main` carries contract `1.11.0` (T4.3 egress proxy, on top of the T4.2 MCP surface at 1.10.0), unreleased.
 **Previous release:** MINOR `v1.4.0` / contract `1.5.0`, **published 2026-10-11 and verified** (`epic-forage-inference-backends` with the never-published v1.3.0 folded in, owner ruling 2026-10-10). Previously published: PATCH `v1.2.2` (`epic-forage-injection-corpus` spec 0) makes the 86M
 selectable via `FORAGE_MODEL_ID` with the 22M default, contract 1.3.0 unchanged;

@@ -361,6 +361,9 @@ MINOR when fields are only added.
   network-guarantee posture is restated around the proxy. A documentation-only
   change: no shape moves, so it rides this MINOR with no separate PATCH. This
   entry is closed.
+  Release note (``v1.6.0``): 1.10.0 was never published separately. A
+  consumer moving from 1.9.0 (image ``v1.5.0``) takes the 1.10.0 and 1.11.0
+  entries together: both ship in the same image.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

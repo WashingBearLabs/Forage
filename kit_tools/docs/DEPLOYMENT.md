@@ -87,7 +87,8 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
 ## Pre-deploy Checklist
 
 1. **Pick a tag.** The current release is `v1.5.0` / contract `1.9.0`,
-   published 2026-12-27 and verified. Pin its full semver (`1.5.0`) or the `@sha256:` digest
+   published 2026-12-27 and verified (`v1.6.0` / contract `1.11.0` is prepared and not yet
+   published; the compose fragments already pin it). Pin its full semver (`1.5.0`) or the `@sha256:` digest
    recorded in `docs/releases.md` (v1.5.0: `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`; v1.4.0: `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`; v1.2.2: `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`);
    never pin `latest`, and treat `sha-<short>` tags from `main` as unreleased.
    Neither v1.2.0 (default model rejected) nor v0.9.2-rc (cold parity failure)
@@ -117,7 +118,7 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
    same two files. The anchor at `HEAD` is
    `492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`.
 4. **Check contract compatibility.** The image tag and `contract_version` are independent
-   semvers — image `1.5.0` serves contract `1.9.0`. Compare the consumer's expected MAJOR
+   semvers — image `1.6.0` serves contract `1.11.0`. Compare the consumer's expected MAJOR
    against `info.version` in the `openapi.yaml` you just extracted; a MAJOR mismatch means
    **do not deploy** (the consumer is expected to refuse activation, `CLAUDE.md`
    invariant 4). Compare contracts, never `sanitizer_revision`, which has deliberately
@@ -144,9 +145,10 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
 
 Both fragments are standalone (no `extends`), validated by CI's `lint` job with
 `docker compose config -q`, and share the fixed-name volume `forage-model-cache`. **They
-pin `ghcr.io/washingbearlabs/forage:1.5.0` and
+pin `ghcr.io/washingbearlabs/forage:1.6.0` and
 `ghcr.io/washingbearlabs/forage-searxng:0.1.1-rc`.** The companion is published;
-`1.5.0` was published 2026-12-27 and verified (its merge-to-publication window, PR #68 merged
+`1.6.0` is **not yet published** (pulls fail with `manifest unknown` until the `v1.6.0` tag
+publishes); `1.5.0` was published 2026-12-27 and verified (its merge-to-publication window, PR #68 merged
 as `7643950` and tagged at `5b74487`, is closed); `1.4.0` was published 2026-10-11 and verified (its merge-to-publication window, PR #48 merged as `49de6cc`, is closed); `1.2.2` was published 2026-10-04 and verified (index
 `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`; its window, PR #36 merged as `c213bbf`, is closed). `1.2.1` remains published and
 verified; never roll back to withdrawn v1.2.0.
@@ -220,7 +222,7 @@ docker run --rm -p 127.0.0.1:8020:8020 \
   --env-file ./forage.env \
   -v forage-model-cache:/app/model-cache \
   -v "$PWD/config.yaml:/app/config.yaml:ro" \
-  ghcr.io/washingbearlabs/forage:1.5.0
+  ghcr.io/washingbearlabs/forage:1.6.0
 ```
 
 The env file carries `HF_TOKEN` and, if you run a Valkey, `VALKEY_URL`; only a *fully
@@ -239,7 +241,7 @@ warning and every key falls back to its code default, while a malformed `extract
    configurable via `FORAGE_CPUS` / `FORAGE_MEM_LIMIT` — see `docs/configuration.md` § Sizing the container).
    Once weights land, expect `promptguard_loaded: true`,
    `capabilities.search_sanitization: 1`, `contract_version` matching the image's own
-   contract (`"1.9.0"` for `v1.5.0`; `"1.5.0"` for `v1.4.0`; `"1.3.0"` for `v1.2.2` and `v1.2.1`), and
+   contract (`"1.11.0"` for `v1.6.0`; `"1.9.0"` for `v1.5.0`; `"1.5.0"` for `v1.4.0`; `"1.3.0"` for `v1.2.2` and `v1.2.1`), and
    `cache_backend` reading `valkey` (with `cache_connected: true`) under `full.yml` or
    `memory` under `minimal.yml`. A failed acquisition retries in the background at 30 s,
    doubling to a 600 s ceiling with +/-20% jitter, forever; it converges in place without a
@@ -263,7 +265,7 @@ warning and every key falls back to its code default, while a malformed `extract
 
    ```bash
    curl -s http://127.0.0.1:8020/metrics | jq .model
-   curl -s http://127.0.0.1:8020/openapi.json | jq -r .info.version   # 1.9.0 on v1.5.0
+   curl -s http://127.0.0.1:8020/openapi.json | jq -r .info.version   # 1.11.0 on v1.6.0
    ```
 
 3. **Run the contract smoke** from a checkout at the deployed tag. It polls `/health` until
@@ -409,12 +411,15 @@ the repository root. It adds `egress-keygen` (a one-shot that writes the registr
 and gives `forage` read access to the proxy's admin socket so `/health` and `/metrics` can report it.
 
 ```bash
-FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
+docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
 ```
 
-`FORAGE_EGRESS_IMAGE` is **required**, and must be an image at or after the first release carrying
-contract 1.11.0: the `1.5.0` pin has no `egress/` package. Put the variable on every command (`run`,
-`restart`, `down`), because Compose interpolates every service before it applies profiles. Passing the
+Every overlay service takes its image from `FORAGE_EGRESS_IMAGE`, which defaults to
+`ghcr.io/washingbearlabs/forage:1.6.0`, the same release the fragments pin and the first carrying
+contract 1.11.0 (**not yet published**: the pull fails with `manifest unknown` until the `v1.6.0` tag
+publishes). Set it only to run another image at or after that release, and then put it on every
+command (`run`, `restart`, `down`), because Compose interpolates every service before it applies
+profiles. Images before `1.6.0` have no `egress/` package. Passing the
 file without the profile starts no proxy, and `/health` reports `egress_proxy_unavailable` on purpose.
 The proxy reaches private and LAN addresses by default; narrow `egress.allowed_hosts` to change that.
 Socket groups, key rotation, volumes created by an older image and the refusal tokens are in

@@ -3319,3 +3319,16 @@ the 1.11.0 entry is Forage-only, and no Poppy source changed. The docstring is n
 document, so `contract/openapi.yaml` and its anchor do not move.
 Hand-checked at this close: rotation count eighty-nine, nineteen GOVERNANCE rulings (19 `### (`
 headings, equal to `len(_RULING_MARKERS)`).
+
+### The ninetieth rotation: the v1.6.0 release note on the 1.11.0 entry (release prep)
+
+`6450ac56…` → `d2ebc606…` (`d2ebc60665f0a6b5c3b3cca2a4e794603c58e8643faa2e8ccccad98d8e2d670d`).
+One hashed source moves: `pipeline/contract.py`, whose closed 1.11.0 entry gains a release note: 1.10.0
+was never published separately, so a consumer moving from 1.9.0 (image `v1.5.0`) takes the 1.10.0 and
+1.11.0 entries together. This follows the v1.5.0 precedent (eighty-fourth rotation). No hashed input
+changed. A read-only whole-file reversal of `contract.py` against `HEAD`, run on a copy of the tree, is
+also the all-reverted control and reproduces `6450ac56…` under default, `config.yaml` and
+`bench/config.yaml`. With `FORAGE_DEVICE=cuda` the value is `024eeed1…`
+(`024eeed135450c598b004019c0e934179f67eeb320e2c627d55de9e388537896`; reverted: `51ce475a…`).
+**No sanitization-behaviour change**: docstring text only. The docstring is not in the exported
+document, so `contract/openapi.yaml` and its anchor do not move. Not replayed to Poppy.

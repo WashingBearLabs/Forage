@@ -6,23 +6,27 @@
 # and /metrics. It is not a deployment on its own: merge it onto `minimal.yml`
 # (or `full.yml`) and run every command from the repository root.
 #
-# NEEDS an image at or after the first release carrying contract 1.11.0. The
-# 1.5.0 pin in minimal.yml has no `egress/` package and no status reader, so
-# every service here takes its image from FORAGE_EGRESS_IMAGE, required.
+# NEEDS an image at or after the first release carrying contract 1.11.0
+# (image 1.6.0). Every service here takes its image from FORAGE_EGRESS_IMAGE,
+# which defaults to the forage release minimal.yml pins (1.6.0, NOT YET
+# PUBLISHED: the pull fails with `manifest unknown` until the v1.6.0 tag
+# publishes). Set it only to run another image; an image older than 1.6.0 has
+# no `egress/` package and no status reader.
 #
 # POSTURE: private addresses are reachable by default. The proxy refuses
 # loopback, link-local and cloud metadata, but a host on your LAN is reachable
 # through it unless you narrow `egress.allowed_hosts`. docs/egress.md is the
 # reference.
 #
-#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
-#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress run --rm egress-keygen --rotate
+#   docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
+#   docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress run --rm egress-keygen --rotate
 #
 # `full.yml` users substitute it for the first `-f`. Both `-f` files are named
 # on purpose: minimal.yml sets the project name, and a command with only this
-# file lands in a different project with different, empty volumes. The
-# variable is on every command because Compose interpolates every service
-# before it applies profiles, so `run`, `restart` and `down` fail without it.
+# file lands in a different project with different, empty volumes. If you
+# set FORAGE_EGRESS_IMAGE, set it on every command: Compose interpolates every
+# service before it applies profiles, so a `run`, `restart` or `down` without
+# it resolves the default image instead.
 #
 # The overlay file is the switch. Passing this file without `--profile egress`
 # still gives `forage` its status variable but starts no proxy, so /health
@@ -40,7 +44,7 @@
 services:
   egress-keygen:
     profiles: [egress]
-    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    image: ${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}
     # The fixed part lives in `entrypoint` so that `run --rm egress-keygen
     # --rotate` replaces only `command`: it runs `keygen --out <path> --rotate`.
     # `--rotate` and `--if-missing` are mutually exclusive.
@@ -56,7 +60,7 @@ services:
 
   egress-proxy:
     profiles: [egress]
-    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    image: ${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}
     command: ["python", "-m", "egress", "serve"]
     restart: unless-stopped
     read_only: true
@@ -85,7 +89,7 @@ services:
       - egress-key:/run/forage/egress-key:ro
 
   forage:
-    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    image: ${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}
     group_add: ["3003"]
     environment:
       - FORAGE_EGRESS_STATUS_SOCKET=/run/forage/egress-admin/admin.sock
