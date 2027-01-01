@@ -356,7 +356,11 @@ MINOR when fields are only added.
   reasons and the section keeps working, and with no proxy configured nothing
   new is served but the zeroed section. The admin-socket document and the
   registration protocol are internal interfaces, not part of this contract.
-  The epic's final spec closes this entry.
+  Final continuation (``egress-docs-posture``): the operator guide and the
+  configuration, environment and monitoring references are written, and the
+  network-guarantee posture is restated around the proxy. A documentation-only
+  change: no shape moves, so it rides this MINOR with no separate PATCH. This
+  entry is closed.
 
 This is distinct from ``sanitizer_revision``
 (``pipeline/sanitizer_revision.py``, already on ``/health``, cached by Poppy

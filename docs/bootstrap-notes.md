@@ -3304,3 +3304,18 @@ on a copy of the tree, is also the all-reverted control and reproduces `35fcaf83
 (`dd7a5ff1b3ccec74bad76d81b035bcb115efeb72b9cf062ed9589f376c86ef5c`; reverted: `1c3ce26c…`).
 **No sanitization-behaviour change**: the contract docstring and `DegradedReason` only. Not replayed
 to Poppy. The epic's final spec records its own, later rotation when it closes the `1.11.0` entry.
+
+### The eighty-ninth rotation: contract 1.11.0 closes (`egress-docs-posture` US-004)
+
+`89c1f765…` → `6450ac56…` (`6450ac56ef2b274b8e849ae2d4941f2f36666da3e588bd765eebd524b1c52bd5`).
+One hashed source moves: `pipeline/contract.py` (a "Final continuation (`egress-docs-posture`)"
+paragraph on the `1.11.0` entry, ending "This entry is closed."). No hashed input changed. A
+read-only whole-file reversal of `contract.py` against `HEAD`, run on the tree, is also the
+all-reverted control and reproduces `89c1f765…` (spec 4's value) under default, `config.yaml` and
+`bench/config.yaml`. With `FORAGE_DEVICE=cuda` the value is `51ce475a…`
+(`51ce475aeebe3015292acbca3687a87e7dbc258a18c867b18201919b2a29e226`; reverted: `dd7a5ff1…`).
+No sanitization behaviour change (docstring-only edit to a hashed source). Not replayed to Poppy:
+the 1.11.0 entry is Forage-only, and no Poppy source changed. The docstring is not in the exported
+document, so `contract/openapi.yaml` and its anchor do not move.
+Hand-checked at this close: rotation count eighty-nine, nineteen GOVERNANCE rulings (19 `### (`
+headings, equal to `len(_RULING_MARKERS)`).
