@@ -1,6 +1,6 @@
 ---
 feature: egress-docs-posture
-status: active
+status: completed
 session_ready: true
 depends_on: [egress-policy, egress-listener, egress-sessions, egress-health, egress-packaging]
 vision_ref: "T4.3 — Egress proxy: operator docs, honest posture for the private-by-default ruling, contract close"
@@ -10,7 +10,8 @@ epic: forage-egress-proxy
 epic_seq: 6
 epic_final: true
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Feature Spec: Egress Docs, Posture and Contract Close
