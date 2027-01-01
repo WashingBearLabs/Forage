@@ -1,6 +1,6 @@
 ---
 feature: egress-packaging
-status: active
+status: completed
 session_ready: true
 depends_on: [egress-listener, egress-sessions, egress-health]
 vision_ref: "T4.3 — Egress proxy: own container behind a compose profile; proxy-level conformance in CI (T4.6 subset)"
@@ -10,7 +10,8 @@ epic: forage-egress-proxy
 epic_seq: 5
 epic_final: false
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Feature Spec: Egress Packaging and the CI Conformance Job
