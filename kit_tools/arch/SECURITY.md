@@ -89,7 +89,7 @@ Terminate per-caller authentication *in front of* Forage, in a reverse proxy, a 
 
 ### Reporting a vulnerability
 
-Use GitHub private vulnerability reporting (verified enabled 2026-09-11). There is no security email and no PGP key. The root `SECURITY.md` documents the acknowledgement window, credit policy, supported versions, and the fix path: a PR behind the six CI gates, a new tag, and an advisory alongside; wire-moving fixes follow `contract/GOVERNANCE.md` Example 6.
+Use GitHub private vulnerability reporting (verified enabled 2026-09-11). There is no security email and no PGP key. The root `SECURITY.md` documents the acknowledgement window, credit policy, supported versions, and the fix path: a PR behind every required CI gate, a new tag, and an advisory alongside; wire-moving fixes follow `contract/GOVERNANCE.md` Example 6.
 
 ---
 
@@ -813,7 +813,7 @@ The exploration found no source that either accepts or rejects these. They are l
 There is no named security contact or on-call rotation; the project is best-effort and reports arrive through GitHub private vulnerability reporting (root `SECURITY.md`). What the repo does document is the mechanics:
 
 1. **A credential reached a log, a response body, or an image layer.** Rotate it by changing the environment variable and restarting (`docs/configuration.md`). If it is in a published image, withdraw the git tag *and* delete the GHCR package version, as was done for `v0.9.2-rc` (`docs/releases.md`; `kit_tools/docs/CI_CD.md`).
-2. **A validator bypass or sanitization bypass.** Fix behind the six gates, publish a new tag, and open an advisory alongside. If the fix moves the wire, follow `contract/GOVERNANCE.md` Example 6: an expedited MINOR with a compatibility window, or an immediate MAJOR, never a silent break. Any contract change adds a golden fixture under `tests/golden/`.
+2. **A validator bypass or sanitization bypass.** Fix behind every required gate, publish a new tag, and open an advisory alongside. If the fix moves the wire, follow `contract/GOVERNANCE.md` Example 6: an expedited MINOR with a compatibility window, or an immediate MAJOR, never a silent break. Any contract change adds a golden fixture under `tests/golden/`.
 3. **A published image fails layer verification after push.** Treat the tags as untrusted and withdraw both the tag and the package version. A gate-red run pushes nothing, and an interrupted push leaves only orphan blobs, so re-running is safe.
 
 ---

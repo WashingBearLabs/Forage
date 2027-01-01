@@ -44,7 +44,7 @@ listed below exists, and nothing is listed that doesn't.
     `docker logs`, suggested watch points
 17. **`docs/TROUBLESHOOTING.md`** — symptom-first runbook with the full error-code reference
 18. **`docs/DEPLOYMENT.md`** — pull, verify, pin, roll back; the Poppy coexistence rule
-19. **`docs/CI_CD.md`** — the six gates, the publish job, the failure playbook
+19. **`docs/CI_CD.md`** — the required gates, the publish job, the failure playbook
 20. **`arch/INFRA_ARCH.md`** — the image, the compose fragments, the registry, the volume
 
 **For the outside view (what a third party sees):**
@@ -77,8 +77,8 @@ listed below exists, and nothing is listed that doesn't.
       Read the hardening archived handoff before consumer or corpus work
 - [ ] Scan `docs/GOTCHAS.md`
 - [ ] Confirm the environment: `uv sync --extra dev --extra cpu --extra mcp --group spike && uv run pytest` (expect ALL green, zero
-      failures — the current count lives in `testing/TESTING_GUIDE.md`; 8293 collected
-      on 2026-11-12, with no expected failures)
+      failures — the current count lives in `testing/TESTING_GUIDE.md`; 9501 collected
+      on 2026-12-31, with no expected failures)
 
 **Flag anything that looks like:**
 - A new coupling back to Poppy → stop, it is forbidden
@@ -161,7 +161,7 @@ Draft these, but do not apply without the owner's approval:
 - [ ] **Pushing any image by hand, or any image built from Poppy's in-tree
       `services/retrieval/Dockerfile`** — that file still carries `ARG HF_TOKEN`. Forage's
       own image is secret-free and public, and it reaches GHCR only through the CI `publish`
-      job behind the six gates (`docs/CI_CD.md`). Never `docker push` from a workstation.
+      job behind every required gate (`docs/CI_CD.md`). Never `docker push` from a workstation.
 - [ ] **Adding any build argument to the Dockerfile** — `CLAUDE.md` invariant 2 asserts the
       absolute, not just the secret-shaped names. Use a `RUN`-time mechanism instead
       (`dpkg --print-architecture` is the worked example).
@@ -207,7 +207,7 @@ kit_tools/
 │
 ├── docs/
 │   ├── API_GUIDE.md         # Usage guide for the five endpoints (schema: ../contract/openapi.yaml)
-│   ├── CI_CD.md             # Six gates, publish job, failure playbook
+│   ├── CI_CD.md             # Required gates, publish job, failure playbook
 │   ├── CONVENTIONS.md       # Style, imports, logging, config, commits
 │   ├── DEPLOYMENT.md        # Pull, verify, pin, roll back; Poppy coexistence
 │   ├── ENV_REFERENCE.md     # Env vars and config.yaml at a glance (semantics: ../docs/configuration.md)

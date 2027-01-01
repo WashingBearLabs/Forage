@@ -333,7 +333,7 @@ replayed onto the other — with the Poppy source commit recorded in the pin rec
 **CI and published images are live.** Every push and PR runs lint, strict types, the full
 suite, an image build, a baked-secret scan and a contract smoke against the built
 container; a `v*` tag or a push to `main` publishes a multi-arch image to
-`ghcr.io/washingbearlabs/forage` behind all six gates. The tag scheme, the pre-release
+`ghcr.io/washingbearlabs/forage` behind every required gate (`docs/CI_CD.md` lists them). The tag scheme, the pre-release
 policy and what a green publish does and does not prove are in
 [`docs/releases.md`](docs/releases.md).
 

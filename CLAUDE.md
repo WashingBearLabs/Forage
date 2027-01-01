@@ -56,8 +56,8 @@ needed a per-architecture download, declined the conventional `ARG TARGETARCH`, 
 Two things that closure does not license:
 
 - **Publishing.** The image is secret-free AND public (US-008's flip, 2026-09-10). The
-  `publish` lane is live (US-007, 2026-09-08): a push reaches GHCR only behind all six
-  gates plus a layer-identity check; anonymous pulls were verified at the flip gate.
+  `publish` lane is live (US-007, 2026-09-08): a push reaches GHCR only behind every
+  required gate (`docs/CI_CD.md` lists them) plus a layer-identity check; anonymous pulls were verified at the flip gate.
   `docs/releases.md` is the reference for the tag scheme and what a green publish proves.
 - **Poppy's copy.** `services/retrieval/Dockerfile` in the monorepo still carries
   `ARG HF_TOKEN` and will until spec 6 pins Poppy to a published Forage image. Never push
@@ -128,7 +128,7 @@ reason. Any new startup or cache code must preserve this.
 
 ```bash
 uv sync --extra dev --extra cpu --extra mcp --group spike  # environment (creates .venv)
-uv run pytest           # hermetic blocking CI gate; 8293 collected, no xfails (count: TESTING_GUIDE.md)
+uv run pytest           # hermetic blocking CI gate; 9501 collected, no xfails (count: TESTING_GUIDE.md)
 uv run ruff check .     # must stay clean — blocking CI gate
 uv run ruff format .    # must stay clean — blocking CI gate
 uv run pyright          # strict, ZERO errors — blocking CI gate

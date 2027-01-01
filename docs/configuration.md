@@ -884,6 +884,38 @@ full-document encode and silently leave a tail unscanned. This lock is separate
 from `TOKENIZERS_PARALLELISM`, which controls the tokenizer's internal worker
 pool, not concurrent callers. The default remains one classification permit.
 
+### The egress proxy
+
+The memory rule above is for the API container. The egress proxy (`compose/egress.yml`,
+`python -m egress serve`) is a separate, much smaller process, and the overlay caps it at
+`mem_limit: 256m` with `pids_limit: 256`. It loads no model and no torch.
+
+**Measured idle resident set: 21.2 MiB** (21,696 KiB, best of 3; the three runs read 21,712, 33,040
+and 21,696 KiB). Measured 2026-12-31 on one host: an Apple M3 Pro, macOS 26.5.1 (arm64), Python 3.12.12,
+run through `uv run` from a checkout at this story's commit. Each run started the proxy, let it idle
+with **no sessions registered and no connections open**, and read the resident set after 30 seconds:
+
+```bash
+d=$(mktemp -d /tmp/egm.XXXX); mkdir "$d"/p "$d"/r "$d"/a "$d"/k
+uv run python -m egress keygen --out "$d/k/registry.key"
+# overlay: egress.socket_path=$d/p/proxy.sock, background_socket_path=$d/p/background.sock,
+#          registry_socket_path=$d/r/registry.sock, admin_socket_path=$d/a/admin.sock,
+#          registry_key_file=$d/k/registry.key   (every path under 104 bytes)
+FORAGE_CONFIG_OVERLAY="$d/overlay.yaml" uv run python -m egress serve &
+sleep 30; ps -o rss= -p "$(pgrep -f 'python -m egress serve')"   # KiB; uv execs, so this is the proxy
+```
+
+The four directories are separate on purpose: the proxy refuses to boot when the registry or admin
+socket shares a directory with another egress socket.
+
+**What this is, and is not.** It is the proxy *process's* RSS on a macOS laptop, not a container
+measurement: it excludes the container's page cache and `tmpfs`, differs from a Linux cgroup's
+accounting, and says nothing about load, because no session, tunnel or pooled buffer existed. Against
+`mem_limit: 256m` it leaves about 235 MiB of headroom when idle (the idle process uses roughly 8% of
+the limit), so the statement is **indicative**: the cap is not derived from a measurement under traffic. Per-connection cost is bounded by the
+proxy's own limits (`egress.max_connections: 256` and the other `egress:` bounds in `config.yaml`), but the resident set with many live tunnels is unmeasured. Re-measure in the container
+(`docker stats`, or `/sys/fs/cgroup/memory.peak`) before lowering the cap.
+
 ### Delivering `config.yaml` through the fragments
 
 **Recommended: a one-key overlay.** Set `FORAGE_CONFIG_OVERLAY` to a small YAML file that holds

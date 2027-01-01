@@ -160,7 +160,7 @@ then fails closed with a 422. See `docs/configuration.md`, "The spool directory"
 
 ## How a fix ships
 
-A fix lands on `main` through a pull request behind the same six gates as anything else
-(lint, typecheck, test, build-amd64, secret-grep, smoke), then a new tag publishes a
+A fix lands on `main` through a pull request behind the same required gates as anything else
+(`docs/CI_CD.md` lists them), then a new tag publishes a
 verified image and a Release. The advisory is published alongside it, and if the fix moves
 the wire, the Release body says so and `contract/GOVERNANCE.md`'s expedited path applies.

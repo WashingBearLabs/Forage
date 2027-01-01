@@ -157,6 +157,25 @@ Controls and deliberate omissions in both fragments:
   plus the memory limit; `pids_limit` is still absent.
 - **No TLS; auth off unless `FORAGE_API_TOKEN` is set.** The `127.0.0.1` binding is the deployment-posture control.
 
+### The egress overlay (`compose/egress.yml`)
+
+An **overlay**, not a standalone fragment: merge it onto `minimal.yml` (or `full.yml`) with both
+`-f` files named and `--profile egress`, from the repository root. It is the switch: without the
+profile no proxy starts, and `forage` reports `egress_proxy_unavailable` in `/health`, loud on purpose.
+Every service takes its image from `FORAGE_EGRESS_IMAGE`, **required** until the release cut pins a
+default (`docs/releases.md`): the `1.5.0` pin has no `egress/` package.
+
+| Service | Role | Network and limits | Volumes |
+|---|---|---|---|
+| `egress-keygen` | one-shot: writes the registry key (`--if-missing`; `run --rm egress-keygen --rotate` rotates) | `network_mode: none`, `read_only`, `cap_drop: [ALL]` | `egress-key` |
+| `egress-proxy` | `python -m egress serve`; healthcheck `python -m egress status` | only service on `egress-out` (plain bridge, outbound); no `ports:`; `mem_limit: 256m`, `pids_limit: 256`, `read_only`, `tmpfs: [/tmp]`, `cap_drop: [ALL]` | `egress-proxy-sock`, `egress-registry`, `egress-admin`, `egress-key` (ro) |
+| `forage` (override) | reads the proxy's admin socket | `group_add: ["3003"]`; `FORAGE_EGRESS_STATUS_SOCKET=/run/forage/egress-admin/admin.sock` | `egress-admin` (ro) |
+
+The gids 3001 (`/run/forage/egress`), 3002 (`egress-registry`, and the key directory) and 3003
+(`egress-admin`) are the image's own; the control is each directory's group at mode 2770, not a
+read-only mount. `scripts/egress_conformance/compose.yml` is the CI topology for the same proxy
+with a `network_mode: none` client (`egress-conformance`). Reference: `docs/egress.md`.
+
 **Pins:** both fragments pin `forage:1.5.0` and `forage-searxng:0.1.1-rc`.
 The current release is **v1.5.0 / contract 1.9.0** (a MINOR), published 2026-12-27 and
 verified (index `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`).
@@ -207,7 +226,7 @@ against your own arm64 container before trusting it.
 
 - **Pull:** anonymous for `forage` and `forage-searxng`.
 - **Push:** only CI's `publish` / `searxng-publish` jobs, via `docker/login-action` with the
-  workflow `GITHUB_TOKEN` (`packages: write`), and only behind all six required checks.
+  workflow `GITHUB_TOKEN` (`packages: write`), and only behind every gate `publish` `needs:` (`docs/CI_CD.md` lists them).
   Registry tags are treated as immutable by policy; rollback is re-pinning an older tag in
   the consumer's compose, never re-cutting a tag.
 - **Weights vendoring:** a human with `GHCR_USER`/`GHCR_TOKEN` (`write:packages`) runs
@@ -292,8 +311,8 @@ quota; `docker inspect -f '{{.HostConfig.NanoCpus}}' <container>` verifies it.
 ## CI and Publish Pipeline
 
 One GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub-hosted `ubuntu-latest`
-runners, is the only pipeline. Six required checks on `main` — `lint`, `typecheck`, `test`,
-`build-amd64`, `secret-grep`, `smoke` — gate a `publish` job that rebuilds amd64 from the
+runners, is the only pipeline. Six required checks on `main` (the branch-protection setting) — `lint`, `typecheck`, `test`,
+`build-amd64`, `secret-grep`, `smoke` — and every job in `publish`'s `needs:` list (`docs/CI_CD.md`) gate a `publish` job that rebuilds amd64 from the
 GHA cache, pushes the multi-arch image, then reads the published image back and proves its
 amd64 `rootfs.diff_ids` equal the artefact `smoke` executed and `secret-grep` cleared. On
 `v*` tags it also creates a Release carrying `contract/openapi.yaml` and its sha256 anchor

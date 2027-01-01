@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-31
 > Updated by: Claude (close-session 2026-12-26: worktree AUDIT_FINDINGS, curl_cffi stream timeout)
 
 ## Overview
@@ -42,6 +42,47 @@ The overlay validates names, nulls and shapes only. `promptguard_threshold` (e.g
 with `config_invalid_value` for an overlay value exactly as for a base-file one: the boot
 succeeds and `config_overlay_applied` still lists the key. After adding such a value, check the boot
 log for `config_invalid_value`; refusing instead would change full-file behaviour too.
+
+### The egress proxy's socket directories are three gids (3001, 3002, 3003), and the group is the control
+
+The Dockerfile creates `forage-egress` (3001, `/run/forage/egress`: `proxy.sock` and
+`background.sock`), `forage-egress-registry` (3002, `/run/forage/egress-registry` and the key
+directory) and `forage-egress-admin` (3003, `/run/forage/egress-admin`), each directory at
+`2770 poppy:<gid>`. A container joins a socket by `group_add` of that gid (`forage` takes only 3003).
+A read-only mount is **not** a control: `connect()` on a unix socket writes nothing to the mount, so
+`:ro` does not stop a client. If a client gets `EACCES`, check the group, not the mount flag.
+
+### macOS's 104-byte `sun_path` limit: a pytest `tmp_path` cannot hold a socket
+
+`AF_UNIX` paths are limited to 104 bytes on macOS (108 on Linux), and pytest's `tmp_path` measures
+111+ bytes there. Tests that bind a proxy socket take the `short_socket_dir` fixture
+(`tests/conftest.py`), a `/tmp/egp…` directory removed afterwards. The same applies to a manual run:
+make a short directory with `mktemp -d /tmp/egm.XXXX`. The proxy refuses to bind a longer path with a
+closed boot token rather than truncating it.
+
+### A named volume mounts `root:root 0755` unless the image pre-creates the directory
+
+Docker copies a directory's owner and mode from the image into a named volume **only when the volume is
+empty and the image has that path**. The proxy's unprivileged user then cannot create its sockets. The
+image therefore pre-creates every socket directory with the right group and mode, and a volume created
+by an *older* image keeps its old ownership: remove it with `docker volume rm` and start again
+(`docs/egress.md`, "Volumes created by an older image").
+
+### Compose file secrets keep the host's uid and mode on Linux, which is why `egress-keygen` exists
+
+A Compose `secrets:` file is bind-mounted, so on Linux it arrives with the **host** file's owner and
+mode, and a key that the proxy's user cannot read (or that is world-readable) is no use. Compose cannot
+chown it. The overlay therefore generates the registry key inside a volume, with a one-shot
+`egress-keygen` service running as the image's own user, and shares that volume read-only with the
+proxy. The key never passes through `environment:` or the host filesystem.
+
+### `extends:` copies `profiles:` and merges `networks:` (and `volumes:`) instead of replacing them
+
+A service that `extends:` another inherits its `profiles:` (so it silently stays behind the parent's
+profile) and *merges* `networks:` and `volumes:` (so it keeps networks it must not have). The conformance
+topology (`scripts/egress_conformance/compose.yml`) resets them explicitly: `profiles: !reset []`, and
+`networks: !override` / `volumes: !override` with the full intended list. `tests/test_egress_topology.py`
+reads the file with a tag-aware YAML loader so the `!reset` and `!override` are visible to the check.
 
 ### A timing gate only gates what it actually asserts
 
@@ -1219,8 +1260,8 @@ Face grep patterns.
 **Two things this closure does NOT say.**
 
 1. **It is not permission to push.** The image is secret-free, and since US-007
-   (2026-09-08) it does get pushed — but only through the `publish` lane, behind all six
-   gates and a check that the published amd64 layers are the ones `smoke` executed. The
+   (2026-09-08) it does get pushed — but only through the `publish` lane, behind every
+   required gate and a check that the published amd64 layers are the ones `smoke` executed. The
    repository and its packages have been PUBLIC since US-008's 2026-09-10 flip. "No longer
    a leak", "gated" and "public" are three different claims; see `docs/releases.md`.
 2. **Poppy's copy is still armed.** `services/retrieval/Dockerfile` in the Poppy monorepo

@@ -709,6 +709,35 @@ edit.
 
 ## Implementation Notes
 
+### US-005 (2026-12-31)
+
+- **Version sweep, kept hits (historical, not a claim about the current contract):**
+  `contract/GOVERNANCE.md:84` (the closed 1.10.0 entry) and `:442` (images older than 1.10.0 lack the
+  pair); `docs/releases.md` `## Unreleased` (the 1.10.0 entry, which a v1.5.0 consumer takes with 1.11.0),
+  `:964` and `:993` (when the MCP asset pair joined); `kit_tools/PRODUCT_VISION.md:179`;
+  `SYNOPSIS.md:39` and `:47` (1.10.0 described as the unreleased contract *beneath* 1.11.0);
+  `arch/DECISIONS.md:1557`; `arch/SECURITY.md:36` (what 1.10.0 added); `arch/SERVICE_MAP.md:94` (the
+  profile-off behaviour) and `:203` (beneath 1.11.0); `API_GUIDE.md:116` and `MONITORING.md:66` (the `mcp`
+  key's introduction); `GOTCHAS.md` rotation rows; `MONITORING.md:308` and `:459` (when the MCP counters
+  and log lines arrived); `roadmap/BACKLOG.md:32` and `MILESTONES.md:13`, `:135`; `TESTING_GUIDE.md:101`
+  (count history). Changed: `CODE_ARCH.md`, `SERVICE_MAP.md`, `CI_CD.md:451`, `MILESTONES.md:13`,
+  `SYNOPSIS.md` maturity, `releases.md` Unreleased. README, `API_GUIDE.md` and GOVERNANCE's current-version
+  and version-to-image paragraphs already read 1.11.0 from US-004.
+- **Gate-count sweep, kept lines:** `docs/configuration.md:508` (six degraded reasons), `docs/releases.md:626`
+  (historical release record), `MONITORING.md:123` (six models), `TESTING_GUIDE.md:111` (six xfails) and
+  `:175` (what `test_governance_docs.py` pins), `SYNOPSIS.md:40`, `INFRA_ARCH.md:295`, `CI_CD.md:120` and the
+  branch-protection row: each is the GitHub setting, which is six until the owner adds `egress-conformance`.
+  Every `publish` claim is count-free; `CI_CD.md`'s `needs:` list and `DEPLOYMENT.md` name all eight jobs.
+- **Not touched, by the spec:** `ci.yml:207`, `tests/test_ci_workflow.py` and `tests/test_governance_docs.py`
+  "six contexts" lines. `docs/releases.md` "Required status checks" still describes a seven-check setting
+  (measured 2026-09-11, `smoke-arm64` pending); it disagrees with `CI_CD.md`'s six and is the owner's to
+  reconcile when they update the setting.
+- **Proxy memory:** 21.2 MiB idle RSS (best of 3), measured on an Apple M3 Pro, macOS 26.5.1. Host process
+  RSS, not a container measurement; recorded in `docs/configuration.md` "The egress proxy".
+- **Test count:** 9501 collected (8293 before); 129 `test_*.py` modules, 30 new rows in `TESTING_GUIDE.md`.
+- Full `uv run pytest` was not run here (docs-only story); the governance, posture, egress-docs, workflow,
+  contract-export, dockerfile and topology tests pass (961), and ruff is clean.
+
 ## Refinement Notes
 
 ### Research Findings

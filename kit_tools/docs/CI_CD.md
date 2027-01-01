@@ -17,7 +17,7 @@
 ## Overview
 
 **CI/CD Platform:** GitHub Actions — GitHub-hosted `ubuntu-latest` runners, no matrix, no self-hosted runners
-**Pipeline Config:** `.github/workflows/ci.yml` — one workflow file, about 1,700 lines, ten jobs in two lanes
+**Pipeline Config:** `.github/workflows/ci.yml` — one workflow file, about 2,300 lines, twelve jobs in two lanes
 **Dashboard:** https://github.com/WashingBearLabs/Forage/actions (there is no status badge in `README.md`)
 
 Everything lives in one file on purpose: `needs:` cannot span workflow files, and the whole
@@ -58,13 +58,13 @@ Related docs, cross-referenced rather than repeated here: `kit_tools/arch/INFRA_
 
 In order:
 
-1. **A PR is opened or updated.** The six gates run: `lint`, `typecheck`, `test` and
+1. **A PR is opened or updated.** The required gates run: `lint`, `typecheck`, `test` and
    `build-amd64` are siblings (none reads another's output, so a failure in one does not
    delay the others' reports); `secret-grep` and `smoke` consume `build-amd64`'s artifact.
    `publish` does not run on PRs.
-2. **Merge to `main`.** The same six, then `publish` pushes one tag, `sha-<short>`, to GHCR.
+2. **Merge to `main`.** The same gates, then `publish` pushes one tag, `sha-<short>`, to GHCR.
    No GitHub Release.
-3. **Tag `vX.Y.Z` on `main`.** The same six, then `publish` pushes `X.Y.Z`, `X.Y` and
+3. **Tag `vX.Y.Z` on `main`.** The same gates, then `publish` pushes `X.Y.Z`, `X.Y` and
    `latest`, creates a GitHub Release carrying `contract/openapi.yaml` and its `.sha256`,
    then reads the assets back from the API and verifies them against the committed anchor.
 4. **Tag `vX.Y.Z-rc`** (any `v*` tag containing `-`). The exact tag only, and a Release
@@ -117,17 +117,17 @@ chain for a publish.
 
 ### On Pull Request
 
-- `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` (the six required checks)
+- `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` (the six required checks: the branch-protection setting on `main`, not the `publish` `needs:` list, which is longer)
 - `searxng-build`, `searxng-smoke` also run (their `if:` only excludes `v*` tags) but are not in the required-check set
 
 ### On Merge to Main
 
-- The same eight jobs
+- The same jobs
 - `publish` → `ghcr.io/washingbearlabs/forage:sha-<short>` (e.g. `sha-a92d373` for the current HEAD)
 
 ### On Tag Push
 
-- `v*`: the six gates, then `publish` (semver tags, `latest` for non-pre-releases, Release with contract assets)
+- `v*`: every required gate, then `publish` (semver tags, `latest` for non-pre-releases, Release with contract assets)
 - `searxng-v*`: `lint`, `typecheck`, `test`, `searxng-build`, `searxng-smoke`, then `searxng-publish`
 
 ---
@@ -406,7 +406,7 @@ nothing in the vocabulary, or the filter failed closed.
 **Runs when:** `github.event_name == 'push'` and the ref is `refs/heads/main` or starts with
 `refs/tags/v`. Never on a PR, never on a `searxng-v*` tag.
 
-**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64]` — every gate
+**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64, egress-conformance]` — every gate
 in the file at once. A tag pushed onto a red tree runs the gates, they fail, and this job
 never starts. Job permissions are `contents: write` and `packages: write`; the login is
 `docker/login-action` to `ghcr.io` with `secrets.GITHUB_TOKEN`.
@@ -448,7 +448,7 @@ Steps, in order:
    `hf_[A-Za-z0-9]{20,}`, `FORAGE_BRAVE_API_KEY`, `FORAGE_CACHE_HMAC_KEY`), run over the published image config
    JSON for all platforms.
 8. **On `v*` tags only — Release.** `CONTRACT_VERSION` is grepped out of the *tagged tree's*
-   `pipeline/contract.py` (currently `1.10.0`; a non-semver read fails the step), and the
+   `pipeline/contract.py` (currently `1.11.0`; a non-semver read fails the step), and the
    same step copies that version's **per-version entry** — its bullet at column 0 in the
    `CONTRACT_VERSION` docstring plus the two-space-indented lines under it — into
    `${RUNNER_TEMP}/contract-entry.md` with a POSIX `awk` program; an empty file (a contract
@@ -467,7 +467,7 @@ Steps, in order:
    `cmp` the downloaded anchor against the committed `contract/openapi.yaml.sha256`, and
    `sha256sum -c openapi.yaml.sha256` beside the downloaded document.
 
-**What a green `publish` proves** (`docs/releases.md` is canonical): all six gates were
+**What a green `publish` proves** (`docs/releases.md` is canonical): every gate `publish` `needs:` was
 green on that commit; the published amd64 filesystem is layer-identical to the image
 `smoke` executed and `secret-grep` cleared; the published config carries no secret pattern;
 the Release exists only after push and verification; its body's contract line matches the
@@ -547,7 +547,8 @@ branch-protection API on 2026-09-11 after the public flip:
 
 | Setting on `main` | Value |
 |---|---|
-| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` — the six `publish` hangs off |
+| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` — the six required status checks, the branch-protection setting (what `publish` waits on is the `needs:` list in `ci.yml`, which is longer) |
+| Pending owner action (2026-12-31) | Making `egress-conformance` a required status check on `main` is an owner action in GitHub settings, **pending**. Until the owner acts the setting stays as listed in the row above; `egress-conformance` already gates `publish` through `needs:` (see its section above). When the owner acts, update the lines that describe the setting (this row, `CI_CD.md` "On Pull Request", `INFRA_ARCH.md`, `SYNOPSIS.md`, `TESTING_GUIDE.md`) and the contexts named in `ci.yml` and `tests/test_ci_workflow.py` |
 | Pull request required | yes, with `required_approving_review_count: 0` (a solo maintainer cannot approve their own PR) |
 | Force pushes and deletions | blocked |
 | Strict (branch must be up to date before merge) | off |
@@ -733,7 +734,7 @@ later release, choose a new version and repeat all owner gates (`vX.Y.Z` below).
 
 ```bash
 git switch main && git pull
-# owner gate only: confirm authorization and all six gates for the merge commit
+# owner gate only: confirm authorization and every required gate for the merge commit
 git tag vX.Y.Z
 git push origin vX.Y.Z
 # then watch the run; publish is the last job
