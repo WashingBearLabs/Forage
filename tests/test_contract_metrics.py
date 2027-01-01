@@ -46,6 +46,8 @@ from starlette.routing import Route
 
 import retrieval_app
 from cache import CacheMetrics
+from egress.config import egress_settings_from_config
+from egress.types import Invalid
 from model_fetcher import ModelMetrics, WeightAcquisition
 from models import ExtractedContent, RetrievedContent, SearchRequest
 from pipeline.contract import CONTRACT_VERSION
@@ -62,6 +64,7 @@ from promptguard.classifier import (
 )
 from retrieval_app import (
     CacheMetricsResponse,
+    EgressMetricsResponse,
     ExtractionMetricsResponse,
     McpMetricsResponse,
     MetricsResponse,
@@ -92,6 +95,10 @@ _CONFIG_READER_MODULES = (
     "retrieval_app.py",
     "mcp_surface.py",
     "cache.py",
+    "pipeline/config_load.py",
+    "egress/config.py",
+    "egress/listener_config.py",
+    "egress/sessions_config.py",
     "pipeline/extraction_limits.py",
     "pipeline/search_providers/brave.py",
     "pipeline/search_providers/searxng.py",
@@ -132,12 +139,13 @@ _SECTION_MODELS = {
     "model": ModelMetricsResponse,
     "policy": PolicyMetricsResponse,
     "mcp": McpMetricsResponse,
+    "egress": EgressMetricsResponse,
 }
 
 # Sections that did not exist at 1.2.0; each is named by its own entry
 # (``policy`` by 1.9.0, tested below; ``mcp`` by 1.10.0, tested in
 # ``tests/test_mcp_metrics.py``).
-_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy", "mcp"})
+_POST_ONE_TWO_ZERO_SECTIONS = frozenset({"policy", "mcp", "egress"})
 
 # Field sets from v1.1.0's published contract 1.2.0, without editing old goldens.
 _ONE_TWO_ZERO_SECTION_FIELDS = {
@@ -397,8 +405,8 @@ async def test_policy_ignored_counters_start_at_zero_and_are_emitted(
     client: httpx.AsyncClient,
 ) -> None:
     payload = (await client.get("/metrics")).json()
-    # `mcp` joined after `policy` (contract 1.10.0).
-    assert list(payload)[-2:] == ["policy", "mcp"]
+    # `mcp` joined after `policy` (1.10.0), `egress` after `mcp` (1.11.0).
+    assert list(payload)[-3:] == ["policy", "mcp", "egress"]
     assert payload["policy"] == {
         "ignored": dict.fromkeys(IGNORED_TOKENS, 0),
         "served_flagged": {"retrieve": 0, "search": 0, "extract": 0},
@@ -1093,6 +1101,13 @@ SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "mcp.enabled",
         "mcp.allowed_hosts",
         "mcp.allowed_origins",
+        "egress.allowed_hosts",
+        "egress.allowed_ports",
+        "egress.allow_private",
+        "egress.allow_loopback",
+        "egress.allow_link_local",
+        "egress.allow_metadata",
+        "egress.denied_hosts",
         "seed_blocklist",
         "promptguard_fail_closed_floor",
         "promptguard_threshold_ceiling",
@@ -1130,6 +1145,27 @@ _NOT_SECURITY_RELEVANT_CONFIG_KEYS = frozenset(
         "search_brave_query_max_chars",
         "cache",
         "mcp",
+        "egress",
+        "egress.dns_timeout_seconds",
+        "egress.socket_path",
+        "egress.background_socket_path",
+        "egress.max_request_line",
+        "egress.max_header_bytes",
+        "egress.max_header_lines",
+        "egress.header_timeout",
+        "egress.first_byte_timeout",
+        "egress.connect_timeout",
+        "egress.idle_timeout",
+        "egress.max_lifetime",
+        "egress.max_tunnel_bytes",
+        "egress.max_connections",
+        "egress.max_pending",
+        "egress.max_sessions",
+        "egress.max_lease_seconds",
+        "egress.max_connections_per_session",
+        "egress.registry_socket_path",
+        "egress.registry_key_file",
+        "egress.admin_socket_path",
         "cache.max_entries",
         "cache.max_bytes",
         "cache.max_value_bytes",
@@ -1207,6 +1243,25 @@ async def test_shipped_security_relevant_config_equals_code_defaults(
             },
         }
         batch_size = state.classifier.device_state().effective_batch_size
+    # The API never builds an EgressConfig, so these come from the proxy's reader.
+    egress = egress_settings_from_config({})
+    defaults.update(
+        {
+            "egress.allow_private": egress.switches.private,
+            "egress.allow_loopback": egress.switches.loopback,
+            "egress.allow_link_local": egress.switches.link_local,
+            "egress.allow_metadata": egress.switches.metadata,
+            "egress.denied_hosts": list(egress.denied),
+        }
+    )
+    # Carve-out: the fail-closed allowlists deliberately have no permissive code
+    # default. Pin the shipped literals and that no config at all refuses all.
+    assert shipped["egress"]["allowed_hosts"] == ["*"]
+    assert shipped["egress"]["allowed_ports"] == [80, 443]
+    assert isinstance(egress.hosts, Invalid)
+    assert isinstance(egress.ports, Invalid)
+    defaults["egress.allowed_hosts"] = ["*"]
+    defaults["egress.allowed_ports"] = [80, 443]
     # Throughput only, so outside the security loop, but still pinned shipped.
     assert batch_size == promptguard_cuda_batch_size_from_config({}) == 16
     assert shipped["promptguard_cuda_batch_size"] == batch_size
@@ -1385,7 +1440,7 @@ def test_config_registry_covers_every_reader() -> None:
         ("pipeline/search_providers/searxng.py", "searxng_settings_from_config"),
         ("promptguard/classifier.py", "promptguard_threads_from_config"),
         ("promptguard/classifier.py", "promptguard_cuda_batch_size_from_config"),
-        ("retrieval_app.py", "lifespan"),
+        ("pipeline/config_load.py", "policy_domain_entries_max_bytes_from_config"),
         ("retrieval_app.py", "promptguard_threshold_from_config"),
     ):
         assert reader in sweeps[module].bounded_readers, (module, reader)
@@ -1581,7 +1636,7 @@ def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint
     from pipeline.contract import CONTRACT_VERSION
     from retrieval_app import app as fastapi_app
 
-    assert CONTRACT_VERSION == "1.10.0"
+    assert CONTRACT_VERSION
     entry = _slice_entry(
         (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.10.0"
     )
@@ -1591,3 +1646,17 @@ def test_the_1_10_0_entry_names_the_mcp_additions_and_openapi_omits_the_endpoint
     assert not [path for path in paths if path.startswith("/mcp")]
     frozen = yaml.safe_load((_REPO_ROOT / "contract" / "openapi.yaml").read_text())
     assert not [path for path in frozen["paths"] if path.startswith("/mcp")]
+
+
+def test_the_1_11_0_entry_names_the_egress_additions() -> None:
+    """Contract 1.11.0 names the capability key, the two reasons and the section."""
+    from pipeline.contract import CONTRACT_VERSION
+
+    assert CONTRACT_VERSION == "1.11.0"
+    entry = _slice_entry(
+        (_REPO_ROOT / "pipeline" / "contract.py").read_text(), "1.11.0"
+    )
+    assert "``egress_proxy``" in entry
+    assert "``egress_proxy_unavailable``" in entry
+    assert "``egress_proxy_degraded``" in entry
+    assert "``GET /metrics`` gains an ``egress`` section" in entry

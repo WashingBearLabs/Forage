@@ -20,7 +20,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
 
-import yaml
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -28,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import State
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+import egress_watch
 import mcp_surface
 import model_fetcher
 from cache import (
@@ -50,12 +50,22 @@ from models import (
 )
 from pipeline import contract
 from pipeline.auth import verify_bearer
-from pipeline.config_bounds import bounded_float, bounded_int
-from pipeline.config_overlay import merge_config_overlay, read_overlay_file
+from pipeline.config_bounds import bounded_float
+from pipeline.config_load import (
+    CONFIG_OVERLAY_ENV_VAR as CONFIG_OVERLAY_ENV_VAR,
+)
+from pipeline.config_load import (
+    KNOWN_CONFIG_KEYS,
+    apply_config_overlay,
+    load_config_file,
+    policy_domain_entries_max_bytes_from_config,
+)
 from pipeline.contract import (
     CONTRACT_VERSION,
     DEGRADED_CACHE_UNAUTHENTICATED,
     DEGRADED_CACHE_UNAVAILABLE,
+    DEGRADED_EGRESS_PROXY_DEGRADED,
+    DEGRADED_EGRESS_PROXY_UNAVAILABLE,
     DEGRADED_PROMPTGUARD_DEVICE_FAILOVER,
     DEGRADED_PROMPTGUARD_DEVICE_OOM,
     DEGRADED_PROMPTGUARD_UNAVAILABLE,
@@ -150,8 +160,6 @@ from promptguard.classifier import (
 from url_validator import domain_list_bytes, normalize_domain_entries
 
 logger = logging.getLogger(__name__)
-
-_DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES = 65536
 
 # Runtime configuration is 12-factor: every setting arrives as an environment
 # variable at container start (see ``docs/configuration.md``). There is no
@@ -527,70 +535,6 @@ def _resolved_search_key_capabilities(state: State) -> tuple[str, ...]:
     return capabilities if capabilities is not None else ()
 
 
-# Later hardening specs append search_searxng_*,
-# resource-envelope and contiguity keys here alongside their readers and docs.
-KNOWN_CONFIG_KEYS: frozenset[str] = frozenset(
-    {
-        "user_agents",
-        "news_domains",
-        "seed_blocklist",
-        "promptguard_threshold",
-        "promptguard_contiguity_windows",
-        "promptguard_contiguity_threshold",
-        "promptguard_threads",
-        "promptguard_cuda_batch_size",
-        "promptguard_fail_closed_floor",
-        "promptguard_threshold_ceiling",
-        "promptguard_wait_seconds",
-        "policy_domain_entries_max_bytes",
-        "search_promptguard_latency_target_ms",
-        "search_first_token_target_ms",
-        "search_brave_timeout_seconds",
-        "search_searxng_timeout_seconds",
-        "search_searxng_query_max_chars",
-        "search_brave_chunk_max_chars",
-        "search_brave_query_max_chars",
-        "extract_route_enabled",
-        "mcp",
-        "mcp.enabled",
-        "mcp.allowed_hosts",
-        "mcp.allowed_origins",
-        "cache",
-        "cache.max_entries",
-        "cache.max_bytes",
-        "cache.max_value_bytes",
-        "extraction",
-        "extraction.max_input_bytes",
-        "extraction.max_pages",
-        "extraction.child_cpu_seconds",
-        "extraction.child_address_space_bytes",
-        "extraction.wall_clock_seconds",
-        "extraction.max_promptguard_chunks",
-        "extraction.extraction_concurrency",
-        "extraction.classification_concurrency",
-        "extraction.admission_queue_depth",
-        "extraction.max_queued_upload_bytes",
-        "retrieve",
-        "retrieve.max_promptguard_chunks",
-        "retrieve.fetch_concurrency",
-        "retrieve.admission_queue_depth",
-        "retrieve.max_queued_fetch_bytes",
-        "retrieve.html_worker_threshold_bytes",
-        "retrieve.fetch_transport",
-        "policy",
-        "policy.trusted_domains",
-        "policy.verified_domains",
-        "policy.routes",
-        "policy.routes.retrieve",
-        "policy.routes.retrieve.enforcement",
-        "policy.routes.search",
-        "policy.routes.search.enforcement",
-        "policy.routes.extract",
-        "policy.routes.extract.enforcement",
-    }
-)
-
-
 def _warn_unknown_config_keys(config: object) -> list[str]:
     """Warn on names only; leave malformed values to the settings readers."""
     if not isinstance(config, dict):
@@ -614,14 +558,11 @@ def _warn_unknown_config_keys(config: object) -> list[str]:
 def _load_config() -> dict[str, Any]:
     """Load sidecar configuration from ``config.yaml``."""
     config_path = Path(__file__).parent / "config.yaml"
-    if config_path.exists():
-        with open(config_path) as f:
-            return yaml.safe_load(f) or {}
-    logger.warning("config.yaml not found at %s", config_path)
-    return {}
-
-
-CONFIG_OVERLAY_ENV_VAR = "FORAGE_CONFIG_OVERLAY"
+    config = load_config_file(config_path)
+    if config is None:
+        logger.warning("config.yaml not found at %s", config_path)
+        return {}
+    return config
 
 
 def _apply_config_overlay(base: dict[str, Any]) -> dict[str, Any]:
@@ -631,14 +572,13 @@ def _apply_config_overlay(base: dict[str, Any]) -> dict[str, Any]:
     half-applies. The one log line names validated dotted keys only: never the
     path, a value or operator text.
     """
-    path = os.environ.get(CONFIG_OVERLAY_ENV_VAR, "").strip()
-    if not path:
-        return base
-    overlay = read_overlay_file(path)
-    merged, set_keys = merge_config_overlay(base, overlay, KNOWN_CONFIG_KEYS)
-    logger.warning(
-        "config_overlay_applied — keys=%s count=%d", ",".join(set_keys), len(set_keys)
-    )
+    merged, set_keys = apply_config_overlay(base, KNOWN_CONFIG_KEYS, os.environ)
+    if merged is not base:
+        logger.warning(
+            "config_overlay_applied — keys=%s count=%d",
+            ",".join(set_keys),
+            len(set_keys),
+        )
     return merged
 
 
@@ -662,6 +602,8 @@ CAPABILITY_CACHE_HMAC_KEY = "cache_hmac_key"
 CAPABILITY_EXTRACT_ROUTE = "extract_route"
 # Contract 1.10.0: present only while the `/mcp` gate is open.
 CAPABILITY_MCP = "mcp"
+# Contract 1.11.0: present while a configured egress proxy's status is fresh.
+CAPABILITY_EGRESS_PROXY = "egress_proxy"
 
 
 class HealthResponse(BaseModel):
@@ -714,8 +656,8 @@ class HealthResponse(BaseModel):
         description=(
             "Capabilities this deployment advertises, as a presence map: a "
             "key is present with the value 1 when the capability is "
-            "available and absent otherwise. Five keys are defined as of "
-            "contract 1.10.0. 'search_sanitization' (contract 1.1.0) is a "
+            "available and absent otherwise. Six keys are defined as of "
+            "contract 1.11.0. 'search_sanitization' (contract 1.1.0) is a "
             "runtime claim, present when PromptGuard is loaded — or when "
             "the break-glass override is armed; see docs/configuration.md, "
             "which only ever forces this key. 'brave_api_key' (contract "
@@ -734,7 +676,11 @@ class HealthResponse(BaseModel):
             "override. 'mcp' (contract 1.10.0) is present when this start "
             "resolved the MCP surface's release gate open — FORAGE_MCP_ENABLED, "
             "else config.yaml's mcp.enabled — and absent when '/mcp' is not "
-            "served; untouched by the break-glass override. Deliberately a dict "
+            "served; untouched by the break-glass override. 'egress_proxy' "
+            "(contract 1.11.0) is present when a configured egress proxy "
+            "answered its last status poll within the freshness window, and "
+            "absent when no proxy is configured or its status is stale. "
+            "Deliberately a dict "
             "rather than an enum: a consumer reads the keys it knows and "
             "ignores the rest, so a future capability is an additive-safe "
             "MINOR change."
@@ -795,7 +741,11 @@ class HealthResponse(BaseModel):
             "from contract.DegradedReason, which is also what this field is "
             "validated against on the way out — so a reason added to the "
             "handler without being added to the alias fails response "
-            "validation loudly instead of reaching a consumer unannounced."
+            "validation loudly instead of reaching a consumer unannounced. "
+            "'egress_proxy_unavailable' (contract 1.11.0) means a configured "
+            "egress proxy has no fresh status, including before its first "
+            "poll completes; 'egress_proxy_degraded' means its fresh status "
+            "says degraded (see the proxy's status command for why)."
         ),
     )
     signals_only_routes: list[Literal["retrieve", "search", "extract"]] = Field(
@@ -1385,6 +1335,76 @@ class McpMetricsResponse(BaseModel):
     )
 
 
+class EgressPollsMetricsResponse(BaseModel):
+    """The API's own count of status polls of the egress proxy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: int = Field(description="Polls that returned a valid status document.")
+    failed: int = Field(description="Polls that failed, whatever the cause.")
+
+
+class EgressBytesMetricsResponse(BaseModel):
+    """Bytes the egress proxy has relayed, by direction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    upstream: int = Field(description="Bytes relayed toward the target.")
+    downstream: int = Field(description="Bytes relayed back to the client.")
+
+
+class EgressActiveMetricsResponse(BaseModel):
+    """Connections the egress proxy holds right now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    open: int = Field(description="Connections open.")
+    pending: int = Field(description="Connections accepted, not yet decided.")
+
+
+class EgressProxyMetricsResponse(BaseModel):
+    """The proxy's own totals, from its last status while that is fresh."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["healthy", "degraded", "unknown"] = Field(
+        description=(
+            "The proxy's reported status; `unknown` when no egress proxy is "
+            "configured, none has answered, or its last answer is stale. "
+            "While `unknown` every number in this object is 0."
+        )
+    )
+    connections_total: int = Field(description="All connections, every kind.")
+    refusals_total: int = Field(description="All refusals, every token.")
+    bytes: EgressBytesMetricsResponse = Field(
+        description="Bytes relayed, by direction."
+    )
+    sessions_live: int = Field(description="Sessions registered and unexpired.")
+    active: EgressActiveMetricsResponse = Field(
+        description="Connections open and pending right now."
+    )
+
+
+class EgressMetricsResponse(BaseModel):
+    """The ``egress`` section: the proxy's totals and the API's poll counters.
+
+    Every key is fixed; none is derived from a token, a host or a session.
+    Added in contract 1.11.0.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    configured: bool = Field(
+        description="Whether an egress proxy status socket is configured."
+    )
+    polls: EgressPollsMetricsResponse = Field(
+        description="This API's own poll counts; staleness never resets them."
+    )
+    proxy: EgressProxyMetricsResponse = Field(
+        description="The proxy's totals while its status is fresh, else zeroed."
+    )
+
+
 # ``extra="forbid"`` on all eight metrics models is a choice about failure mode,
 # not tidiness, and the class docstrings stay consumer-facing because they are
 # what the generated contract publishes. The rule, for whoever adds a counter:
@@ -1422,6 +1442,7 @@ class MetricsResponse(BaseModel):
     model: ModelMetricsResponse
     policy: PolicyMetricsResponse
     mcp: McpMetricsResponse
+    egress: EgressMetricsResponse
 
 
 # The error bodies below are **mirrors**, not emitters. Every one of them
@@ -2109,6 +2130,12 @@ def _mcp_gate_open(state: State | None) -> bool:
     return settings is not None and settings.enabled
 
 
+def _resolved_egress_watch(state: State | None) -> egress_watch.EgressWatch:
+    """This start's egress watch (not configured when no lifespan set one)."""
+    watch: egress_watch.EgressWatch | None = getattr(state, "egress_watch", None)
+    return watch if watch is not None else egress_watch.EgressWatch.unconfigured()
+
+
 def _count_mcp_refusal(state: State | None, kind: str) -> None:
     """Count one refused ``/mcp`` request, only while the gate is open."""
     metrics: McpMetrics | None = getattr(state, "mcp_metrics", None)
@@ -2391,6 +2418,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     model_id, model_allowed = model_fetcher.resolve_model_id()
     if not model_allowed:
         raise model_fetcher.ModelConfigurationError("model_id_not_allowed")
+    # Read once, validated before anything starts; the value is never logged.
+    egress_status_socket = egress_watch.validate_socket_setting(
+        os.environ.get("FORAGE_EGRESS_STATUS_SOCKET")
+    )
     app.state.promptguard_model = model_id
     # Device selection is resolved, and the GPU probed, before the classifier
     # exists or any weight acquisition starts: a bad setting, or no GPU under
@@ -2454,18 +2485,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         "promptguard_threshold_resolved — value=%s",
         app.state.promptguard_threshold_default,
     )
-    try:
-        policy_domain_entries_max_bytes = bounded_int(
-            config,
-            "policy_domain_entries_max_bytes",
-            _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES,
-            minimum=4096,
-            maximum=1048576,
-            error=ValueError,
-        )
-    except ValueError:
+    policy_domain_entries_max_bytes, fell_back = (
+        policy_domain_entries_max_bytes_from_config(config)
+    )
+    if fell_back:
         logger.warning("config_invalid_value — key=policy_domain_entries_max_bytes")
-        policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
     app.state.policy_domain_entries_max_bytes = policy_domain_entries_max_bytes
     route_enabled, route_source = resolve_extract_route(config, os.environ)
     settings = extraction_settings_from_config(config, route_enabled=route_enabled)
@@ -2722,7 +2746,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # between here and the yield.
     mcp_stack = AsyncExitStack()
     app.state.mcp_app = None
+    app.state.egress_watch = (
+        egress_watch.EgressWatch.unconfigured()
+        if egress_status_socket is None
+        else egress_watch.EgressWatch.configured(egress_status_socket)
+    )
+    watch_task: asyncio.Task[None] | None = None
     try:
+        if egress_status_socket is not None:
+            watch_task = asyncio.create_task(_resolved_egress_watch(app.state).run())
+            app.state.egress_watch_task = watch_task
         if mcp_settings.enabled:
             app.state.mcp_app = await mcp_surface.start_mcp_surface(
                 app.state, mcp_stack, mcp_settings
@@ -2730,6 +2763,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         yield
     finally:
         app.state.mcp_app = None
+        if watch_task is not None:
+            watch_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await watch_task
+            app.state.egress_watch_task = None
         await mcp_stack.aclose()
 
     # Shutdown. The acquisition loop has no ending of its own short of a loaded
@@ -2805,7 +2843,9 @@ app.state.operator_policy = OperatorPolicy(
     threshold_ceiling=app.state.promptguard_threshold_default,
 )
 app.state.promptguard_settings = PromptGuardSettings()
-app.state.policy_domain_entries_max_bytes = _DEFAULT_POLICY_DOMAIN_ENTRIES_MAX_BYTES
+app.state.policy_domain_entries_max_bytes = policy_domain_entries_max_bytes_from_config(
+    {}
+)[0]
 app.state.extraction_metrics = ExtractionMetrics()
 app.state.extraction_admission = ExtractionAdmissionController(
     _initial_extraction_settings,
@@ -2815,6 +2855,8 @@ app.state.search_metrics = SearchMetrics()
 app.state.retrieve_metrics = RetrieveMetrics()
 app.state.policy_metrics = PolicyMetrics()
 app.state.mcp_metrics = McpMetrics()
+# Lifespan-free default: not configured, so no poller and no egress view.
+app.state.egress_watch = egress_watch.EgressWatch.unconfigured()
 # One process-wide instance for every lifespan-free transport, exactly like
 # `extraction_admission` above: a test that saturates it must build its own or
 # reset this attribute, or it leaks held slots into the next test.
@@ -3043,6 +3085,15 @@ async def health(request: Request) -> HealthResponse:
         capabilities[CAPABILITY_EXTRACT_ROUTE] = 1
     if _mcp_gate_open(request.app.state):
         capabilities[CAPABILITY_MCP] = 1
+    # A plain in-memory read: /health never awaits the proxy's socket.
+    egress = _resolved_egress_watch(request.app.state).snapshot()
+    if egress.configured:
+        if not egress.fresh:
+            degraded_reasons.append(DEGRADED_EGRESS_PROXY_UNAVAILABLE)
+        else:
+            capabilities[CAPABILITY_EGRESS_PROXY] = 1
+            if egress.view is not None and egress.view.status == "degraded":
+                degraded_reasons.append(DEGRADED_EGRESS_PROXY_DEGRADED)
 
     fetch_transport, fetch_impersonation_version = _resolved_fetch_transport(
         request.app.state
@@ -3210,6 +3261,40 @@ async def metrics(request: Request) -> dict[str, Any]:
             "tool_errors": dict(mcp_metrics.tool_errors),
             "refusals": dict(mcp_metrics.refusals),
         },
+        # The proxy's totals only while its status is fresh; the poll counts
+        # are this process's own and never reset (contract 1.11.0).
+        "egress": _egress_metrics(_resolved_egress_watch(request.app.state)),
+    }
+
+
+def _egress_metrics(watch: egress_watch.EgressWatch) -> dict[str, Any]:
+    """The ``/metrics`` ``egress`` block: an in-memory read, zeroed unless fresh."""
+    snap = watch.snapshot()
+    view = snap.view if snap.configured and snap.fresh else None
+    proxy: dict[str, Any] = {
+        "status": "unknown",
+        "connections_total": 0,
+        "refusals_total": 0,
+        "bytes": {"upstream": 0, "downstream": 0},
+        "sessions_live": 0,
+        "active": {"open": 0, "pending": 0},
+    }
+    if view is not None:
+        proxy = {
+            "status": "degraded" if view.status == "degraded" else "healthy",
+            "connections_total": sum(view.connections.values()),
+            "refusals_total": sum(view.refusals.values()),
+            "bytes": {
+                "upstream": view.bytes.get("upstream", 0),
+                "downstream": view.bytes.get("downstream", 0),
+            },
+            "sessions_live": view.sessions.live,
+            "active": {"open": view.active.open, "pending": view.active.pending},
+        }
+    return {
+        "configured": snap.configured,
+        "polls": {"ok": snap.polls_ok, "failed": snap.polls_failed},
+        "proxy": proxy,
     }
 
 

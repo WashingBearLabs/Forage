@@ -154,7 +154,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import yaml
 from pydantic import ValidationError
 
-from pipeline.contract import CONTRACT_VERSION, DEGRADED_PROMPTGUARD_UNAVAILABLE
+from pipeline.contract import (
+    CONTRACT_VERSION,
+    DEGRADED_EGRESS_PROXY_DEGRADED,
+    DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+    DEGRADED_PROMPTGUARD_UNAVAILABLE,
+)
 from pipeline.fetch_transport import (
     CURL_CFFI_FLOOR,
     HTTPX,
@@ -163,6 +168,7 @@ from pipeline.fetch_transport import (
 )
 from retrieval_app import (
     API_TOKEN_ENV_VAR,
+    CAPABILITY_EGRESS_PROXY,
     CAPABILITY_MCP,
     CAPABILITY_SEARCH_SANITIZATION,
     HealthResponse,
@@ -557,6 +563,22 @@ def evaluate_health(
             f"capabilities {health.capabilities!r} while PromptGuard is "
             "unavailable — a consumer would send it unscannable work"
         )
+    # CI's smoke starts no egress proxy, so the unconfigured shape is the only
+    # one it may see: no capability and neither egress reason.
+    if CAPABILITY_EGRESS_PROXY in health.capabilities:
+        failures.append(
+            f"/health advertises {CAPABILITY_EGRESS_PROXY!r} in capabilities "
+            f"{health.capabilities!r} on a container with no egress proxy configured"
+        )
+    for egress_reason in (
+        DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+        DEGRADED_EGRESS_PROXY_DEGRADED,
+    ):
+        if egress_reason in health.degraded_reasons:
+            failures.append(
+                f"/health degraded_reasons {health.degraded_reasons!r} contains "
+                f"{egress_reason!r} on a container with no egress proxy configured"
+            )
     if (
         expect_requested_device is not None
         and health.promptguard_requested_device != expect_requested_device
@@ -826,6 +848,10 @@ def evaluate_image_mcp_tools(
     return failures
 
 
+def _as_object(value: object) -> dict[str, object] | None:
+    return cast("dict[str, object]", value) if isinstance(value, dict) else None
+
+
 def evaluate_metrics(response: HttpResponse) -> list[str]:
     """Return every way ``/metrics`` fails its part of the contract."""
     failures: list[str] = []
@@ -845,6 +871,22 @@ def evaluate_metrics(response: HttpResponse) -> list[str]:
     if version != CONTRACT_VERSION:
         failures.append(
             f"/metrics contract_version is {version!r}, expected {CONTRACT_VERSION!r}"
+        )
+
+    # CI's smoke starts no egress proxy: the section is present and unknown.
+    egress = _as_object(payload.get("egress"))
+    proxy = _as_object(egress.get("proxy")) if egress is not None else None
+    configured = egress.get("configured") if egress is not None else None
+    if configured is not False:
+        failures.append(
+            f"/metrics egress.configured is {configured!r}, expected False on a "
+            "container with no egress proxy configured"
+        )
+    status = proxy.get("status") if proxy is not None else None
+    if status != "unknown":
+        failures.append(
+            f"/metrics egress.proxy.status is {status!r}, expected 'unknown' on a "
+            "container with no egress proxy configured"
         )
 
     return failures

@@ -1,0 +1,453 @@
+{
+  "name": "forage-egress-conformance",
+  "networks": {
+    "conformance-lan": {
+      "name": "forage-egress-conformance_conformance-lan",
+      "ipam": {}
+    },
+    "default": {
+      "name": "forage-egress-conformance_default",
+      "ipam": {}
+    },
+    "egress-out": {
+      "name": "forage-egress-conformance_egress-out",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "FORAGE_EGRESS_STATUS_SOCKET": "/run/forage/egress-admin/admin.sock"
+      },
+      "group_add": [
+        "3003"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "curl",
+          "-fsS",
+          "-o",
+          "/dev/null",
+          "http://127.0.0.1:8020/health"
+        ],
+        "timeout": "5s",
+        "interval": "5s",
+        "retries": 3,
+        "start_period": "2m0s"
+      },
+      "image": "forage:lint-placeholder",
+      "networks": {
+        "default": null
+      },
+      "pull_policy": "never",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "admin-a",
+          "target": "/run/forage/egress-admin",
+          "read_only": true,
+          "volume": {}
+        }
+      ]
+    },
+    "egress-keygen": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "command": [
+        "--if-missing"
+      ],
+      "entrypoint": [
+        "python",
+        "-m",
+        "egress",
+        "keygen",
+        "--out",
+        "/run/forage/egress-key/registry.key"
+      ],
+      "image": "forage:lint-placeholder",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "read_only": true,
+      "restart": "no",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "key",
+          "target": "/run/forage/egress-key",
+          "volume": {}
+        }
+      ]
+    },
+    "proxy-a": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "command": [
+        "python",
+        "-m",
+        "egress",
+        "serve"
+      ],
+      "depends_on": {
+        "egress-keygen": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "FORAGE_CONFIG_OVERLAY": "/app/egress-overlay.yaml"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "egress",
+          "status"
+        ],
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "image": "forage:lint-placeholder",
+      "mem_limit": "268435456",
+      "networks": {
+        "conformance-lan": null,
+        "egress-out": null
+      },
+      "pids_limit": 256,
+      "pull_policy": "never",
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "tmpfs": [
+        "/tmp"
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "sock-a",
+          "target": "/run/forage/egress",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "registry-a",
+          "target": "/run/forage/egress-registry",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "admin-a",
+          "target": "/run/forage/egress-admin",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "key",
+          "target": "/run/forage/egress-key",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/repo/scripts/egress_conformance/proxy-a.yaml",
+          "target": "/app/egress-overlay.yaml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ]
+    },
+    "proxy-b": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "command": [
+        "python",
+        "-m",
+        "egress",
+        "serve"
+      ],
+      "depends_on": {
+        "egress-keygen": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "FORAGE_CONFIG_OVERLAY": "/app/egress-overlay.yaml"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "egress",
+          "status"
+        ],
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "image": "forage:lint-placeholder",
+      "mem_limit": "268435456",
+      "networks": {
+        "conformance-lan": null
+      },
+      "pids_limit": 256,
+      "pull_policy": "never",
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "tmpfs": [
+        "/tmp"
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "sock-b",
+          "target": "/run/forage/egress",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "registry-b",
+          "target": "/run/forage/egress-registry",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "admin-b",
+          "target": "/run/forage/egress-admin",
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "key",
+          "target": "/run/forage/egress-key",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/repo/scripts/egress_conformance/proxy-b.yaml",
+          "target": "/app/egress-overlay.yaml",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ]
+    },
+    "standin": {
+      "profiles": [
+        "standin"
+      ],
+      "command": [
+        "python",
+        "-m",
+        "scripts.egress_conformance.standin",
+        "--proxy-sock=/mnt/proxy-a/egress/proxy.sock",
+        "--background-sock=/mnt/proxy-a/egress/background.sock",
+        "--registry-sock=/mnt/proxy-a/egress-registry/registry.sock",
+        "--key-file=/run/forage/egress-key/registry.key",
+        "--proxy-b-sock=/mnt/proxy-b/egress/proxy.sock",
+        "--registry-b-sock=/mnt/proxy-b/egress-registry/registry.sock",
+        "--admin-b-sock=/mnt/proxy-b/egress-admin/admin.sock"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "PYTHONPATH": "/conformance:/app"
+      },
+      "group_add": [
+        "3001",
+        "3002",
+        "3003"
+      ],
+      "image": "forage:lint-placeholder",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "user": "4000:4000",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "sock-a",
+          "target": "/mnt/proxy-a/egress",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "registry-a",
+          "target": "/mnt/proxy-a/egress-registry",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "sock-b",
+          "target": "/mnt/proxy-b/egress",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "registry-b",
+          "target": "/mnt/proxy-b/egress-registry",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "admin-b",
+          "target": "/mnt/proxy-b/egress-admin",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "key",
+          "target": "/run/forage/egress-key",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/repo/scripts",
+          "target": "/conformance/scripts",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/conformance"
+    },
+    "standin-nogroup": {
+      "profiles": [
+        "standin"
+      ],
+      "command": [
+        "python",
+        "-m",
+        "scripts.egress_conformance.standin",
+        "--nogroup",
+        "--proxy-sock=/mnt/proxy-a/egress/proxy.sock",
+        "--background-sock=/mnt/proxy-a/egress/background.sock",
+        "--registry-sock=/mnt/proxy-a/egress-registry/registry.sock",
+        "--key-file=/run/forage/egress-key/registry.key"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "PYTHONPATH": "/conformance:/app"
+      },
+      "image": "forage:lint-placeholder",
+      "network_mode": "none",
+      "pull_policy": "never",
+      "user": "4000:4000",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "sock-a",
+          "target": "/mnt/proxy-a/egress",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "registry-a",
+          "target": "/mnt/proxy-a/egress-registry",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "volume",
+          "source": "key",
+          "target": "/run/forage/egress-key",
+          "read_only": true,
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/repo/scripts",
+          "target": "/conformance/scripts",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/conformance"
+    },
+    "targets": {
+      "command": [
+        "python",
+        "-m",
+        "scripts.egress_conformance.targets"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "PYTHONPATH": "/conformance:/app"
+      },
+      "image": "forage:lint-placeholder",
+      "networks": {
+        "conformance-lan": {
+          "aliases": [
+            "lan-target"
+          ]
+        }
+      },
+      "pull_policy": "never",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/repo/scripts",
+          "target": "/conformance/scripts",
+          "read_only": true,
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "working_dir": "/conformance"
+    }
+  },
+  "volumes": {
+    "admin-a": {
+      "name": "forage-egress-conformance_admin-a"
+    },
+    "admin-b": {
+      "name": "forage-egress-conformance_admin-b"
+    },
+    "key": {
+      "name": "forage-egress-conformance_key"
+    },
+    "registry-a": {
+      "name": "forage-egress-conformance_registry-a"
+    },
+    "registry-b": {
+      "name": "forage-egress-conformance_registry-b"
+    },
+    "sock-a": {
+      "name": "forage-egress-conformance_sock-a"
+    },
+    "sock-b": {
+      "name": "forage-egress-conformance_sock-b"
+    }
+  }
+}

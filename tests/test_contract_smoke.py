@@ -113,6 +113,7 @@ def _metrics_body(**overrides: object) -> str:
     payload: dict[str, object] = {
         "contract_version": CONTRACT_VERSION,
         "extraction": {"requests": 0},
+        "egress": {"configured": False, "proxy": {"status": "unknown"}},
     }
     payload.update(overrides)
     return json.dumps(payload)
@@ -419,6 +420,35 @@ class TestEvaluateMetrics:
 
     def test_a_non_json_body_fails(self) -> None:
         assert evaluate_metrics(HttpResponse(200, "not json")) != []
+
+    def test_a_missing_egress_section_fails(self) -> None:
+        body = json.loads(_metrics_body())
+        del body["egress"]
+        failures = evaluate_metrics(HttpResponse(200, json.dumps(body)))
+        assert "egress.configured" in _joined(failures)
+        assert "egress.proxy.status" in _joined(failures)
+
+    def test_a_configured_egress_fails(self) -> None:
+        failures = evaluate_metrics(
+            HttpResponse(
+                200,
+                _metrics_body(
+                    egress={"configured": True, "proxy": {"status": "unknown"}}
+                ),
+            )
+        )
+        assert "egress.configured" in _joined(failures)
+
+    def test_a_known_proxy_status_fails(self) -> None:
+        failures = evaluate_metrics(
+            HttpResponse(
+                200,
+                _metrics_body(
+                    egress={"configured": False, "proxy": {"status": "healthy"}}
+                ),
+            )
+        )
+        assert "egress.proxy.status" in _joined(failures)
 
 
 # ---------------------------------------------------------------------------
@@ -1651,3 +1681,35 @@ class TestTheTokenIsSent:
         captured = capsys.readouterr()
         assert "FORAGE_API_TOKEN" in captured.err
         assert _TOKEN not in captured.out + captured.err
+
+
+class TestEvaluateHealthEgress:
+    """The smoke starts no egress proxy, so `/health` must carry no egress trace."""
+
+    def test_the_unconfigured_shape_passes(self) -> None:
+        assert evaluate_health(_health_response()) == []
+
+    def test_an_advertised_egress_capability_fails(self) -> None:
+        failures = evaluate_health(
+            _health_response(capabilities={contract_smoke.CAPABILITY_EGRESS_PROXY: 1})
+        )
+        assert "egress_proxy" in _joined(failures)
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            contract.DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+            contract.DEGRADED_EGRESS_PROXY_DEGRADED,
+        ],
+    )
+    def test_an_egress_reason_fails(self, reason: str) -> None:
+        failures = evaluate_health(
+            _health_response(
+                degraded_reasons=[
+                    DEGRADED_PROMPTGUARD_UNAVAILABLE,
+                    DEGRADED_CACHE_UNAVAILABLE,
+                    reason,
+                ]
+            )
+        )
+        assert reason in _joined(failures)

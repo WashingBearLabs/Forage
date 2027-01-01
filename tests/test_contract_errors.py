@@ -349,6 +349,8 @@ def test_degraded_reasons_derive_from_one_source() -> None:
         contract.DEGRADED_CACHE_UNAUTHENTICATED,
         contract.DEGRADED_PROMPTGUARD_DEVICE_FAILOVER,
         contract.DEGRADED_PROMPTGUARD_DEVICE_OOM,
+        contract.DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+        contract.DEGRADED_EGRESS_PROXY_DEGRADED,
     } == contract.DEGRADED_REASONS
 
 
@@ -1273,6 +1275,8 @@ def test_degraded_reasons_and_dict_vocabularies_are_documented() -> None:
         contract.DEGRADED_CACHE_UNAUTHENTICATED,
         contract.DEGRADED_PROMPTGUARD_DEVICE_FAILOVER,
         contract.DEGRADED_PROMPTGUARD_DEVICE_OOM,
+        contract.DEGRADED_EGRESS_PROXY_UNAVAILABLE,
+        contract.DEGRADED_EGRESS_PROXY_DEGRADED,
     ]
     assert (
         retrieval_app.CAPABILITY_SEARCH_SANITIZATION

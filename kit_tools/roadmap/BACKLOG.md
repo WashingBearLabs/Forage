@@ -1,8 +1,8 @@
 <!-- Template Version: 2.0.0 -->
 # BACKLOG.md
 
-> Last updated: 2026-12-27
-> Updated by: Claude (close-session: forage-policy-core merged)
+> Last updated: 2026-12-28
+> Updated by: Claude (plan-epic: forage-egress-proxy)
 
 Work that is real but not yet scheduled into a feature spec. Items with an owning spec
 live in `MILESTONES.md` instead.
@@ -19,6 +19,15 @@ live in `MILESTONES.md` instead.
 | P2 | Automated container smoke (`docker build` + `docker run` + `/health`) — manual today | Tech Debt | `feature-forage-ci-and-image` | Done |
 
 ---
+
+## Forage Egress Proxy — T4.3 (Planned 2026-12-28; contract 1.11.0)
+- [Epic Overview](../specs/epic-forage-egress-proxy.md) — Forage-owned HTTP forward proxy, the browser tier's only route out: `egress/` package run from the same image (`python -m egress serve`) behind a compose profile; unix-socket listeners (topology B); `*` hosts, ports 80/443, private reachable by default (owner ruling), loopback/link-local/metadata refused; per-session credentials over an HMAC + replay-protected registration socket; admin-socket health surfaced in the API's `/health`/`/metrics`; proxy-level conformance CI job gating publish
+  - [feature-egress-policy.md](../specs/feature-egress-policy.md) — 6 stories (6 × P1)
+  - [feature-egress-listener.md](../specs/feature-egress-listener.md) — 9 stories (9 × P1; depends on: egress-policy)
+  - [feature-egress-sessions.md](../specs/feature-egress-sessions.md) — 7 stories (7 × P1; depends on: egress-listener)
+  - [feature-egress-health.md](../specs/feature-egress-health.md) — 6 stories (4 × P1, 2 × P2; depends on: egress-listener, egress-sessions)
+  - [feature-egress-packaging.md](../specs/feature-egress-packaging.md) — 7 stories (7 × P1; depends on: listener, sessions, health)
+  - [feature-egress-docs-posture.md](../specs/feature-egress-docs-posture.md) — 5 stories (4 × P1, 1 × P2; final)
 
 ## Forage MCP Surface — T4.2 (Completed 2026-12-28, PR #71; contract 1.10.0)
 - [Epic Overview](../specs/epic-forage-mcp-surface.md) — `search` and `retrieve` as MCP tools over Streamable HTTP at `/mcp` (opt-in `FORAGE_MCP_ENABLED`, SDK Host/Origin allowlist, bearer token) on the same policy path as HTTP; stdio relay; tool schemas anchored and drift-gated in the one contract

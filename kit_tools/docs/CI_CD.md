@@ -17,7 +17,7 @@
 ## Overview
 
 **CI/CD Platform:** GitHub Actions — GitHub-hosted `ubuntu-latest` runners, no matrix, no self-hosted runners
-**Pipeline Config:** `.github/workflows/ci.yml` — one workflow file, about 1,700 lines, ten jobs in two lanes
+**Pipeline Config:** `.github/workflows/ci.yml` — one workflow file, about 2,300 lines, twelve jobs in two lanes
 **Dashboard:** https://github.com/WashingBearLabs/Forage/actions (there is no status badge in `README.md`)
 
 Everything lives in one file on purpose: `needs:` cannot span workflow files, and the whole
@@ -58,13 +58,13 @@ Related docs, cross-referenced rather than repeated here: `kit_tools/arch/INFRA_
 
 In order:
 
-1. **A PR is opened or updated.** The six gates run: `lint`, `typecheck`, `test` and
+1. **A PR is opened or updated.** The required gates run: `lint`, `typecheck`, `test` and
    `build-amd64` are siblings (none reads another's output, so a failure in one does not
    delay the others' reports); `secret-grep` and `smoke` consume `build-amd64`'s artifact.
    `publish` does not run on PRs.
-2. **Merge to `main`.** The same six, then `publish` pushes one tag, `sha-<short>`, to GHCR.
+2. **Merge to `main`.** The same gates, then `publish` pushes one tag, `sha-<short>`, to GHCR.
    No GitHub Release.
-3. **Tag `vX.Y.Z` on `main`.** The same six, then `publish` pushes `X.Y.Z`, `X.Y` and
+3. **Tag `vX.Y.Z` on `main`.** The same gates, then `publish` pushes `X.Y.Z`, `X.Y` and
    `latest`, creates a GitHub Release carrying `contract/openapi.yaml` and its `.sha256`,
    then reads the assets back from the API and verifies them against the committed anchor.
 4. **Tag `vX.Y.Z-rc`** (any `v*` tag containing `-`). The exact tag only, and a Release
@@ -117,17 +117,17 @@ chain for a publish.
 
 ### On Pull Request
 
-- `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` (the six required checks)
+- `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` (the six required checks: the branch-protection setting on `main`, not the `publish` `needs:` list, which is longer)
 - `searxng-build`, `searxng-smoke` also run (their `if:` only excludes `v*` tags) but are not in the required-check set
 
 ### On Merge to Main
 
-- The same eight jobs
+- The same jobs
 - `publish` → `ghcr.io/washingbearlabs/forage:sha-<short>` (e.g. `sha-a92d373` for the current HEAD)
 
 ### On Tag Push
 
-- `v*`: the six gates, then `publish` (semver tags, `latest` for non-pre-releases, Release with contract assets)
+- `v*`: every required gate, then `publish` (semver tags, `latest` for non-pre-releases, Release with contract assets)
 - `searxng-v*`: `lint`, `typecheck`, `test`, `searxng-build`, `searxng-smoke`, then `searxng-publish`
 
 ---
@@ -150,7 +150,8 @@ measurement run; "cold" means an empty GHA build cache.
 | `build-amd64` | reproducible amd64 image, saved as artifact | yes, required check | none | not a `searxng-v*` tag | 45 min | 1m39s (3m00s cold) |
 | `secret-grep` | grep the image's layer history for secrets | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 47 s |
 | `smoke` | run the candidate image, verify `/health`, `/metrics`, in-image contract | yes, required check | `build-amd64` | not a `searxng-v*` tag | 20 min | 1m11s |
-| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of all seven gates | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
+| `egress-conformance` | boot the egress conformance topology from the candidate image, run every case | yes, a `publish` gate (required-check registration is an owner action, below) | `build-amd64` | not a `searxng-v*` tag | 45 min (initial) | not measured |
+| `publish` | multi-arch push to GHCR, layer parity, Release + asset verification | consumer of every gate | `lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64, egress-conformance` | `push` to `main` or `refs/tags/v*` | 60 min | 1m02s warm, 4m37s cold |
 | `searxng-build` | companion image (amd64), saved as artifact | gates `searxng-publish` | none | not a `v*` tag | 20 min | seconds (no `RUN` steps) |
 | `searxng-smoke` | `searxng_smoke.py` hermetic phases, plus advisory live probe | gates `searxng-publish` | `searxng-build` | not a `v*` tag | 30 min | not measured |
 | `searxng-publish` | multi-arch push of the companion image, layer parity | consumer | `test, searxng-build, searxng-smoke` | `push` of a `searxng-v*` tag | 30 min | not measured |
@@ -333,6 +334,75 @@ When verifying a release image from a checkout other than its tag, `--anchor`
 takes the file `git show vX.Y.Z:contract/openapi.yaml.sha256` prints — never a Release
 asset or the image's own copy.
 
+### `egress-conformance`
+
+**A `publish` gate, and the owner action it needs.** `egress-conformance` is in `publish`'s
+`needs:`, so `publish` never pushes an image that has not passed proxy conformance. Making it a
+*required status check* on `main` is an owner action on GitHub (Settings → Branches → the `main`
+protection rule → add `egress-conformance` to the required checks); the repository cannot do it
+itself. Until the owner does, a red run blocks `publish` but not the merge button.
+
+Boots `scripts/egress_conformance/compose.yml` from the candidate image and runs all 24
+conformance cases (`scripts/egress_conformance/registry.py`) against real proxies on real
+network namespaces. amd64 only: arm64 conformance is a known gap (same code), stated in a
+comment beside `smoke-arm64` in `ci.yml`. Job-level `env` carries `COMPOSE_FILE`,
+`COMPOSE_PROJECT_NAME=egress-conformance` and `FORAGE_EGRESS_IMAGE=forage:ci`, so no step
+repeats `-f` or the variable. Permissions are `contents: read`; there are no secrets.
+
+Steps, in order: free disk (20 GiB floor), checkout, download and load the image with the
+identity assertion, then:
+
+1. **Image directories.** `stat` of the four baked `/run/forage/egress*` directories by
+   explicit path must equal the Dockerfile's gid table, and `--user 4000:4000` must import
+   `egress.registry_client`.
+2. `docker compose up -d --wait --wait-timeout 300`, then the same command again
+   (idempotency: keygen `--if-missing` prints `egress_key_present`). The stand-ins are under
+   profile `standin` and are not started.
+3. Wait up to 60 s for `capabilities.egress_proxy` in the API's `/health`.
+4. Run `standin` and `standin-nogroup`, each redirected to `tokens-standin.txt` and
+   `tokens-nogroup.txt`. A red case does not stop the second run.
+5. `api-health`: the API's own `/health` through `check_api_health` into `tokens-api.txt`.
+6. `check_tokens` over the three files: fails on any `fail:`, a missing case, a wrong source
+   or a count mismatch. Runner-side modules run as `python3 -E -s -m
+   scripts.egress_conformance.<mod>` from the checkout root (not `-I`: isolated mode drops
+   the working directory and `scripts` fails to import).
+7. Upload `tokens-*.txt` (`if: always()`). Container logs are never uploaded.
+8. On failure only: `docker compose ps -a`, then each proxy's `logs --no-log-prefix
+   --no-color` through `filter_logs`, an allowlist of `egress.logs.LOG_FORMATS` prefixes that
+   prints nothing on any error. The key is never read.
+9. `docker compose down -v` (`if: always()`).
+
+**Local reproduction** (from the repository root, with a locally built image):
+
+```bash
+docker build -t forage:ci .
+export COMPOSE_FILE=scripts/egress_conformance/compose.yml COMPOSE_PROJECT_NAME=egress-conformance FORAGE_EGRESS_IMAGE=forage:ci
+docker compose up -d --wait
+docker compose --profile standin run --rm -T standin > tokens-standin.txt
+docker compose --profile standin run --rm -T standin-nogroup > tokens-nogroup.txt
+docker compose exec -T api curl -fsS http://127.0.0.1:8020/health | python3 -E -s -m scripts.egress_conformance.check_api_health
+python3 -E -s -m scripts.egress_conformance.check_tokens tokens-standin.txt tokens-nogroup.txt tokens-api.txt
+docker compose down -v
+```
+
+**First green run** (PR #72, run 53115806258, 2027-01-01): 4m10s wall time, 24 `ok:` lines and
+no `fail:` across the three token files, `ok:registry:24`. The run before it passed every case
+but failed `check_tokens` on the `tokens-` file-name prefix (fixed in `cc88c27`).
+
+**Timeout and re-pin.** 45 min is the smoke precedent (`docker load` of the ~3 GB image plus
+the API's cold start; its healthcheck `start_period` is 120 s). It is an initial value:
+after the first measured runs re-pin to `ceil(1.5 x measured)` here and in
+`tests/test_ci_workflow.py::_TIMEOUT_MINUTES`.
+
+**Reading a red run.** Start with the `check_tokens` step output: each problem is one
+`fail:<case>:<observed>` line from a closed vocabulary (`observed` is a status or refusal
+token). A key the proxy cannot read shows as a degraded proxy and the registration cases
+fail; a key the stand-in cannot read through gid 3002 fails registration; a key it can read
+without the group fails `group-isolation`. If the token lines do not explain it (usually a
+topology problem: permissions, wait, DNS), read the diagnostics step: `compose ps -a` and
+the allowlisted log lines per proxy. An empty diagnostics section means the proxy logged
+nothing in the vocabulary, or the filter failed closed.
+
 ---
 
 ## The `publish` Job
@@ -340,7 +410,7 @@ asset or the image's own copy.
 **Runs when:** `github.event_name == 'push'` and the ref is `refs/heads/main` or starts with
 `refs/tags/v`. Never on a PR, never on a `searxng-v*` tag.
 
-**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64]` — every gate
+**Gated by:** `needs: [lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64, egress-conformance]` — every gate
 in the file at once. A tag pushed onto a red tree runs the gates, they fail, and this job
 never starts. Job permissions are `contents: write` and `packages: write`; the login is
 `docker/login-action` to `ghcr.io` with `secrets.GITHUB_TOKEN`.
@@ -382,7 +452,7 @@ Steps, in order:
    `hf_[A-Za-z0-9]{20,}`, `FORAGE_BRAVE_API_KEY`, `FORAGE_CACHE_HMAC_KEY`), run over the published image config
    JSON for all platforms.
 8. **On `v*` tags only — Release.** `CONTRACT_VERSION` is grepped out of the *tagged tree's*
-   `pipeline/contract.py` (currently `1.10.0`; a non-semver read fails the step), and the
+   `pipeline/contract.py` (currently `1.11.0`; a non-semver read fails the step), and the
    same step copies that version's **per-version entry** — its bullet at column 0 in the
    `CONTRACT_VERSION` docstring plus the two-space-indented lines under it — into
    `${RUNNER_TEMP}/contract-entry.md` with a POSIX `awk` program; an empty file (a contract
@@ -401,7 +471,7 @@ Steps, in order:
    `cmp` the downloaded anchor against the committed `contract/openapi.yaml.sha256`, and
    `sha256sum -c openapi.yaml.sha256` beside the downloaded document.
 
-**What a green `publish` proves** (`docs/releases.md` is canonical): all six gates were
+**What a green `publish` proves** (`docs/releases.md` is canonical): every gate `publish` `needs:` was
 green on that commit; the published amd64 filesystem is layer-identical to the image
 `smoke` executed and `secret-grep` cleared; the published config carries no secret pattern;
 the Release exists only after push and verification; its body's contract line matches the
@@ -481,15 +551,17 @@ branch-protection API on 2026-09-11 after the public flip:
 
 | Setting on `main` | Value |
 |---|---|
-| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` — the six `publish` hangs off |
+| Required status checks | `lint`, `typecheck`, `test`, `build-amd64`, `secret-grep`, `smoke` — the six required status checks, the branch-protection setting (what `publish` waits on is the `needs:` list in `ci.yml`, which is longer) |
+| Pending owner action (2026-12-31) | Making `egress-conformance` a required status check on `main` is an owner action in GitHub settings, **pending**. Until the owner acts the setting stays as listed in the row above; `egress-conformance` already gates `publish` through `needs:` (see its section above). When the owner acts, update the lines that describe the setting (this row, `CI_CD.md` "On Pull Request", `INFRA_ARCH.md`, `SYNOPSIS.md`, `TESTING_GUIDE.md`) and the contexts named in `ci.yml` and `tests/test_ci_workflow.py` |
 | Pull request required | yes, with `required_approving_review_count: 0` (a solo maintainer cannot approve their own PR) |
 | Force pushes and deletions | blocked |
 | Strict (branch must be up to date before merge) | off |
 | Secret scanning and push protection | enabled at the public flip |
 
 Two things keep the list honest without the UI: `.github/pull_request_template.md` names
-the six checks to contributors, and `tests/test_governance_docs.py` ties that sentence to
-`publish`'s `needs:` so the document cannot fall behind a seventh gate. The complementary
+the required checks to contributors (by name, with no count to go stale), and
+`tests/test_governance_docs.py` ties that sentence to `publish`'s `needs:` so the document
+cannot fall behind a new gate. The complementary
 control is that the gates are `needs:` edges rather than merge policy — nothing can be
 *published* over a red gate whether or not a human can merge over one. No other branch is
 protected.
@@ -539,7 +611,7 @@ of those bytes. The same file also verifies the checker can fail (a committed
 un-regenerated twin under `tests/fixtures/contract/`), that rendering is byte-stable across
 `PYTHONHASHSEED`s, and that `/extract` is in the document even though the route is off by default.
 
-The anchor (`7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1` at HEAD) is
+The anchor (`492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c` at HEAD) is
 the trust root every other copy is verified against: `smoke` hashes the in-image copy
 against it, `publish` hashes the Release assets against it, and consumers verify the copy
 they vendor against the anchor *at the same tag*, never against another copy. Whether a
@@ -666,7 +738,7 @@ later release, choose a new version and repeat all owner gates (`vX.Y.Z` below).
 
 ```bash
 git switch main && git pull
-# owner gate only: confirm authorization and all six gates for the merge commit
+# owner gate only: confirm authorization and every required gate for the merge commit
 git tag vX.Y.Z
 git push origin vX.Y.Z
 # then watch the run; publish is the last job
@@ -712,6 +784,7 @@ Every cause below is one the workflow's own comments, `docs/releases.md`, or
 | `secret-grep` / `smoke` | loaded image ID differs from `image-id.txt` | artifact/identity mismatch | not a flake — investigate the artifact hand-off before re-running |
 | `smoke` | `/health` never reaches 200 within 120 s | the container did not bind (config error, import failure) | read the container log the job dumps on failure |
 | `smoke` | in-image contract sha256 or `info.version` mismatch | contract not re-exported, or `contract/` not copied | `uv run python -m scripts.export_contract`; check the `Dockerfile`'s `COPY contract/` line |
+| `egress-conformance` | `fail:<case>:<observed>` from `check_tokens` | the proxy-level behaviour for that case changed, or the topology is wrong | read the token, then the diagnostics step; reproduce locally with the commands in the job's section |
 | `publish` | diff_ids parity fails after push | rebuild did not come from the gated cache (cold cache, poisoned `publish` scope, or UTC-midnight bound) | tags are untrusted: withdraw tag + delete package version; `gh cache delete` the `index-publish-*` entries; re-run |
 | `publish` | push interrupted | orphan blobs, no tag moved | re-run the same tag; blobs already present are skipped |
 | `publish` | Release step fails after a successful push | image live, Release missing | re-run; if `gh release create` refuses an existing tag, delete the Release first |

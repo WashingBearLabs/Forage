@@ -26,7 +26,8 @@ commit message. Without the flag tests only compare. New metrics outside the
 five-counter projection do not move these pins. The token guard walks all fixture
 directories by default, except exactly `tiny_model/`, `contract/`, this README
 and the hash-anchored `promptguard_22m_config/config.json` and
-`promptguard_86m_config/config.json` metadata files.
+`promptguard_86m_config/config.json` metadata files, and the credential-free
+`docker compose config` render `egress_conformance/topology_merged.json`.
 Four long schema key names in these dumps are recognized only in JSON key
 positions; their spelling as a payload value remains forbidden.
 

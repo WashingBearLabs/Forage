@@ -153,9 +153,36 @@ ENV PATH="/app/.venv/bin:${PATH}"
 
 # Non-root user, plus the model-cache directory it has to be able to write:
 # this is where the runtime weights fetch will land.
+#
+# Egress proxy socket groups and directories (T4.3). The gid table, stated
+# once, here:
+#
+#   gid   group                    directory                     mode  owner:group
+#   3001  forage-egress            /run/forage/egress            2770  poppy:3001
+#   3002  forage-egress-registry   /run/forage/egress-registry   2770  poppy:3002
+#   3003  forage-egress-admin      /run/forage/egress-admin      2770  poppy:3003
+#   3002  forage-egress-registry   /run/forage/egress-key        2750  poppy:3002
+#
+# The directories are baked into the image because a named volume mounted at
+# a path the image lacks comes up root:root 0755, and `poppy` then cannot
+# bind() a socket there. With the directory baked as poppy:<gid> 2770, an
+# EMPTY named volume copies that ownership up on first mount. Copy-up happens
+# only for an empty volume: a volume created by an earlier image keeps its
+# old ownership, and the fix is `docker volume rm`. The setgid bit makes each
+# socket and the key file inherit the directory's group, so no run-time chown
+# is needed. `poppy` is deliberately NOT a member of the three groups: it owns
+# the directories, and clients join through compose `group_add`. T4.4's
+# browser and controller containers must use these same gids.
 RUN useradd -r -s /bin/false poppy \
     && mkdir -p /app/model-cache \
-    && chown poppy:poppy /app/model-cache
+    && chown poppy:poppy /app/model-cache \
+    && groupadd -g 3001 forage-egress \
+    && groupadd -g 3002 forage-egress-registry \
+    && groupadd -g 3003 forage-egress-admin \
+    && install -d -o poppy -g 3001 -m 2770 /run/forage/egress \
+    && install -d -o poppy -g 3002 -m 2770 /run/forage/egress-registry \
+    && install -d -o poppy -g 3003 -m 2770 /run/forage/egress-admin \
+    && install -d -o poppy -g 3002 -m 2750 /run/forage/egress-key
 
 # Points transformers/huggingface_hub at a directory the `poppy` user owns.
 # The directory is empty in this image and stays empty until a runtime fetch
@@ -179,9 +206,10 @@ ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,garbage_collection_threshol
 # have to either load unverified bytes or refuse to load at all.
 COPY retrieval_app.py models.py cache.py url_validator.py config.yaml ./
 COPY model_fetcher.py weights_manifest.json ./
-COPY mcp_surface.py mcp_relay.py ./
+COPY mcp_surface.py mcp_relay.py egress_watch.py ./
 COPY promptguard/ ./promptguard/
 COPY pipeline/ ./pipeline/
+COPY egress/ ./egress/
 
 # The frozen wire contract, shipped *inside* the image so a consumer can read
 # it out of the artifact they already pull:

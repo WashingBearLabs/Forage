@@ -1,0 +1,103 @@
+# compose/egress.yml — an OVERLAY that adds Forage's hardened egress proxy.
+#
+# It adds two services under the `egress` profile — `egress-keygen`, a one-shot
+# that writes the registry key, and `egress-proxy`, the forward proxy — and
+# overrides `forage` so the API can read the proxy's admin socket for /health
+# and /metrics. It is not a deployment on its own: merge it onto `minimal.yml`
+# (or `full.yml`) and run every command from the repository root.
+#
+# NEEDS an image at or after the first release carrying contract 1.11.0. The
+# 1.5.0 pin in minimal.yml has no `egress/` package and no status reader, so
+# every service here takes its image from FORAGE_EGRESS_IMAGE, required.
+#
+# POSTURE: private addresses are reachable by default. The proxy refuses
+# loopback, link-local and cloud metadata, but a host on your LAN is reachable
+# through it unless you narrow `egress.allowed_hosts`. docs/egress.md is the
+# reference.
+#
+#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
+#   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress run --rm egress-keygen --rotate
+#
+# `full.yml` users substitute it for the first `-f`. Both `-f` files are named
+# on purpose: minimal.yml sets the project name, and a command with only this
+# file lands in a different project with different, empty volumes. The
+# variable is on every command because Compose interpolates every service
+# before it applies profiles, so `run`, `restart` and `down` fail without it.
+#
+# The overlay file is the switch. Passing this file without `--profile egress`
+# still gives `forage` its status variable but starts no proxy, so /health
+# reports `egress_proxy_unavailable` — loud, and intended.
+#
+# OPTIONAL operator config (not active). To set `egress.allowed_hosts` and the
+# rest, add to `egress-proxy`, with the file readable by the `poppy` user:
+#   volumes:     ["./egress-overlay.yaml:/app/egress-overlay.yaml:ro"]
+#   environment: ["FORAGE_CONFIG_OVERLAY=/app/egress-overlay.yaml"]
+#
+# GIDS 3001, 3002 and 3003 are the image's own (see the Dockerfile table). The
+# `forage` service joins only 3003, the admin group, and mounts only the admin
+# volume, read-only: connect() on a unix socket writes nothing to the mount.
+
+services:
+  egress-keygen:
+    profiles: [egress]
+    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    # The fixed part lives in `entrypoint` so that `run --rm egress-keygen
+    # --rotate` replaces only `command`: it runs `keygen --out <path> --rotate`.
+    # `--rotate` and `--if-missing` are mutually exclusive.
+    entrypoint: ["python", "-m", "egress", "keygen", "--out", "/run/forage/egress-key/registry.key"]
+    command: ["--if-missing"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    volumes:
+      - egress-key:/run/forage/egress-key
+
+  egress-proxy:
+    profiles: [egress]
+    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    command: ["python", "-m", "egress", "serve"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    pids_limit: 256
+    # Completed, not merely started: with --if-missing a later `up` exits 0 at
+    # once, and plain depends_on would let the proxy race a key not yet written.
+    depends_on:
+      egress-keygen:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "egress", "status"]
+      interval: 30s
+      start_period: 10s
+      retries: 3
+    # The only service on the outbound bridge. No `ports:` and no key material
+    # in `environment:` — the key reaches the proxy through the volume alone.
+    networks: [egress-out]
+    volumes:
+      - egress-proxy-sock:/run/forage/egress
+      - egress-registry:/run/forage/egress-registry
+      - egress-admin:/run/forage/egress-admin
+      - egress-key:/run/forage/egress-key:ro
+
+  forage:
+    image: ${FORAGE_EGRESS_IMAGE:?set FORAGE_EGRESS_IMAGE to a Forage image at or after the first release with contract 1.11.0 — see docs/egress.md}
+    group_add: ["3003"]
+    environment:
+      - FORAGE_EGRESS_STATUS_SOCKET=/run/forage/egress-admin/admin.sock
+    volumes:
+      - egress-admin:/run/forage/egress-admin:ro
+
+networks:
+  # A plain (non-internal) bridge: the proxy needs outbound traffic.
+  egress-out: {}
+
+volumes:
+  egress-key: {}
+  egress-proxy-sock: {}
+  egress-registry: {}
+  egress-admin: {}

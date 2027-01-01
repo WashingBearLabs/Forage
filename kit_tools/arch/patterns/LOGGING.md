@@ -49,6 +49,7 @@ Every module obtains its logger with `logger = logging.getLogger(__name__)` at m
 | `pipeline.stage3_promptguard` | `pipeline/stage3_promptguard.py:22` | DEBUG, WARNING | Trusted-tier skip; `PromptGuard unavailable — fail-closed for %s tier`; `PromptGuard unavailable — %s for %s tier` (`lenient fallback` for verified, `fail-open` otherwise) |
 | `url_validator` | `url_validator.py:16` | DEBUG | `URL validated: %s → %s (%s)` only; never visible in a container |
 | `pipeline.stage5_url_audit` | `pipeline/stage5_url_audit.py:26` | none | Declared, no emit sites (observation; see Observed Rough Edges) |
+| `egress` | `egress/logs.py` (the proxy process only, never the API) | INFO, WARNING, ERROR | The proxy's closed vocabulary, below |
 
 ---
 
@@ -174,6 +175,32 @@ Closed codes that fill the `reason=` and `Attempts:` slots:
 - Verification, `REASON_*`: `manifest_missing`, `manifest_unreadable`, `manifest_empty`, `manifest_unparseable`, `manifest_invalid`, `manifest_disallowed_format`, `manifest_model_unknown`, `weights_revision_unpinned`, `snapshot_missing`, `file_missing`, `file_extra`, `disallowed_format`, `size_mismatch`, `hash_mismatch`, `unreadable_file`, `symlink_escape`, `disallowed_entry`.
 
 Pinned by, among others, `tests/test_model_fetcher.py::TestHuggingFaceFetch::test_an_http_status_survives_as_a_closed_reason_code` (`http_401` present, upstream prose absent), `::TestQuarantine::test_a_refusal_is_logged_loudly_with_its_reasons`, `::TestNoSourceProducedWeights::test_the_ending_names_every_source_in_order`, `::TestRevisionPin::test_an_invalid_override_is_reported_without_echoing_it`, and `::TestDegradedRecoveryRetry::test_every_retry_says_so_at_warning`.
+
+### `egress/` (the proxy process)
+
+The proxy is a separate process with its own logging, configured by `egress.logs.configure_logging()`.
+`LOG_FORMATS` in `egress/logs.py` is the single tuple of permitted line prefixes, and a handler filter
+rewrites any record the proxy did not write itself to `foreign_log level=<LEVEL> logger=<name>`, so a
+library's text, a path, a header or an exception message can never reach stderr.
+Logging's own error path is fixed to `internal_error type=logging`, and the interpreter's excepthooks
+name an exception's type and nothing else. Variable parts are closed tokens (`egress/tokens.py`), a
+session identifier, an operation name or a count. The one line that names a destination is `allow`,
+which carries the validated `host=`, the pinned `ip=`, the `port=` and the `kind=` (`plain` or `connect`):
+the audit trail of what left the proxy. Never the registry key, a session secret, a MAC, a request path or a header.
+
+| Prefix | Where | Meaning |
+|--------|-------|---------|
+| `egress_started — <line>` / `egress_stopped` / `egress_stopped forced` | `server.py` | Listeners bound (the line is built by the server from fixed fields); clean and forced shutdown |
+| `egress_refused_boot reason=<token>` | `__main__.py` | A config, socket or key problem refused boot; the token is closed, never the value |
+| `allow session=<id> host=<host> ip=<ip> port=<n> kind=<kind>` / `refuse reason=<token> [session=<id>]` / `challenge reason=<token>` | `server.py`, `plain.py`, `tunnel.py` | One line per decision: the token is a `RefusalToken` |
+| `close reason=<token> session=<id> kind=<kind>` | `server.py` | A connection ended (limit, reset, revoke, lease); `internal_error` when an unexpected exception was caught |
+| `registry ok op=<op> session=<id>` / `registry refuse reason=<token>` | `registry.py` | The registration socket's outcomes; reasons come from the registry's closed tuples |
+| `session_reaped session=<id> count=<n>` | `session_auth.py` | The reaper cleared expired sessions |
+| `admin_refuse reason=<token>` | `admin.py` | A request to the admin socket was refused; the tokens are local to that module |
+| `internal_error type=<type>` / `foreign_log level=<LEVEL> logger=<name>` | `server.py`, `logs.py` | An unexpected exception (type name only) / a record the proxy did not author |
+
+Pinned by `tests/test_egress_tokens.py` and `tests/test_egress_limits.py` (the closed log vocabulary and
+refusal-counter parity). A new prefix is added to `LOG_FORMATS` with a test, not logged ad hoc.
 
 ---
 

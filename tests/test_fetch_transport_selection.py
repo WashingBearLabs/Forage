@@ -29,6 +29,7 @@ import model_fetcher
 import retrieval_app
 from models import RetrieveRequest
 from pipeline import fetch_transport, orchestrator
+from pipeline.config_overlay import merge_config_overlay
 from pipeline.extraction_limits import ExtractionSettings
 from pipeline.fetch_transport import HttpxTransport, ImpersonateTransport
 from pipeline.retrieve_limits import (
@@ -513,7 +514,7 @@ def test_the_config_key_is_known() -> None:
 def test_an_overlay_setting_the_key_is_accepted(tmp_path: Path) -> None:
     overlay = tmp_path / "overlay.yaml"
     overlay.write_text("retrieve:\n  fetch_transport: impersonate\n")
-    merged, keys = retrieval_app.merge_config_overlay(
+    merged, keys = merge_config_overlay(
         {"retrieve": {"fetch_transport": "httpx"}},
         yaml.safe_load(overlay.read_text()),
         KNOWN_CONFIG_KEYS,

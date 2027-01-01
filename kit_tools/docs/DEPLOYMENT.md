@@ -21,8 +21,8 @@ repository deploys it anywhere: CI builds, gates, and publishes the image to GHC
 deployment is a **consumer-side pull-and-pin**. The operator's unit of deployment is an
 image tag (`X.Y.Z` from a `v*` git tag, `sha-<short>` from a push to `main`, `latest` for
 the newest non-pre-release; any tag containing `-` is a pre-release and gets only its exact
-tag). A green `publish` job proves six things: the `lint`, `typecheck`, `test`,
-`build-amd64`, `secret-grep`, and `smoke` gates passed on that commit; the published amd64
+tag). A green `publish` job proves that every gate it `needs:` (`lint`, `typecheck`, `test`,
+`build-amd64`, `secret-grep`, `smoke`, `smoke-arm64` and `egress-conformance`) passed on that commit; the published amd64
 layers are byte-identical to the tarball `smoke` executed; the published image config
 carries no secret-shaped string; and, for `v*` tags, the Release body names the contract
 version and the Release assets verify against the committed `contract/openapi.yaml.sha256`
@@ -45,7 +45,7 @@ exist, in the order a change passes through them:
 | Environment | What it is | Image | Notes |
 |-------------|------------|-------|-------|
 | CI `smoke` | Ephemeral pre-publish run on `ubuntu-latest` | `forage:ci` (amd64 tarball) | Started with **no environment at all**, so it exercises the weights-free degraded path; `contract_smoke.py --image forage:ci` must pass within 120 s |
-| GHCR | The published registry | `ghcr.io/washingbearlabs/forage:<tag>` | Public, anonymous pulls; `publish` runs only on pushes to `main` and `v*` tags, after all six gates |
+| GHCR | The published registry | `ghcr.io/washingbearlabs/forage:<tag>` | Public, anonymous pulls; `publish` runs only on pushes to `main` and `v*` tags, after every required gate |
 | Reference deployment | `compose/minimal.yml` and `compose/full.yml` | pinned tags in the fragments | The shape this document describes; runs on any Docker host on a private network |
 | Poppy (downstream) | The consuming agent's own private network | Poppy's in-tree copy, until Poppy spec 6 pins a published image | Out of scope here except for the coexistence rule below |
 
@@ -115,7 +115,7 @@ drops to memory-cache mode. Full text: `CLAUDE.md`, "Coexistence with Poppy".
 
    `gh release download v$TAG --pattern 'openapi.yaml*'` is the alternative route to the
    same two files. The anchor at `HEAD` is
-   `7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1`.
+   `492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`.
 4. **Check contract compatibility.** The image tag and `contract_version` are independent
    semvers — image `1.5.0` serves contract `1.9.0`. Compare the consumer's expected MAJOR
    against `info.version` in the `openapi.yaml` you just extracted; a MAJOR mismatch means
@@ -397,6 +397,28 @@ Off by default. To serve `/mcp`, set `FORAGE_MCP_ENABLED=1` in the container env
 service name needs that name in `mcp.allowed_hosts`, added through `FORAGE_CONFIG_OVERLAY`. The
 stdio relay runs inside the container with `docker exec -i`. Full procedure:
 [`docs/mcp.md`](../../docs/mcp.md).
+
+---
+
+## Egress proxy
+
+Off by default, and not part of either standalone fragment. `compose/egress.yml` is an **overlay**:
+merge it onto `minimal.yml` (or `full.yml`), name both `-f` files, pass `--profile egress`, and run from
+the repository root. It adds `egress-keygen` (a one-shot that writes the registry key) and
+`egress-proxy` (`python -m egress serve`, the only service on the outbound bridge, `mem_limit: 256m`),
+and gives `forage` read access to the proxy's admin socket so `/health` and `/metrics` can report it.
+
+```bash
+FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
+```
+
+`FORAGE_EGRESS_IMAGE` is **required**, and must be an image at or after the first release carrying
+contract 1.11.0: the `1.5.0` pin has no `egress/` package. Put the variable on every command (`run`,
+`restart`, `down`), because Compose interpolates every service before it applies profiles. Passing the
+file without the profile starts no proxy, and `/health` reports `egress_proxy_unavailable` on purpose.
+The proxy reaches private and LAN addresses by default; narrow `egress.allowed_hosts` to change that.
+Socket groups, key rotation, volumes created by an older image and the refusal tokens are in
+[`docs/egress.md`](../../docs/egress.md); the conformance job that proves the refusals is in `docs/CI_CD.md`.
 
 ---
 

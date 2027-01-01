@@ -133,9 +133,11 @@ include = [
     "model_fetcher.py",
     "mcp_surface.py",
     "mcp_relay.py",
+    "egress_watch.py",
     "weights_manifest.json",
     "pipeline",
     "promptguard",
+    "egress",
 ]
 
 [tool.pytest.ini_options]
@@ -147,6 +149,11 @@ line-length = 88
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Each boot refusal class is named for its closed token (`egress_switch_not_bool`
+# is `EgressSwitchNotBool`); the egress specs cite these names.
+"egress/config.py" = ["N818"]
 
 [tool.pyright]
 pythonVersion = "3.12"

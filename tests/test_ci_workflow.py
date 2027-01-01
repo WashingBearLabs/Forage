@@ -65,7 +65,7 @@ about before reading the rest:
 ``feature-forage-cache-fallback`` US-004 adds
 :class:`TestComposeFragmentValidation`, whose least obvious assertion is about
 *where* a check lives rather than what it does: the compose fragments are
-validated by a step inside ``lint``, because the six contexts registered as
+validated by a step inside ``lint``, because the contexts registered as
 required on ``main`` are exactly :data:`_PUBLISH_GATES` and a tidy-looking
 ``compose-validate`` job would be green, visible and not required. That
 property is invisible in the workflow file, so it is asserted here.
@@ -753,6 +753,9 @@ class TestLintJob:
 
 _COMPOSE_FRAGMENTS = ("compose/minimal.yml", "compose/full.yml")
 _COMPOSE_VALIDATE_JOB = "lint"
+# The overlay is validated on top of each fragment, with the profile on.
+_COMPOSE_EGRESS_FRAGMENTS = ("compose/minimal.yml", "compose/full.yml")
+_COMPOSE_EGRESS_STEP = "Validate the egress overlay on both fragments"
 # `${NAME:?message}` — Compose's required-or-fail interpolation. A fragment
 # that declares one cannot be `config`-validated without a value for it.
 _REQUIRED_COMPOSE_VAR_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):\?")
@@ -765,6 +768,25 @@ def _compose_validate_step(jobs: dict[str, Any]) -> dict[str, Any]:
     raise AssertionError(
         f"No step in the {_COMPOSE_VALIDATE_JOB!r} job runs `docker compose`"
     )
+
+
+def _compose_egress_step(jobs: dict[str, Any]) -> dict[str, Any]:
+    for step in _steps(jobs, _COMPOSE_VALIDATE_JOB):
+        if step.get("name") == _COMPOSE_EGRESS_STEP:
+            return step
+    raise AssertionError(
+        f"No step in {_COMPOSE_VALIDATE_JOB!r} named {_COMPOSE_EGRESS_STEP!r}"
+    )
+
+
+_COMPOSE_CONFORMANCE_STEP = "Validate the egress conformance topology"
+
+
+def _compose_step_named(jobs: dict[str, Any], name: str) -> dict[str, Any]:
+    for step in _steps(jobs, _COMPOSE_VALIDATE_JOB):
+        if step.get("name") == name:
+            return step
+    raise AssertionError(f"No step in {_COMPOSE_VALIDATE_JOB!r} named {name!r}")
 
 
 def _compose_envelope_step(jobs: dict[str, Any]) -> dict[str, Any]:
@@ -785,7 +807,7 @@ class TestComposeFragmentValidation:
     the half a machine can re-check: the fragments parse, they interpolate,
     and Compose accepts the services they describe.
 
-    The placement guard below is the one worth reading. The six contexts
+    The placement guard below is the one worth reading. The contexts
     registered as required on ``main`` are exactly :data:`_PUBLISH_GATES`, so
     a ``compose-validate`` *job* would be green, visible and **not required** —
     a gate nobody has to pass. Living inside an already-required job is what
@@ -830,6 +852,56 @@ class TestComposeFragmentValidation:
         assert "set -euo pipefail" in script
         assert envelope.get("continue-on-error") is not True
         assert envelope.get("if") is None
+
+    def test_a_step_validates_the_egress_overlay_with_the_profile_on(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _compose_egress_step(jobs)
+        assert step["env"] == {
+            "SEARXNG_SECRET": "compose-config-validation-placeholder",
+            "FORAGE_EGRESS_IMAGE": "forage:lint-placeholder",
+        }
+        script = str(step.get("run", ""))
+        for fragment in _COMPOSE_EGRESS_FRAGMENTS:
+            assert (
+                f"docker compose -f {fragment} -f compose/egress.yml "
+                "--profile egress config -q"
+            ) in script, (
+                "Without `--profile egress`, `config` renders the overlay's "
+                "profiled services as absent and passes on nothing"
+            )
+        assert "set -euo pipefail" in script
+        assert step.get("continue-on-error") is not True
+        assert step.get("if") is None
+
+    def test_a_step_validates_the_conformance_topology(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _compose_step_named(jobs, _COMPOSE_CONFORMANCE_STEP)
+        assert step["env"] == {"FORAGE_EGRESS_IMAGE": "forage:lint-placeholder"}
+        script = str(step.get("run", ""))
+        compose = "docker compose -f scripts/egress_conformance/compose.yml"
+        assert f"{compose} --profile standin config -q" in script
+        rendered = f"{compose} --profile standin config --format json | "
+        assert (
+            f"{rendered}python3 -E -s -m scripts.egress_conformance.check_topology"
+            in script
+        ), (
+            "`config -q` passes on an empty project (extends: copies the "
+            "`egress` profile), so the merged JSON must be checked too"
+        )
+        assert "set -euo pipefail" in script
+        assert step.get("continue-on-error") is not True
+        assert step.get("if") is None
+
+    def test_the_overlays_required_variables_are_supplied(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        text = (_REPO_ROOT / "compose/egress.yml").read_text()
+        declared = set(_REQUIRED_COMPOSE_VAR_RE.findall(text))
+        assert declared == {"FORAGE_EGRESS_IMAGE"}
+        supplied = set(_compose_egress_step(jobs).get("env") or {})
+        assert declared <= supplied
 
     def test_the_validation_runs_in_a_required_job(self, jobs: dict[str, Any]) -> None:
         assert _COMPOSE_VALIDATE_JOB in _PUBLISH_GATES, (
@@ -2003,7 +2075,7 @@ _LOGIN_ACTION = "docker/login-action"
 _QEMU_ACTION = "docker/setup-qemu-action"
 
 # Every gate `publish` must wait on. Spelled out rather than derived from the
-# job list: the point of the assertion is that adding a seventh gate and
+# job list: the point of the assertion is that adding a gate and
 # forgetting to hang the publish off it is a test failure, and a derived list
 # would quietly absorb exactly that mistake.
 _PUBLISH_GATES = [
@@ -2014,7 +2086,32 @@ _PUBLISH_GATES = [
     "secret-grep",
     "smoke",
     "smoke-arm64",
+    "egress-conformance",
 ]
+
+# The files that speak about the gate set, the phrases that mark a line as
+# speaking about it, and the shape of a count written next to it. See
+# `test_text_naming_the_gate_set_states_no_gate_count`.
+_GATE_TEXT_FILES = [
+    ".github/workflows/ci.yml",
+    ".github/pull_request_template.md",
+    "kit_tools/docs/CI_CD.md",
+    "tests/test_ci_workflow.py",
+    "tests/test_governance_docs.py",
+]
+_GATE_SET_MARKERS = (
+    "egress-conformance",
+    "_PUBLISH_GATES",
+    "required on `main`",
+    "required on ``main``",
+    "hangs off",
+    "every gate",
+)
+_GATE_COUNT = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"seventh|eighth|ninth|\d+)\s+(?:[\w-]+\s+){0,2}(?:gates?|checks?|contexts?)\b",
+    re.IGNORECASE,
+)
 
 # The refs the tag policy is evaluated against below. The last two are the ones
 # that matter: a companion-image tag must not reach the service lane, and a
@@ -2096,6 +2193,30 @@ class TestPublishJob:
             f"publish needs {sorted(needs_list)}, expected "
             f"{sorted(_PUBLISH_GATES)}. A missing edge is a lane that ships an "
             "image over a gate nobody waited for."
+        )
+
+    @pytest.mark.parametrize("relative", _GATE_TEXT_FILES)
+    def test_text_naming_the_gate_set_states_no_gate_count(self, relative: str) -> None:
+        # `forage-egress-proxy` US-007: every number word written next to the
+        # gate set has gone stale the next time a gate was added ("six
+        # contexts" survived the seventh). Text that names the gate set says
+        # which gates, never how many. Scoped to the lines that speak about
+        # the set — the older stale wording elsewhere is a later spec's fix.
+        lines = (_REPO_ROOT / relative).read_text().splitlines()
+        scoped = [
+            (number, line)
+            for number, line in enumerate(lines, start=1)
+            if any(marker in line for marker in _GATE_SET_MARKERS)
+        ]
+        assert scoped, f"{relative} no longer mentions the gate set at all"
+        counted = [
+            f"{relative}:{number}: {line.strip()}"
+            for number, line in scoped
+            if _GATE_COUNT.search(line)
+        ]
+        assert not counted, (
+            "Text naming the publish gate set must not state a gate count:\n"
+            + "\n".join(counted)
         )
 
     def test_publish_runs_on_github_hosted_ubuntu(self, jobs: dict[str, Any]) -> None:
@@ -3430,7 +3551,8 @@ class TestReproducibleExports:
 # published amd64 layers must equal the gated ones, diff ID for diff ID. So it
 # is a consumer of the image's *identity*, not of its bytes-on-the-wire, and
 # that is exactly the distinction its own tests assert.
-_IMAGE_CONSUMERS = ("secret-grep", "smoke", "publish")
+_EGRESS_TOKENS_ARTIFACT = "egress-conformance-tokens"
+_IMAGE_CONSUMERS = ("secret-grep", "smoke", "egress-conformance", "publish")
 
 
 class TestImageArtifactHandoff:
@@ -3492,6 +3614,9 @@ class TestImageArtifactHandoff:
                 continue
             with_block: dict[str, Any] = step.get("with") or {}
             uploads.add(_resolve_env(workflow, str(with_block.get("name", ""))))
+        # `egress-conformance` uploads its token files, which are not an image;
+        # `TestEgressConformanceJob` pins that artifact's paths.
+        uploads.discard(_EGRESS_TOKENS_ARTIFACT)
         assert uploads == expected, (
             f"The workflow uploads {sorted(uploads)}, expected "
             f"{sorted(expected)} — one artifact per published image, and no "
@@ -4245,11 +4370,17 @@ class TestActionsStorageFootprint:
 _SETUP_UV = "astral-sh/setup-uv"
 
 # `forage-inference-backends` US-005: budgets for the ~3 GB amd64 dependency layer.
-_IMAGE_JOBS = ["build-amd64", "secret-grep", "smoke", "publish"]
+_IMAGE_JOBS = ["build-amd64", "secret-grep", "smoke", "egress-conformance", "publish"]
 # Initial values, set before the larger image existed. After the PR's first
 # green run each is re-pinned to ceil(1.5 x measured) (CI_CD.md, "Timeout and
 # cache budgets"); change the number here and in ci.yml together.
-_TIMEOUT_MINUTES = {"build-amd64": 90, "secret-grep": 45, "smoke": 45, "publish": 90}
+_TIMEOUT_MINUTES = {
+    "build-amd64": 90,
+    "secret-grep": 45,
+    "smoke": 45,
+    "egress-conformance": 45,
+    "publish": 90,
+}
 _MIN_FREE_KB = 20 * 1024 * 1024
 
 
@@ -4333,3 +4464,227 @@ class TestUvCacheIsSavedFromMainOnly:
                         f"{name}: setup-uv would save cache on {event} {ref}"
                     )
         assert seen >= 5, f"expected every setup-uv step to be checked; saw {seen}"
+
+
+# ---------------------------------------------------------------------------
+# The egress-conformance job (forage-egress-packaging US-006)
+# ---------------------------------------------------------------------------
+
+_EGRESS_JOB = "egress-conformance"
+_STANDIN_MODULE = "python3 -E -s -m scripts.egress_conformance."
+
+# The step order. Each entry is a substring of exactly one step's `run:` or
+# `uses:`, in the order the steps must appear.
+_EGRESS_STEP_ORDER = (
+    "df --output=avail",
+    "actions/checkout@",
+    "actions/download-artifact@",
+    "docker image inspect",
+    "stat -c",
+    "up -d --wait",  # the first boot
+    "up -d --wait",  # the idempotent second boot
+    "check_api_health --probe",
+    "run --rm -T standin >",
+    "check_api_health",
+    "check_tokens",
+    "actions/upload-artifact@",
+    "filter_logs",
+    "down -v",
+)
+
+
+def _egress_step_index(steps: list[dict[str, Any]], marker: str, start: int) -> int:
+    for index in range(start, len(steps)):
+        if marker in f"{steps[index].get('run', '')}{steps[index].get('uses', '')}":
+            return index
+    raise AssertionError(f"no step at or after #{start} contains {marker!r}")
+
+
+class TestEgressConformanceJob:
+    """The job that boots the conformance topology from the candidate image."""
+
+    def test_job_exists_and_follows_the_build(self, jobs: dict[str, Any]) -> None:
+        assert _EGRESS_JOB in jobs
+        needs = jobs[_EGRESS_JOB].get("needs", [])
+        needs_list = [needs] if isinstance(needs, str) else list(needs)
+        assert "build-amd64" in needs_list
+
+    def test_job_carries_smokes_cross_fire_guard(self, jobs: dict[str, Any]) -> None:
+        assert jobs[_EGRESS_JOB]["if"] == jobs["smoke"]["if"]
+
+    def test_job_pins_actions_scopes_permissions_and_times_out(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        job = jobs[_EGRESS_JOB]
+        assert job["timeout-minutes"] == 45
+        assert job["permissions"] == {"contents": "read"}
+        assert job["runs-on"] == "ubuntu-latest"
+        for step in _steps(jobs, _EGRESS_JOB):
+            if "uses" in step:
+                assert _PINNED_USES_RE.search(f"uses: {step['uses']}  # v1.0.0") or (
+                    _SHA_RE.match(str(step["uses"]).split("@")[-1])
+                ), f"unpinned action {step['uses']!r}"
+        assert _SECRET_REF_RE.search(str(job)) is None
+
+    def test_job_reuses_smokes_setup_steps(self, jobs: dict[str, Any]) -> None:
+        for name in (
+            "Free runner disk space",
+            "Checkout",
+            "Download the image artifact",
+            "Load the image and assert it is the one build-amd64 built",
+        ):
+            assert any(s.get("name") == name for s in _steps(jobs, _EGRESS_JOB)), name
+        checkout = _step_using(jobs, _EGRESS_JOB, "actions/checkout")
+        assert checkout["with"]["persist-credentials"] is False
+        free = _step_named(jobs, _EGRESS_JOB, "Free runner disk space")
+        assert str(_MIN_FREE_KB) in str(free["run"])
+        load = _step_named(
+            jobs,
+            _EGRESS_JOB,
+            "Load the image and assert it is the one build-amd64 built",
+        )
+        for token in ("IMAGE_ID_FILE", "docker load", "docker image inspect"):
+            assert token in str(load["run"])
+        assert _step_using(jobs, _EGRESS_JOB, _DOWNLOAD_ACTION)
+
+    def test_job_never_builds_an_image(self, jobs: dict[str, Any]) -> None:
+        assert _BUILD_ACTION not in str(jobs[_EGRESS_JOB])
+        assert "docker build" not in _run_text(jobs, _EGRESS_JOB)
+
+    def test_job_env_names_the_compose_project(self, jobs: dict[str, Any]) -> None:
+        env: dict[str, Any] = jobs[_EGRESS_JOB]["env"]
+        assert env["COMPOSE_FILE"] == "scripts/egress_conformance/compose.yml"
+        assert env["COMPOSE_PROJECT_NAME"] == "egress-conformance"
+        assert env["FORAGE_EGRESS_IMAGE"] == "forage:ci"
+
+    def test_no_step_repeats_the_compose_file_or_the_image_variable(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        for line in _run_lines(jobs, _EGRESS_JOB):
+            assert not re.search(r"docker compose\b.*\s-f\s", line), line
+            assert "FORAGE_EGRESS_IMAGE=" not in line, line
+        for step in _steps(jobs, _EGRESS_JOB):
+            assert "FORAGE_EGRESS_IMAGE" not in (step.get("env") or {})
+
+    def test_every_multi_command_run_sets_pipefail(self, jobs: dict[str, Any]) -> None:
+        for step in _steps(jobs, _EGRESS_JOB):
+            run = str(step.get("run", ""))
+            commands = [ln for ln in run.splitlines() if ln.strip()]
+            if len(commands) > 1:
+                assert "set -euo pipefail" in run, step.get("name")
+
+    def test_steps_run_in_the_specified_order(self, jobs: dict[str, Any]) -> None:
+        steps = _steps(jobs, _EGRESS_JOB)
+        cursor = 0
+        for marker in _EGRESS_STEP_ORDER:
+            cursor = _egress_step_index(steps, marker, cursor) + 1
+
+    def test_image_directory_check_uses_explicit_paths(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _step_named(jobs, _EGRESS_JOB, "Image directories and the non-owner uid")
+        run = str(step["run"])
+        assert "*" not in run
+        assert "--entrypoint sh" in run
+        assert 'stat -c "%U %g %a %n"' in run
+        for path in (
+            "/run/forage/egress",
+            "/run/forage/egress-registry",
+            "/run/forage/egress-admin",
+            "/run/forage/egress-key",
+        ):
+            assert f" {path}" in run
+        assert "--user 4000:4000" in run
+        assert "import egress.registry_client" in run
+
+    def test_the_topology_boots_twice_and_the_stand_ins_stay_off(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        boots = [
+            s
+            for s in _steps(jobs, _EGRESS_JOB)
+            if str(s.get("run", "")).startswith("docker compose up -d --wait")
+        ]
+        assert len(boots) == 2
+        assert boots[0]["run"] == boots[1]["run"]
+        assert "--profile" not in str(boots[0]["run"])
+
+    def test_both_stand_ins_run_under_their_profile(self, jobs: dict[str, Any]) -> None:
+        run = str(_step_named(jobs, _EGRESS_JOB, "Run the stand-ins")["run"])
+        assert (
+            "docker compose --profile standin run --rm -T standin > tokens-standin.txt"
+            in run
+        )
+        assert (
+            "docker compose --profile standin run --rm -T standin-nogroup"
+            " > tokens-nogroup.txt" in run
+        )
+
+    def test_api_health_pipes_the_apis_own_health_body(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = str(_step_named(jobs, _EGRESS_JOB, "api-health")["run"])
+        assert (
+            "docker compose exec -T api curl -fsS http://127.0.0.1:8020/health"
+            f" | {_STANDIN_MODULE}check_api_health" in run
+        )
+
+    def test_the_completeness_check_covers_all_three_files(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        run = str(
+            _step_named(
+                jobs, _EGRESS_JOB, "Check every case reported once, from its source"
+            )["run"]
+        )
+        assert run == (
+            f"{_STANDIN_MODULE}check_tokens tokens-standin.txt tokens-nogroup.txt"
+            " tokens-api.txt"
+        )
+        assert _SETUP_UV not in str(jobs[_EGRESS_JOB])
+
+    def test_every_runner_side_python_uses_e_s_and_never_i(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        for line in _run_lines(jobs, _EGRESS_JOB):
+            if "python3" in line and "scripts.egress_conformance" in line:
+                assert "python3 -E -s -m scripts.egress_conformance." in line, line
+                assert " -I" not in line
+
+    def test_upload_is_always_and_tokens_only(self, jobs: dict[str, Any]) -> None:
+        uploads = [
+            s
+            for s in _steps(jobs, _EGRESS_JOB)
+            if _UPLOAD_ACTION in str(s.get("uses", ""))
+        ]
+        assert len(uploads) == 1
+        assert uploads[0]["if"] == "always()"
+        paths = [
+            p.strip() for p in str(uploads[0]["with"]["path"]).splitlines() if p.strip()
+        ]
+        assert paths == ["tokens-*.txt"]
+        assert uploads[0]["with"]["name"] == _EGRESS_TOKENS_ARTIFACT
+
+    def test_diagnostics_run_on_failure_and_only_print_the_vocabulary(
+        self, jobs: dict[str, Any]
+    ) -> None:
+        step = _step_named(jobs, _EGRESS_JOB, "Diagnostics on failure")
+        assert step["if"] == "failure()"
+        run = str(step["run"])
+        assert "docker compose ps -a" in run
+        assert run.count("--no-log-prefix --no-color") == 2
+        assert run.count(f"{_STANDIN_MODULE}filter_logs") == 2
+        for proxy in ("proxy-a", "proxy-b"):
+            assert f"--no-color {proxy} |" in run
+        for forbidden in ("registry.key", "egress-key", "cat ", "exec ", "docker cp"):
+            assert forbidden not in run, forbidden
+
+    def test_teardown_is_always_and_removes_volumes(self, jobs: dict[str, Any]) -> None:
+        step = _step_named(jobs, _EGRESS_JOB, "Tear the topology down")
+        assert step["if"] == "always()"
+        assert step["run"] == "docker compose down -v"
+        assert _steps(jobs, _EGRESS_JOB)[-1] is step
+
+    def test_the_arm64_gap_is_stated_beside_smoke_arm64(self, raw: str) -> None:
+        prose = _comment_prose(raw)
+        assert "arm64 conformance is a known gap" in prose

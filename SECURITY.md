@@ -56,10 +56,14 @@ off by default and defence in depth, not a reason to publish the port. Read
 before running it, and [`docs/configuration.md`](docs/configuration.md)'s posture tables for
 the per-endpoint detail; `/health` is the only path always open.
 
-**What Forage guarantees and what it detects.** Network controls (SSRF and DNS-rebinding
-defence, per-request domain policy) are guarantees: they hold, or they are a bug. Content
-controls are detection, enforced by default: they block what they detect and are known to
-miss, and [`docs/corpus.md`](docs/corpus.md) publishes what gets through. A report that
+**What Forage guarantees and what it detects.** Network controls are guarantees: they hold
+as configured, or they are a bug. On `/retrieve`, `/search` and `/extract`, SSRF and
+DNS-rebinding defence and private-address refusal are not configurable. On the egress proxy,
+address classes are operator policy. The egress proxy reaches private and LAN addresses by
+default; set `egress.allow_private: false` to refuse them. Loopback, link-local and metadata
+are refused by default, and unspecified, multicast and reserved addresses are always refused.
+Content controls are detection, enforced by default: they block what they detect and are
+known to miss, and [`docs/corpus.md`](docs/corpus.md) publishes what gets through. A report that
 detection missed something is a *signal-quality* report, not a broken guarantee. The browser
 tier is a direction, not shipped; once it ships, a known bypass of its **egress route** is
 **release-blocking**. A report that a downstream agent trusted Forage's output belongs to
@@ -82,11 +86,20 @@ points to the posture:
   detection, not a guarantee, so a client must still treat results as untrusted input to the
   model.
 
+## Egress proxy
+
+The optional egress proxy (see [`docs/egress.md`](docs/egress.md)) is a network guarantee for *where* traffic goes: address classes, ports, hosts, sessions and DNS pinning.
+The egress proxy reaches private and LAN addresses by default; set `egress.allow_private: false` to refuse them.
+HTTPS passes through uninspected. Content controls are detection, unchanged.
+
 ## In scope
 
-- A bypass of a network control: any way to make Forage, or (once it ships) the
-  browser's egress route, reach a destination the policy refuses. A bypass of the browser
-  egress route is release-blocking; report it privately like any other.
+- A bypass of a network control: any way to make Forage or its egress proxy reach a
+  destination the *configured* policy refuses. Under the default, reaching a private or LAN
+  address through the proxy is policy, not a bypass. Reaching metadata or loopback through an
+  alternate address form, a NAT64 or mapped address, or a refused class after
+  `allow_private: false`, is a bypass and is release-blocking; report it privately like any
+  other.
 - Reaching a private, loopback, link-local or otherwise reserved address through
   `/retrieve`, `/search` or `/extract`: a validator bypass, a DNS-rebinding race, a redirect
   chain that escapes the audit.
@@ -147,7 +160,7 @@ then fails closed with a 422. See `docs/configuration.md`, "The spool directory"
 
 ## How a fix ships
 
-A fix lands on `main` through a pull request behind the same six gates as anything else
-(lint, typecheck, test, build-amd64, secret-grep, smoke), then a new tag publishes a
+A fix lands on `main` through a pull request behind the same required gates as anything else
+(`docs/CI_CD.md` lists them), then a new tag publishes a
 verified image and a Release. The advisory is published alongside it, and if the fix moves
 the wire, the Release body says so and `contract/GOVERNANCE.md`'s expedited path applies.

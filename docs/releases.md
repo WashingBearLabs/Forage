@@ -12,9 +12,30 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
+**Contract 1.11.0 (MINOR), the T4.3 egress proxy** (`epic-forage-egress-proxy`). Not yet tagged; the
+next tag carries it, together with the 1.10.0 entry below. A consumer on `v1.5.0` (contract 1.9.0)
+takes both the 1.10.0 and the 1.11.0 entries in `pipeline/contract.py`.
+
+- **The proxy.** `python -m egress serve` is a forward proxy that runs as its own process from the
+  existing image, in its own container, behind the `egress` compose profile
+  (`compose/egress.yml`, an overlay on `minimal.yml` or `full.yml`). It listens on unix sockets only
+  and carries traffic only for sessions registered over an authenticated registration socket.
+  HTTPS passes through uninspected (`CONNECT`), a named residual. With the profile off, nothing
+  starts and the only wire change is the additive fields below.
+- **Additive wire fields.** `/health` `capabilities.egress_proxy` (present while a configured proxy
+  answered its last status poll within the freshness window), the `degraded_reasons` tokens
+  `egress_proxy_unavailable` and `egress_proxy_degraded`, and a `/metrics` `egress` section of
+  closed-key totals (always present, zeroed with no proxy). GOVERNANCE ruling (r).
+- **No default image.** `compose/egress.yml` requires `FORAGE_EGRESS_IMAGE`: the `1.5.0` pin in
+  `minimal.yml` has no `egress/` package. The conformance job, `egress-conformance`, is a `publish`
+  gate; making it a required status check on `main` is a pending owner action
+  (`docs/CI_CD.md`).
+- Operator docs: [`docs/egress.md`](egress.md). Sanitizer revision at close: `6450ac56…` (default
+  model).
+
 **Contract 1.10.0 (MINOR), the T4.2 MCP surface** (`epic-forage-mcp-surface`). Not yet tagged; the
 next tag carries it. A consumer on `v1.5.0` (contract 1.9.0) takes the 1.10.0 entry in
-`pipeline/contract.py` alone.
+`pipeline/contract.py`; the 1.11.0 entry above is unreleased too, so the next tag carries both.
 
 - **The MCP surface.** `search` and `retrieve` are served as MCP tools over stateless Streamable HTTP
   at `/mcp`, inside the main process, behind `FORAGE_MCP_ENABLED=1` (off by default; with it unset
@@ -1024,13 +1045,18 @@ locally and by the workflow-shape tests, not by a live cold publish.
 
 ```
 git switch main && git pull
-# make sure the six gates are green for the commit you are about to tag
+# make sure every required gate is green for the commit you are about to tag
 git tag v0.9.1-rc
 git push origin v0.9.1-rc
 ```
 
 Then watch the run. The tag push triggers the full workflow; `publish` is the
 last job.
+
+**At the release cut, pin the egress overlay's image.** `compose/egress.yml` takes its image from
+`FORAGE_EGRESS_IMAGE` and leaves it *required* (no default), because no published image carries
+the proxy yet. In the commit that cuts the first release with contract 1.11.0, set the `FORAGE_EGRESS_IMAGE` default in
+`compose/egress.yml` to the release being cut, and on every later release move it to that release.
 
 ## When something goes wrong
 

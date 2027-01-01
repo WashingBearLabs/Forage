@@ -8,8 +8,8 @@
 
 > **TEMPLATE_INTENT:** Record architectural decisions and their rationale. Explains the 'why' behind technical choices.
 
-> Last updated: 2026-12-27
-> Updated by: Claude (2026-12-27: MCP surface entry; policy core entry, forward pointers)
+> Last updated: 2026-12-31
+> Updated by: Claude (2026-12-31: egress private-address ruling and socket groups entries, pointer on 2026-12-23; 2026-12-28: egress package and allowlist entries; 2026-12-27: MCP surface entry; policy core entry, forward pointers)
 
 This file records significant architectural and technical decisions.
 
@@ -1360,6 +1360,9 @@ need a new decision here to reopen. No code, contract or `sanitizer_revision` ch
 
 **Status:** Accepted (owner, 2026-12-23). Supersedes in part: "2026-09-07: No authentication, by
 design" and "2026-11-30: Web fidelity: what was deferred and declined", items 3 and 8.
+Narrowed by "2026-12-28: The egress proxy reaches private addresses by default": item 1's
+private-address guarantee no longer holds for the egress proxy, where address classes are
+operator policy.
 
 **Context:** Forage was framed as "an extraction + telemetry service, not a trust boundary". In
 practice it was already attacked and validated as the boundary (the owner's BadMushroom lab exists
@@ -1563,3 +1566,75 @@ not an OpenAPI route. Later browser tools (T4.4/T4.5) go through the same surfac
 
 **Source:** `kit_tools/specs/epic-forage-mcp-surface.md`; `contract/GOVERNANCE.md` ruling (q);
 `mcp_surface.py`, `mcp_relay.py`, `docs/mcp.md`.
+
+### 2026-12-28: The egress proxy is a package, `egress/`
+
+**Context:** T4.3 adds a forward proxy to a repository whose service modules are flat
+(`CLAUDE.md` invariant 3).
+
+**Decision:** The proxy lives in a new `egress/` package. It is a separate process with its own
+entrypoint. The existing flat modules don't move, which is what invariant 3 protects. No `egress/`
+file is a sanitizer-revision source: these files decide destinations, not sanitization.
+
+**Consequences:** `egress/` is named in the `Dockerfile`'s `COPY` list and the wheel `include`
+list. It imports the light helpers from `url_validator` and `pipeline/`, never `retrieval_app`.
+
+**Source:** `kit_tools/specs/feature-egress-policy.md` US-002.
+
+### 2026-12-28: The egress allowlists have no permissive code default
+
+**Context:** `egress.allowed_hosts` and `egress.allowed_ports` ship open (`["*"]`, 80 and 443).
+
+**Decision:** The code has no default for either. A missing, empty or unparsable allowlist refuses
+everything and is reported; the proxy still boots, so `/health` can show the state.
+
+**Consequences:** Unlike every other security-relevant key, the shipped value and the code default
+differ for these two, and `tests/test_contract_metrics.py` carves them out by name. The API drops a
+bad `seed_blocklist` entry with a warning; the proxy refuses boot on the same entry, because under
+`*` a silently dropped deny entry is a silently reachable host.
+
+**Source:** `kit_tools/specs/feature-egress-policy.md` US-002.
+
+### 2026-12-28: The egress proxy reaches private addresses by default
+
+**Context:** The 2026-12-23 posture made private-address refusal part of the network guarantee.
+The egress proxy serves operators who need LAN access from the browser tier (internal tools,
+home-lab services), so refusing private addresses by default would make it unusable for them.
+
+**Decision:** Owner ruling: on the egress proxy, address classes are operator policy, and private
+and LAN addresses are reachable by default. `egress.allow_private: false` refuses them. Loopback,
+link-local and cloud metadata are refused by default; unspecified, multicast and reserved addresses
+are always refused. The fetch routes (`/retrieve`, `/search`, `/extract`) are unchanged: their
+SSRF, DNS-rebinding and private-address refusal are not configurable.
+
+**Risk stated before the ruling:** with private addresses reachable, page JavaScript rendered in
+the browser tier can reach the LAN, other containers, the bridge gateway and an unauthenticated
+Forage API (no `FORAGE_API_TOKEN`), and DNS rebinding can point an allowed name at a private
+address. The pinning inside the proxy answers rebinding for the connection it makes, but it does
+not make a reachable private address safe. Operators who do not need LAN access should set
+`allow_private: false`.
+
+**Consequences:** The headline guarantee in every posture document now reads "they hold as
+configured, or they are a bug", pinned by `tests/test_posture_wording.py`. A refused class after
+`allow_private: false`, or metadata or loopback reached through an alternate address form, is still
+a release-blocking bypass.
+
+**Source:** owner ruling, 2026-12-28; `kit_tools/specs/feature-egress-docs-posture.md` US-003.
+
+### 2026-12-28: Egress socket groups and baked directories
+
+**Context:** The proxy has three unix sockets with different audiences, shared between containers
+through named volumes. A read-only mount does not stop `connect()` to a unix socket, so the access
+control has to be the directory's group and mode.
+
+**Decision:** Three groups: gid 3001 for proxy clients, gid 3002 for the registry and the key, and
+gid 3003 for the admin socket. Socket directories are mode 2770 (setgid); the key directory is
+2750; socket mode is 0660. The image pre-creates the directories with these owners and modes,
+because Docker copies owner and mode into a named volume only when the volume is empty.
+
+**Consequences:** A volume created before the image carried the directories keeps its old
+ownership and must be removed (`docs/egress.md`). T4.4 must reuse these gids rather than invent
+its own.
+
+**Source:** `kit_tools/specs/feature-egress-packaging.md` (archived) and
+`kit_tools/specs/feature-egress-docs-posture.md` US-003.

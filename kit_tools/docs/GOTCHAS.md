@@ -1,7 +1,7 @@
 <!-- Template Version: 2.0.0 -->
 # GOTCHAS.md
 
-> Last updated: 2026-12-27
+> Last updated: 2026-12-31
 > Updated by: Claude (close-session 2026-12-26: worktree AUDIT_FINDINGS, curl_cffi stream timeout)
 
 ## Overview
@@ -42,6 +42,47 @@ The overlay validates names, nulls and shapes only. `promptguard_threshold` (e.g
 with `config_invalid_value` for an overlay value exactly as for a base-file one: the boot
 succeeds and `config_overlay_applied` still lists the key. After adding such a value, check the boot
 log for `config_invalid_value`; refusing instead would change full-file behaviour too.
+
+### The egress proxy's socket directories are three gids (3001, 3002, 3003), and the group is the control
+
+The Dockerfile creates `forage-egress` (3001, `/run/forage/egress`: `proxy.sock` and
+`background.sock`), `forage-egress-registry` (3002, `/run/forage/egress-registry` and the key
+directory) and `forage-egress-admin` (3003, `/run/forage/egress-admin`), each directory at
+`2770 poppy:<gid>`. A container joins a socket by `group_add` of that gid (`forage` takes only 3003).
+A read-only mount is **not** a control: `connect()` on a unix socket writes nothing to the mount, so
+`:ro` does not stop a client. If a client gets `EACCES`, check the group, not the mount flag.
+
+### macOS's 104-byte `sun_path` limit: a pytest `tmp_path` cannot hold a socket
+
+`AF_UNIX` paths are limited to 104 bytes on macOS (108 on Linux), and pytest's `tmp_path` measures
+111+ bytes there. Tests that bind a proxy socket take the `short_socket_dir` fixture
+(`tests/conftest.py`), a `/tmp/egp…` directory removed afterwards. The same applies to a manual run:
+make a short directory with `mktemp -d /tmp/egm.XXXX`. The proxy refuses to bind a longer path with a
+closed boot token rather than truncating it.
+
+### A named volume mounts `root:root 0755` unless the image pre-creates the directory
+
+Docker copies a directory's owner and mode from the image into a named volume **only when the volume is
+empty and the image has that path**. The proxy's unprivileged user then cannot create its sockets. The
+image therefore pre-creates every socket directory with the right group and mode, and a volume created
+by an *older* image keeps its old ownership: remove it with `docker volume rm` and start again
+(`docs/egress.md`, "Volumes created by an older image").
+
+### Compose file secrets keep the host's uid and mode on Linux, which is why `egress-keygen` exists
+
+A Compose `secrets:` file is bind-mounted, so on Linux it arrives with the **host** file's owner and
+mode, and a key that the proxy's user cannot read (or that is world-readable) is no use. Compose cannot
+chown it. The overlay therefore generates the registry key inside a volume, with a one-shot
+`egress-keygen` service running as the image's own user, and shares that volume read-only with the
+proxy. The key never passes through `environment:` or the host filesystem.
+
+### `extends:` copies `profiles:` and merges `networks:` (and `volumes:`) instead of replacing them
+
+A service that `extends:` another inherits its `profiles:` (so it silently stays behind the parent's
+profile) and *merges* `networks:` and `volumes:` (so it keeps networks it must not have). The conformance
+topology (`scripts/egress_conformance/compose.yml`) resets them explicitly: `profiles: !reset []`, and
+`networks: !override` / `volumes: !override` with the full intended list. `tests/test_egress_topology.py`
+reads the file with a tag-aware YAML loader so the `!reset` and `!override` are visible to the check.
 
 ### A timing gate only gates what it actually asserts
 
@@ -982,6 +1023,8 @@ were recorded at their implementation boundaries:
 | `mcp-http-surface` US-006 | `6b8aec59…` | Eighty-fifth, **no sanitization-behaviour change**: only `pipeline/contract.py` moves (`CONTRACT_VERSION` 1.10.0 and a held entry for `/health` `capabilities.mcp` and the `/metrics` `mcp` section). Reverted alone it reproduces `d7509b4e…` under default, `config.yaml` and `bench/config.yaml`; cuda `00d98d9a…` (reverted `0e6348f0…`). The anchor moves to `7dd14dcb…`. GOVERNANCE ruling (q). Not replayed to Poppy. |
 | `mcp-docs-posture` US-003 | `894ee4c3…` | Eighty-sixth, **no sanitization-behaviour change**: only `pipeline/contract.py` moves (closing continuation; the 1.10.0 entry is closed). Reverted alone it reproduces `6b8aec59…` under default, `config.yaml` and `bench/config.yaml`; cuda `e5329cf0…` (reverted `00d98d9a…`). `openapi.yaml` and its anchor do not move. Not replayed to Poppy. |
 | epic findings pass (008) | `35fcaf83…` | Eighty-seventh, **no sanitization-behaviour change**: only `pipeline/contract.py` moves (the closed 1.10.0 entry's `/metrics` `mcp` parenthetical corrected to the shipped counters: tool calls by tool name, tool errors by kind, refusals by kind; it had named a nonexistent `requests` counter). Reverted alone it reproduces `894ee4c3…` under default, `config.yaml` and `bench/config.yaml`; cuda `1c3ce26c…` (reverted `e5329cf0…`). `openapi.yaml` and its anchor do not move. Not replayed to Poppy. |
+| `egress-health` US-004 | `89c1f765…` | Eighty-eighth, **no sanitization-behaviour change**: only `pipeline/contract.py` moves (contract 1.11.0 opens: version, held `1.11.0` entry, `DegradedReason` additions; `egress_watch.py` and `egress/` are not hashed). Reverted alone it reproduces `35fcaf83…` under default, `config.yaml` and `bench/config.yaml`; cuda `dd7a5ff1…` (reverted `1c3ce26c…`). Not replayed to Poppy. |
+| `egress-docs-posture` US-004 | `6450ac56…` | Eighty-ninth, **no sanitization-behaviour change**: only `pipeline/contract.py` moves (closing continuation; the 1.11.0 entry is closed). Reverted alone it reproduces `89c1f765…` under default, `config.yaml` and `bench/config.yaml`; cuda `51ce475a…` (reverted `dd7a5ff1…`). Not replayed to Poppy: the 1.11.0 entry is Forage-only. |
 
 Poppy's in-tree copy stayed on the original value throughout. Four of the eight sources (audit-measured 2026-09-11: contract.py, stage1_extraction.py, stage2_structural.py and orchestrator.py all differ now; an earlier count said five)
 are still byte-identical between the repos; the revision is not.
@@ -1217,8 +1260,8 @@ Face grep patterns.
 **Two things this closure does NOT say.**
 
 1. **It is not permission to push.** The image is secret-free, and since US-007
-   (2026-09-08) it does get pushed — but only through the `publish` lane, behind all six
-   gates and a check that the published amd64 layers are the ones `smoke` executed. The
+   (2026-09-08) it does get pushed — but only through the `publish` lane, behind every
+   required gate and a check that the published amd64 layers are the ones `smoke` executed. The
    repository and its packages have been PUBLIC since US-008's 2026-09-10 flip. "No longer
    a leak", "gated" and "public" are three different claims; see `docs/releases.md`.
 2. **Poppy's copy is still armed.** `services/retrieval/Dockerfile` in the Poppy monorepo

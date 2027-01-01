@@ -41,6 +41,8 @@ Design principles:
 ├── models.py                # Pydantic request/response models
 ├── mcp_surface.py           # optional /mcp (Streamable HTTP), SDK imported lazily
 ├── mcp_relay.py             # stdio relay to a running Forage's /mcp
+├── egress_watch.py          # the API's background poller of the egress proxy's admin
+│                            # socket (feeds /health and /metrics); never on a request path
 ├── cache.py                 # Valkey/Redis content cache (closed log vocabulary)
 ├── url_validator.py         # SSRF defense: RFC1918 rejection, DNS-rebinding checks
 ├── model_fetcher.py         # Weight acquisition: the pinned revision, the HF fetch,
@@ -65,13 +67,21 @@ Design principles:
 ├── uv.lock                  # torch per arch (cu130 amd64 / CPU arm64); CUDA payload only
 │                            # in the `cuda` extra (scripts/check_lock_cuda_scope.py)
 ├── pipeline/                # the five sanitization stages + orchestrator + contract
+├── egress/                  # the egress proxy, its own process (`python -m egress serve`):
+│                            # policy (config, addresses, decide, resolve), listener
+│                            # (server, request, plain, tunnel, pump, body, sockets),
+│                            # sessions (sessions, registry*, session_auth, wiring, keygen),
+│                            # health (status, admin, metrics) and the closed vocabulary
+│                            # (tokens, logs). Imports no API module, only pipeline config and session_policy
+├── compose/                 # minimal.yml, full.yml, gpu.yml and egress.yml (the overlay
+│                            # that adds the `egress` profile: egress-keygen + egress-proxy)
 ├── promptguard/             # Llama Prompt Guard 2: classify_windows + max-score classify
 ├── searxng/                 # the forage-searxng companion image: Dockerfile
 │                            # (digest-pinned base) + config/ (settings.yml, limiter.toml)
 ├── contract/                # the frozen wire contract: openapi.yaml (generated) and
 │                            # openapi.yaml.sha256, the committed anchor every other
 │                            # copy is verified against (generated, never hand-edited),
-│                            # plus GOVERNANCE.md — the semver rules, the fourteen recorded
+│                            # plus GOVERNANCE.md — the semver rules, the nineteen recorded
 │                            # rulings, and the consumer vendoring procedure. Copied
 │                            # whole into the image and published as Release assets
 ├── SECURITY.md              # reporting channel, supported versions, in/out of scope;
@@ -82,7 +92,7 @@ Design principles:
 │                            # generate_confusables.py regenerates
 │                            # pipeline/confusables.py. Ships in no
 │                            # image — the Dockerfile COPY list names nothing here
-├── tests/                   # 39 test_*.py modules (+ conftest.py, fakes.py, __init__.py); flat, one module per subject
+├── tests/                   # 129 test_*.py modules (+ conftest.py, fakes.py, __init__.py); flat, one module per subject
 ├── docs/                    # configuration.md, weights.md, releases.md, searxng.md,
 │                            # bootstrap-notes.md, bootstrap-scan.txt
 └── kit_tools/               # this documentation framework + feature specs
@@ -95,7 +105,28 @@ Design principles:
 | Module | Lines | Responsibility |
 |--------|------:|----------------|
 | `pipeline/provider_transport.py` | 191 | HTTPX/httpcore HTTP/1.1 network-stream adapter: enforces the remaining raw entity budget before each read, observes framing through public h11 events, and preserves verified TLS and closed error mapping. Both providers share it. |
-| `pipeline/config_overlay.py` | 215 | `FORAGE_CONFIG_OVERLAY`: reads the overlay file (bytes, size-bounded, strict loader refusing aliases, merge keys and duplicates), validates names, nulls and shapes against the caller's `known_keys`, and merges (blocks per leaf, lists and scalars replace). Raises `ConfigOverlayError` with one of six closed tokens, always `from None`. Imports nothing from `retrieval_app`; `retrieval_app._apply_config_overlay` runs it right after `_load_config()`. Not a `_REVISION_SOURCES` member. |
+| `pipeline/config_overlay.py` | 215 | `FORAGE_CONFIG_OVERLAY`: reads the overlay file (bytes, size-bounded, strict loader refusing aliases, merge keys and duplicates), validates names, nulls and shapes against the caller's `known_keys`, and merges (blocks per leaf, lists and scalars replace). Raises `ConfigOverlayError` with one of six closed tokens, always `from None`. Imports nothing from `retrieval_app`; `retrieval_app._apply_config_overlay` runs it (through `config_load.apply_config_overlay`) right after `_load_config()`. Not a `_REVISION_SOURCES` member. |
+| `pipeline/config_load.py` | 132 | `KNOWN_CONFIG_KEYS`, the `config.yaml` file loader, the overlay step and the `policy_domain_entries_max_bytes` reader, importable without `retrieval_app` or torch. Logs nothing; `retrieval_app`'s wrappers own the log lines. Not a `_REVISION_SOURCES` member. |
+| `egress/config.py` | 491 | `egress_settings_from_config` and `load_proxy_config`: the operator's `egress:` block. A broken `allowed_hosts` / `allowed_ports` is soft-closed (`Invalid`, reported, nothing allowed); any other malformed value raises an `EgressConfigError` subclass whose `str()` is a closed token. Logs nothing. |
+| `egress/types.py` | 149 | Every shared egress type, so the modules that use them never import each other. |
+| `egress/hostnames.py` | 38 | `canonical_host`: `url_validator.canonicalize_host` plus ASCII names with `_` (compose service names); refuses `%` and brackets. No `egress/` file is a `_REVISION_SOURCES` member. |
+| `egress/addresses.py` | 169 | Address classes from explicit network tables (never the `ipaddress` properties); pure, no DNS. Local-use NAT64 (`64:ff9b:1::/48`) is reserved, never read. |
+| `egress/decide.py` | 118 | `decide`: the ten-step policy for every destination, returning the first refusal token. Logs nothing. |
+| `egress/resolve.py` | 223 | Bounded DNS resolution on daemon threads (admission capped at four queued-or-running lookups per worker) and address pinning; the connection goes to the one pinned address. |
+| `egress/server.py` | 714 | The server shell: listeners, catch-all, extension points, shutdown; an unexpected exception becomes `internal_error` by type name only. |
+| `egress/request.py`, `egress/responses.py` | 301, 40 | The request-head parser (bounded, never raises on peer input) and the one refusal-response builder. |
+| `egress/plain.py`, `egress/tunnel.py`, `egress/forward.py`, `egress/body.py`, `egress/pump.py` | 163, 131, 102, 149, 333 | Plain-HTTP forwarding, `CONNECT` tunnels, the dial / `allow` line / close helpers both share (`forward.py`), framed request-body forwarders and the bounded byte pump (idle, byte-cap, lifetime and slow-reader limits) they share. |
+| `egress/sockets.py` | 91 | Hardened binding of the unix sockets: fits `sun_path`, never steals a live socket, never wider than the intended mode. |
+| `egress/sessions.py` | 243 | The session table: injected clocks, leases, per-session origin sets. Pure. |
+| `egress/registry_protocol.py` | 265 | The registry wire format shared by both sides: canonical form, MAC, strict decode, closed token tuples, key-file format. Standard library only. |
+| `egress/registry.py`, `egress/registry_client.py` | 379, 198 | The authenticated registration socket (one signed JSON line per connection) and its typed client. |
+| `egress/auth.py`, `egress/session_auth.py`, `egress/wiring.py` | 125, 279, 92 | The listener's session seam, `Proxy-Authorization` authentication and per-connection admission, and the assembly of the session machinery onto the listener. |
+| `egress/keygen.py` | 148 | `python -m egress keygen`: create or rotate the registry key file; closed output. |
+| `egress/listener_config.py`, `egress/sessions_config.py`, `egress/admin_config.py`, `egress/bounds.py` | 160, 67, 40, 59 | Parsers for the flat `egress.*` socket-path, bound and session keys, and the plain bound values; every failure is a closed token. |
+| `egress/status.py`, `egress/admin.py`, `egress/metrics.py` | 173, 206, 74 | The status document (strict `StatusDocument` on the proxy, tolerant `StatusView` on the API), the admin socket serving `GET /status` only, and the counters over closed key sets. |
+| `egress/tokens.py`, `egress/logs.py` | 118, 171 | The single registry of the proxy's closed vocabulary (refusal tokens, where each is seen), and process-wide logging with closed formats and nothing foreign. |
+| `egress/__main__.py` | 212 | `python -m egress` (`serve`, `keygen`, `status`): a fixed usage line, nothing heavy imported. |
+| `egress_watch.py` | 274 | The API's `EgressWatch`: polls the admin socket on an interval, keeps the last good `StatusView`; readers take an in-memory `snapshot()`, so no request path waits on the proxy. Feeds `/health` `capabilities.egress_proxy`, the two `egress_proxy_*` degraded reasons and `/metrics.egress`. |
 | `pipeline/search_targets.py` | 42 | Frozen search latency targets, validated unconditionally at boot through shared `config_bounds.bounded_int`. Neither target is a deadline or sanitizer-revision input. `/search` reads `app.state.search_targets`; the first-token target is log-only. |
 | `pipeline/orchestrator.py` | 1128 | Drives the five stages end to end. Since `search-provider-abstraction` US-002 it reaches search backends through the `SearchProvider` seam rather than calling SearXNG itself: it sets the candidate budget, re-applies its own slice, bounds `unresponsive_engines`, and maps a `ProviderFailure`'s closed `detail` onto `searxng_error` / `searxng_unavailable`. `_DEFAULT_SEARXNG_URL` and `_SEARXNG_ENGINES` survive here as **assigned aliases** of `pipeline/search_providers/searxng.py`'s public constants (three test modules import the private names from here); the definitions live in the provider. Since `hardening-search-sanitization` US-001 the per-result sanitization loop keeps **two forms** of `title` and `snippet`: `_scan_forms_for_search_text` returns `(wire_form, scan_form)`, where the scan form is what Stages 2 and 3 see and the wire form is its whitespace collapse (`wire_form == " ".join(scan_form.split())`, so nothing reaches the wire unscanned). The scan form keeps line breaks, which is what lets Stage 2's line-anchored patterns fire anywhere in the field. Order: NFC → a **first** control strip on the raw provider value (the parser maps a raw NUL to U+FFFD, outside the strip's class) → a parser-input bound of `_SEARCH_PARSER_INPUT_MULTIPLIER * max_length` (4×, measured — truncation now follows extraction, so without it the parser would see the whole provider body per field) → `extract_html` on the `<div>`-wrapped text (one entity level) → `html.unescape` (the second level) → a **second** control strip for what those decodes produced → `normalize_text` → truncate once at the field's cap. `_sanitize_search_text` survives for the URL call site only. Since `hardening-search-sanitization`
 US-004, `SearchResult.engine` is also routed through `_normalize_search_text`
@@ -126,7 +157,7 @@ file in the repo. |
 | `mcp_relay.py` | 580 | The stdio relay: `python -m mcp_relay --url …/mcp`. Speaks MCP over stdin/stdout to the client and Streamable HTTP to a running Forage; loads no model, holds no policy. Token from `FORAGE_API_TOKEN` only, never argv; stdout is protocol messages only. |
 | `perform_retrieve` / `perform_search` (in `retrieval_app.py`) | — | The shared service layer: each lifts the handler body (budget refusal, `resolve()`, provider-chain policy, metrics, effective-policy stamping). The HTTP routes and the MCP tools both call them, so there is one policy path. |
 | `pipeline/auth.py` | 34 | `verify_bearer`: the one header check behind the optional `FORAGE_API_TOKEN` (off by default; `/health` exempt). Exactly one `Authorization` header, `Bearer`, SHA-256 digests compared in constant time; never logs. |
-| `pipeline/contract.py` | 358 | The versioned response contract (`contract_version`, currently **1.10.0**), the 19-code error vocabulary, and the `ContentKind` Literal. |
+| `pipeline/contract.py` | 358 | The versioned response contract (`contract_version`, currently **1.11.0**), the 19-code error vocabulary, and the `ContentKind` Literal. |
 | `contract_smoke.py` | 759 | CI's published-image smoke: polls a running container's `/health`, validates it against the same `HealthResponse` model the golden test pins, and reads every wire value from `pipeline/contract.py` at run time. Two modes via `--expect-status`: `degraded` (the default, CI's weights-free image) and `healthy` (a container started with weights — the three PromptGuard-coupled checks invert, every other check is identical); the wait polls until `/health` answers 200 with the expected `status`, not merely the first 200. With `--image` (US-004) it also `cat`s `/app/contract/openapi.yaml` out of the candidate image, hashes it against the `--anchor` file (default the committed anchor) and compares its `info.version` with the version the container serves. Ships in no image. |
 | `searxng_smoke.py` | 779 | CI's companion-image smoke: creates an egress-free Docker network, runs SearXNG beside a Valkey and probes it from a third container. Docker goes through an injected runner and every judgement is a pure function, so `tests/test_searxng_smoke.py` covers the failure branches without a daemon. Ships in no image. |
 | `scripts/vendor_weights.py` | 1198 | Operator-only, supervised: `--model-id` (default `DEFAULT_MODEL_ID`, now the 86M; no environment selection) and `--revision` flow through download, per-model manifest merge and scoped diff, deterministic symlink-dereferenced tarball, real-verifier self-check and revision-tagged push. The safetensors allowlist is enforced **at generation time**, other model entries are preserved, and GHCR privacy is checked after push. No credential reaches an argv. Ships in no image; `docs/weights.md` is the procedure. |

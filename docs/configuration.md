@@ -74,11 +74,16 @@ Consequences you must design around:
   consumer, a loopback-bound host port (`-p 127.0.0.1:8020:8020`), or a VPN segment.
   **Never publish port 8020 to the internet or to any untrusted network segment.**
 - **Network placement is the access control.** Forage is a natural server-side-request-
-  forgery target — making outbound requests *is its job*. It defends itself (RFC1918
+  forgery target — making outbound requests *is its job*. On the fetch routes it defends itself (RFC1918
   rejection, DNS-rebinding checks via manual redirect following, domain blocklists), but
   those are defence in depth behind your network boundary, not a substitute for it.
-- **Network controls are guarantees; content controls are detection.** SSRF, DNS-rebinding and
-  domain policy govern *where* traffic may go and are never optional. Injection screening
+- **Network controls are guarantees; content controls are detection.** Network controls hold as
+  configured, or they are a bug. On `/retrieve`, `/search` and `/extract`, SSRF and DNS-rebinding
+  defence and private-address refusal are not configurable. On the egress proxy, address classes
+  are operator policy. The egress proxy reaches private and LAN addresses by default; set
+  `egress.allow_private: false` to refuse them. Loopback, link-local and metadata are refused by
+  default, and unspecified, multicast and reserved addresses are always refused. They govern
+  *where* traffic may go. Injection screening
   quarantines or omits what it flags **by default** (`enforce`), and an operator may drop a route
   to [`signals_only`](#signals-only-mode); it is known to miss, and
   [`docs/corpus.md`](corpus.md) is where what gets through is published. A `healthy` Forage is
@@ -120,6 +125,7 @@ instance is private-network-only and Forage is its only client.
 | `FORAGE_FETCH_TRANSPORT` | unset | Selects the fetch transport, overriding `config.yaml`'s [`retrieve.fetch_transport`](#fetch-transport). Exactly `httpx` or `impersonate` after stripping whitespace; unset or blank defers to `config.yaml`, then to `impersonate`. **Any other value refuses boot** with `RetrieveConfigurationError`, never echoing the value; `impersonate` also refuses boot if curl_cffi cannot load (see [Fetch transport](#fetch-transport), including the CA store `impersonate` uses: `SSL_CERT_FILE` is ignored, `CURL_CA_BUNDLE` is honoured). Boot logs `fetch_transport_resolved — transport=<name> source=<env/config/default>`. Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_EXTRACT_ROUTE_ENABLED` | unset | Opens (`1`) or closes (`0`) the `POST /extract` release gate, overriding `config.yaml`'s [`extract_route_enabled`](#top-level-keys) without copying the whole file. Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `ExtractionConfigurationError`, never echoing the value, so a typo cannot silently leave the route closed. Boot logs `extract_route_resolved — enabled=<0/1> source=<env/config/default>` (WARNING when open, INFO when closed); `/health` advertises `capabilities.extract_route` when open. **Open means reachable by anything on the network unless `FORAGE_API_TOKEN` is set** — and costs a second worker in the [memory rule](#memory-rule). Both Compose fragments pass it through as a bare name. Restart to apply. |
 | `FORAGE_MCP_ENABLED` | unset | Opens (`1`) or closes (`0`) the optional MCP surface at `/mcp`, overriding `config.yaml`'s [`mcp.enabled`](#the-mcp-block). Exactly `1` or `0` after stripping whitespace; unset or blank defers to `config.yaml`, then to closed. **Any other value (`true`, `yes`, …) refuses boot** with `McpConfigurationError`, never echoing the value. Boot logs `mcp_resolved — enabled=<0/1> source=<env/config/default>`; open without `FORAGE_API_TOKEN` also logs one `mcp_enabled_without_token` WARNING. Open with the `mcp` extra missing refuses boot. Both Compose fragments pass it through as a bare name. Restart to apply. |
+| `FORAGE_EGRESS_STATUS_SOCKET` | unset | Absolute path of the egress proxy's admin socket. With it set, the API polls `GET /status` on that socket and surfaces the result in `/health` (`capabilities.egress_proxy`, `egress_proxy_unavailable`, `egress_proxy_degraded`) and `/metrics` (`egress`); unset or blank means no proxy is configured and nothing is polled. **Not a secret.** A relative path or one with a control character refuses boot with `EgressStatusConfigurationError` (`egress_status_socket_invalid`), never echoing the value. `compose/egress.yml` sets it; see [`docs/egress.md`](egress.md). Read once at start — restart to apply. |
 | `FORAGE_CONFIG_OVERLAY` | unset | Path of a YAML file merged over the base `config.yaml` (the baked file, or a full replacement mounted at `/app/config.yaml`), so changing one key needs a file with only that key. **Recommended over copying the whole file** — see [Delivering `config.yaml` through the fragments](#delivering-configyaml-through-the-fragments). Surrounding whitespace is stripped and unset or blank means no overlay. Any defect refuses boot with `ConfigOverlayError` and one of six tokens (`overlay_missing`, `overlay_unreadable`, `overlay_not_mapping`, `overlay_unknown_key`, `overlay_null_value`, `overlay_shape_mismatch`), never echoing the path, a value or operator text. One WARNING per boot, `config_overlay_applied — keys=<dotted,keys> count=<n>`, names the keys it set. Read once at start — restart to apply. Mount the file `:ro`. |
 | `FORAGE_DEVICE` | `cpu` | Where the classifier runs: `cpu` or `cuda`, case-insensitive; blank is unset. Invalid values refuse boot with `DeviceConfigurationError`, never echoing the value. See [Device selection](#device-selection). |
 | `FORAGE_DEVICE_FALLBACK` | `cpu` | Failover policy when `FORAGE_DEVICE=cuda`: `cpu` or `refuse`. Ignored, with an INFO log, when the device is `cpu`. See [Device selection](#device-selection). |
@@ -878,6 +884,38 @@ full-document encode and silently leave a tail unscanned. This lock is separate
 from `TOKENIZERS_PARALLELISM`, which controls the tokenizer's internal worker
 pool, not concurrent callers. The default remains one classification permit.
 
+### The egress proxy
+
+The memory rule above is for the API container. The egress proxy (`compose/egress.yml`,
+`python -m egress serve`) is a separate, much smaller process, and the overlay caps it at
+`mem_limit: 256m` with `pids_limit: 256`. It loads no model and no torch.
+
+**Measured idle resident set: 21.2 MiB** (21,696 KiB, best of 3; the three runs read 21,712, 33,040
+and 21,696 KiB). Measured 2026-12-31 on one host: an Apple M3 Pro, macOS 26.5.1 (arm64), Python 3.12.12,
+run through `uv run` from a checkout at this story's commit. Each run started the proxy, let it idle
+with **no sessions registered and no connections open**, and read the resident set after 30 seconds:
+
+```bash
+d=$(mktemp -d /tmp/egm.XXXX); mkdir "$d"/p "$d"/r "$d"/a "$d"/k
+uv run python -m egress keygen --out "$d/k/registry.key"
+# overlay: egress.socket_path=$d/p/proxy.sock, background_socket_path=$d/p/background.sock,
+#          registry_socket_path=$d/r/registry.sock, admin_socket_path=$d/a/admin.sock,
+#          registry_key_file=$d/k/registry.key   (every path under 104 bytes)
+FORAGE_CONFIG_OVERLAY="$d/overlay.yaml" uv run python -m egress serve &
+sleep 30; ps -o rss= -p "$(pgrep -f 'python -m egress serve')"   # KiB; uv execs, so this is the proxy
+```
+
+The four directories are separate on purpose: the proxy refuses to boot when the registry or admin
+socket shares a directory with another egress socket.
+
+**What this is, and is not.** It is the proxy *process's* RSS on a macOS laptop, not a container
+measurement: it excludes the container's page cache and `tmpfs`, differs from a Linux cgroup's
+accounting, and says nothing about load, because no session, tunnel or pooled buffer existed. Against
+`mem_limit: 256m` it leaves about 235 MiB of headroom when idle (the idle process uses roughly 8% of
+the limit), so the statement is **indicative**: the cap is not derived from a measurement under traffic. Per-connection cost is bounded by the
+proxy's own limits (`egress.max_connections: 256` and the other `egress:` bounds in `config.yaml`), but the resident set with many live tunnels is unmeasured. Re-measure in the container
+(`docker stats`, or `/sys/fs/cgroup/memory.peak`) before lowering the cap.
+
 ### Delivering `config.yaml` through the fragments
 
 **Recommended: a one-key overlay.** Set `FORAGE_CONFIG_OVERLAY` to a small YAML file that holds
@@ -1067,6 +1105,7 @@ Those emit `config_invalid_value`, not `config_unknown_key`.
 | `extraction` | mapping | `{}` (all defaults) | all keys at their defaults | Resource limits for untrusted document extraction — see below. |
 | `retrieve` | mapping | `{}` (all defaults) | all four keys at their defaults | Fetch-route admission and classification limits — see the `retrieve:` block below. |
 | `mcp` | mapping | `{}` (gate closed, loopback hosts) | all three keys at their defaults | The optional MCP surface at `/mcp` — see [the `mcp:` block](#the-mcp-block). |
+| `egress` | mapping | `{}` (refuse all) | proxy defaults | The egress proxy — see [the `egress:` block](#the-egress-block). |
 | `policy` | mapping | `{}` (empty lists) | both lists empty | The operator's trusted and verified host lists — see the `policy:` block below. |
 | `promptguard_fail_closed_floor` | boolean | `true` | `true` | Operator fail-closed floor on both fetch routes; see "Top-level PromptGuard policy keys" below. |
 | `promptguard_threshold_ceiling` | float | `0.85` (absent) | absent | Operator threshold ceiling on both fetch routes; see "Top-level PromptGuard policy keys" below. The shipped files carry **no** key, so the operator policy's ceiling equals `promptguard_threshold` (0.85); an explicit value below the threshold refuses boot (`promptguard_threshold_ceiling: below_threshold`). |
@@ -1459,6 +1498,44 @@ operator page: enabling, the allowlist, the token and client setup.
 | `allowed_hosts` | `127.0.0.1`, `127.0.0.1:*`, `localhost`, `localhost:*`, `[::1]`, `[::1]:*` | list of up to 64 strings, each up to 300 characters | `Host` header allowlist. An entry is `host`, `host:port` or `host:*` (port 1–65535), where `host` is a DNS name, an IPv4 literal or a bracketed IPv6 literal. Entries match only exactly or as `host:*`, so keep the bare forms for clients that send no port. `*`, `*.example`, schemes and paths are refused. Empty with the gate open refuses boot. |
 | `allowed_origins` | `[]` | list of up to 64 strings, each up to 300 characters | `Origin` header allowlist: `http` or `https` `scheme://host`, `scheme://host:port` or `scheme://host:*`. Scheme wildcards and paths are refused. A request with no `Origin` header (every non-browser client) passes. |
 
+### The `egress:` block
+
+What the egress proxy may reach. This table is the canonical key reference; the operator guide is [`docs/egress.md`](egress.md) and does not repeat it. The proxy is a separate process; the API itself does not read
+this block. Every key is a direct scalar or list leaf, so an overlay changes one at a time. A
+missing, empty or unparsable `allowed_hosts` or `allowed_ports` does not stop the proxy: it boots,
+refuses every destination and reports why. Any other malformed value (a bound outside its range, a socket path that is relative, too long or equal to the other), an unknown key under
+`egress:`, or a bad `seed_blocklist` entry stops the proxy from booting.
+
+| Key | Default | Allowed range | Purpose |
+|-----|---------|---------------|---------|
+| `allowed_hosts` | none (refuse all); ships `["*"]` | `["*"]` alone, or exact names, IP literals and `.suffix` entries within `policy_domain_entries_max_bytes` | Hosts the proxy may reach. A `.suffix` entry needs at least two labels. |
+| `allowed_ports` | none (refuse all); ships `[80, 443]` | non-empty list of integers 1–65535 | Destination ports the proxy may reach. |
+| `allow_private` | `true` | boolean | Permits RFC 1918, CGNAT `100.64.0.0/10`, `198.18.0.0/15`, IPv6 ULA `fc00::/7` and site-local `fec0::/10`. |
+| `allow_loopback` | `false` | boolean | Permits `127.0.0.0/8` and `::1`. |
+| `allow_link_local` | `false` | boolean | Permits `169.254.0.0/16` and `fe80::/10`. |
+| `allow_metadata` | `false` | boolean | Permits the fixed cloud-metadata addresses and names. |
+| `denied_hosts` | `[]` | list of names, IP literals and `.suffix` entries | Refused in addition to the top-level `seed_blocklist`. An entry covers its subdomains; a single-label entry matches only that name. |
+| `dns_timeout_seconds` | `5` | number, 0.5–30 | Time allowed for one name lookup, queueing included. |
+| `socket_path` | `/run/forage/egress/proxy.sock` | absolute path, under 104 encoded bytes, different from `background_socket_path` | The unix socket clients reach the proxy on. |
+| `background_socket_path` | `/run/forage/egress/background.sock` | absolute path, under 104 encoded bytes, different from `socket_path` | The unix socket for background traffic, refused with `background`. |
+| `max_request_line` | `8192` | integer bytes, 1024–65536 | Longest request line read before `request_too_large`. |
+| `max_header_bytes` | `32768` | integer bytes, 4096–262144 | Largest request head, and trailer block, read. |
+| `max_header_lines` | `100` | integer, 16–1000 | Most header lines in one request head. |
+| `header_timeout` | `10` | integer seconds, 1–60 | Time allowed to read a whole request head. |
+| `first_byte_timeout` | `10` | integer seconds, 1–60 | Time allowed to see the first TLS record of a `CONNECT` tunnel. |
+| `connect_timeout` | `10` | integer seconds, 1–60 | Time allowed to open the upstream connection. |
+| `idle_timeout` | `60` | integer seconds, 5–3600 | Time a tunnel may carry no byte in either direction. |
+| `max_lifetime` | `600` | integer seconds, 10–86400 | Longest a tunnel may live. |
+| `max_tunnel_bytes` | `67108864` | integer bytes, 1048576–4294967296 | Byte cap per direction of one tunnel. |
+| `max_connections` | `256` | integer, 1–4096 | Authenticated connections served at once. |
+| `max_pending` | `64` | integer, 1–1024 | Connections awaiting authentication, plus background ones. |
+| `max_sessions` | `64` | integer, 1–1024 | Most live sessions the proxy holds. Closed sessions are remembered (4 × this many) so a stale credential is told apart from a never-issued one. |
+| `max_lease_seconds` | `900` | integer seconds, 60–3600 | Longest lease one `register` or `renew` may ask for. The shortest is fixed at 30. |
+| `max_connections_per_session` | `64` | integer, 1–4096 | Most connections one session may hold. Above `max_connections` it is clamped to it, not refused; `egress_started` then reports `session_cap=clamped`. |
+| `registry_socket_path` | `/run/forage/egress-registry/registry.sock` | absolute path; not equal to, and not in the directory of, `socket_path` or `background_socket_path` | The unix socket sessions are registered on. |
+| `registry_key_file` | `/run/forage/egress-key/registry.key` | absolute path | The file holding the registry's HMAC key. |
+| `admin_socket_path` | `/run/forage/egress-admin/admin.sock` | absolute path under 104 encoded bytes, no control characters; not equal to any other egress socket, and in a directory no other egress socket uses | The unix socket the proxy serves `GET /status` on. Keep it out of the browser side's reach. |
+
 ### The `policy:` block
 
 The operator's trust lists, read once at boot by `pipeline/policy_config.py` into the
@@ -1791,7 +1868,7 @@ curl -s localhost:8020/health | jq
 | Field | What it tells you |
 |-------|-------------------|
 | `status` | `healthy` or `degraded`. |
-| `degraded_reasons` | `promptguard_unavailable` (no weights — the ML scan is not running), `cache_unavailable` (a *configured* Valkey is unreachable or its URL is unusable), `cache_unauthenticated` (Valkey signing is not enabled), `promptguard_device_failover` (`cuda` requested, classifier running on `cpu`; contract `1.5.0`), `promptguard_device_oom` (a GPU out-of-memory refusal is latched under `FORAGE_DEVICE_FALLBACK=refuse`; contract `1.5.0`). Both cache reasons can coexist; memory mode reports neither. |
+| `degraded_reasons` | `promptguard_unavailable` (no weights — the ML scan is not running), `cache_unavailable` (a *configured* Valkey is unreachable or its URL is unusable), `cache_unauthenticated` (Valkey signing is not enabled), `promptguard_device_failover` (`cuda` requested, classifier running on `cpu`; contract `1.5.0`), `promptguard_device_oom` (a GPU out-of-memory refusal is latched under `FORAGE_DEVICE_FALLBACK=refuse`; contract `1.5.0`), `egress_proxy_unavailable` (a configured egress proxy has no fresh status, including before its first poll; contract `1.11.0`), `egress_proxy_degraded` (its fresh status says degraded; contract `1.11.0`). Both cache reasons can coexist; memory mode reports neither. |
 | `capabilities.cache_hmac_key` | Present as `1` only when a usable `FORAGE_CACHE_HMAC_KEY` was resolved at boot and the backend is Valkey. Independent of connectivity and the break-glass override; absent in memory mode. |
 | `promptguard_loaded` | Always honest, even with the break-glass override set. |
 | `promptguard_model` | The startup-selected model id, even when unloaded; a configuration echo, not readiness. |

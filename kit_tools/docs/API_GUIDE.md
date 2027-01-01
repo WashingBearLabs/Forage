@@ -42,7 +42,7 @@ reasoning; `docs/configuration.md` "Deployment posture" is the operator statemen
 `POST /extract` takes `multipart/form-data`. Datetimes are ISO 8601 in UTC.
 
 **Versioning signal.** The response contract has a hand-bumped semver, `contract_version`,
-currently **1.10.0** (`pipeline/contract.py`). It appears on `/health`, on `/metrics`, and
+currently **1.11.0** (`pipeline/contract.py`). It appears on `/health`, on `/metrics`, and
 as `info.version` in `/openapi.json`. Consumers compare the MAJOR component and refuse to
 activate on a mismatch; a MINOR difference is additive and safe. `/health` also carries
 `sanitizer_revision`, a hash of pipeline *behaviour*; never compare it for compatibility
@@ -104,7 +104,7 @@ Fields to read (all present; `degraded_reasons` defaults to `[]`):
 | Field | Type | What it tells you |
 |---|---|---|
 | `status` | `"healthy"` or `"degraded"` | `degraded` whenever any reason below is present |
-| `degraded_reasons` | list of `promptguard_unavailable`, `cache_unavailable`, `cache_unauthenticated`, `promptguard_device_failover`, `promptguard_device_oom` | The closed reason vocabulary, in that order with inapplicable reasons omitted; an unlisted member cannot appear (response validation would 500). Unsigned Valkey content lacks proof of origin and is served without re-sanitization; both cache reasons may coexist, neither appears in memory mode |
+| `degraded_reasons` | list of `promptguard_unavailable`, `cache_unavailable`, `cache_unauthenticated`, `promptguard_device_failover`, `promptguard_device_oom`, `egress_proxy_unavailable`, `egress_proxy_degraded` | The closed reason vocabulary, in that order with inapplicable reasons omitted; an unlisted member cannot appear (response validation would 500). Unsigned Valkey content lacks proof of origin and is served without re-sanitization; both cache reasons may coexist, neither appears in memory mode; the two egress reasons (1.11.0) appear only with a configured proxy: `egress_proxy_unavailable` when its status is not fresh, `egress_proxy_degraded` when its fresh status says degraded |
 | `promptguard_loaded` | bool | Whether the Prompt Guard model is loaded. Flips to `true` in place when weights land; no restart needed |
 | `promptguard_model` | string | Startup-selected model id, reported even while unloaded (contract 1.3.0). Defaults to `meta-llama/Llama-Prompt-Guard-2-86M` (22M by `FORAGE_MODEL_ID` opt-out); restart to change selection. Not a readiness signal |
 | `promptguard_device` | `"cpu"`, `"cuda"` or `null` | Active classifier device; `null` until loaded or when the loaded classifier reports no device state (contract 1.5.0). |
@@ -113,9 +113,9 @@ Fields to read (all present; `degraded_reasons` defaults to `[]`):
 | `fetch_impersonation_version` | str or null | curl_cffi's version, read at boot, when the transport is `impersonate`; null for `httpx` and in a lifespan-free app. Identifies the bundled native stack for update tracking; a deliberate disclosure, as for `promptguard_model` (contract 1.8.0) |
 | `cache_connected` | bool | Live ping in `valkey` mode; always `true` in `memory` mode |
 | `cache_backend` | `"valkey"` or `"memory"` | Which storage was selected at start (added in 1.1.0). `memory` means `VALKEY_URL` was fully unset |
-| `capabilities` | dict of str to int | Presence map, five keys as of 1.10.0: `search_sanitization` present when the model is loaded (or break-glass advertising is armed), `extract_route` (1.6.0) when this start resolved the `/extract` gate open, `mcp` (1.10.0) only when this start resolved the MCP gate open (`FORAGE_MCP_ENABLED`, else `config.yaml` `mcp.enabled`), `brave_api_key` when this start resolved a usable `FORAGE_BRAVE_API_KEY`, and `cache_hmac_key` only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` on Valkey (even if disconnected; absent in memory mode). Credential-presence keys are independent of sanitization and untouched by break-glass; values are `1` or the key is omitted |
+| `capabilities` | dict of str to int | Presence map, six keys as of 1.11.0: `egress_proxy` (1.11.0) when a configured egress proxy answered its last status poll within the freshness window, `search_sanitization` present when the model is loaded (or break-glass advertising is armed), `extract_route` (1.6.0) when this start resolved the `/extract` gate open, `mcp` (1.10.0) only when this start resolved the MCP gate open (`FORAGE_MCP_ENABLED`, else `config.yaml` `mcp.enabled`), `brave_api_key` when this start resolved a usable `FORAGE_BRAVE_API_KEY`, and `cache_hmac_key` only when this start resolved a usable `FORAGE_CACHE_HMAC_KEY` on Valkey (even if disconnected; absent in memory mode). Credential-presence keys are independent of sanitization and untouched by break-glass; values are `1` or the key is omitted |
 | `search_providers` | list of str | The resolved provider chain's names, in traversal order, after key-gated skips (added in 1.2.0). Configuration echo, not a liveness probe |
-| `contract_version` | str | `1.10.0`; the compatibility signal |
+| `contract_version` | str | `1.11.0`; the compatibility signal |
 | `sanitizer_revision` | str | Hash of pipeline behaviour; a cache-key input, not a compatibility signal |
 
 `/health` never probes SearXNG: a missing search backend surfaces per request on
@@ -557,7 +557,7 @@ in-tree copy and says nothing about wire compatibility. The image tag (for examp
 CI verifies two of the three on every release: the `smoke` job reads the in-image copy
 back out of the candidate image, and the `publish` job downloads the Release assets back
 from the API; both are checked against the anchor committed at the tag (currently
-`7dd14dcb9f8e7aef45ae072614f24dafa91f517cd893a7f82404ffd31d2f23f1`).
+`492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`).
 
 **Vendoring procedure** (`contract/GOVERNANCE.md` "Consumers"):
 

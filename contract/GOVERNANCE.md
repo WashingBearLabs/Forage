@@ -28,7 +28,7 @@ response, and does every name it already knows still mean what it meant?
 | Schema fixtures | `tests/golden/contract_X_Y_Z.json` | by hand, one per contract version |
 | What the running service serves | `/openapi.json` `info.version`, `/health`'s `contract_version` | from `CONTRACT_VERSION` at import |
 
-The current contract version is **1.10.0**. *(That sentence is checked against
+The current contract version is **1.11.0**. *(That sentence is checked against
 `pipeline/contract.py` by `tests/test_governance_docs.py`; a bump that leaves it stale is
 a red test, not a stale doc.)*
 
@@ -77,14 +77,17 @@ carries 1.4.0 too (image `v1.3.0` was never published, owner ruling 2026-10-10).
 image `v1.2.2` (2026-10-04, verified) served contract `1.3.0`, unchanged from `v1.2.1`. Both "next MINOR" windows are **closed in 1.4.0** (2026-10-07): ruling (g)'s
 `retrieve.max_promptguard_chunks` flip (to `64`) and ruling (l)'s validation-422 key drop.
 **No compatibility window is open.** A process built from this tree reports contract
-`1.10.0` on `/health`: `1.10.0` is on `main`, unreleased, and `1.9.0` ships in image `v1.5.0`.
+`1.11.0` on `/health`: `1.11.0` is on `main`, unreleased, and `1.9.0` ships in image `v1.5.0`.
+The `1.11.0` entry (`egress-proxy`) is held open: `/health` capabilities gains `egress_proxy`,
+`degraded_reasons` gains `egress_proxy_unavailable` and `egress_proxy_degraded`, and `/metrics`
+gains an `egress` section of totals (ruling (r)).
 The `1.10.0` entry (`mcp-surface`) is closed: `/health` capabilities gains `mcp`, `/metrics`
 gains an `mcp` section, and `contract/mcp-tools.json` joins the governed artifacts (ruling (q)).
 Contract `1.6.0` (`extract-route-env`), `1.7.0` (`fetch-outcome`), `1.8.0`
 (`fetch-transport-surface`) and `1.9.0` (`policy-core`, ruling (n)) were published together
 in `v1.5.0`. `contract_1_5_0.json`, published in `v1.4.0`, is frozen beside
-`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json`, `contract_1_9_0.json` and `contract_1_10_0.json`.
-Image `v1.0.0` serving contract `1.10.0` is not a mapping that exists; the example above stays the one that shows
+`contract_1_6_0.json`, `contract_1_7_0.json`, `contract_1_8_0.json`, `contract_1_9_0.json`, `contract_1_10_0.json` and `contract_1_11_0.json`.
+Image `v1.0.0` serving contract `1.11.0` is not a mapping that exists; the example above stays the one that shows
 the two semvers diverging.
 
 **1.7.0 classification (`fetch-outcome`): MINOR, no new ruling.** `RetrievedContent` gains two
@@ -209,9 +212,9 @@ An urgent fix does not get to skip the rules; it gets a faster lane through them
 
 ## Recorded rulings
 
-Eighteen rulings — five from `feature-forage-contract`, eight from
+Nineteen rulings — five from `feature-forage-contract`, eight from
 `epic-forage-hardening`, one from `forage-structural-hardening`, three from
-`forage-policy-core`, one from `forage-mcp-surface` — kept here so the next change re-reads them instead of
+`forage-policy-core`, one from `forage-mcp-surface`, one from `forage-egress-proxy` — kept here so the next change re-reads them instead of
 re-litigating them. Each cites its source.
 
 ### (a) The documentation pass does not bump the contract
@@ -916,3 +919,33 @@ is off by default.
 **Release-body announcement required:** `capabilities.mcp` on `/health`; the `mcp` section
 on `/metrics`; that `/mcp` exists only when `FORAGE_MCP_ENABLED=1`, is guarded by Host and
 Origin validation and the bearer token, and is not in `openapi.yaml`.
+
+### (r) The egress proxy's API-side view is MINOR: an optional capability key, two degraded reasons and an always-present `/metrics` section of totals
+
+**Source:** `pipeline/contract.py` (the two reasons); `egress/status.py` (the internal status
+document); `kit_tools/specs/feature-egress-health.md`, US-004; precedent (b), (p) and (q).
+
+**Ruling:** reporting the egress proxy in the API is **MINOR**. `/health` `capabilities`
+gains the optional key `egress_proxy`, `degraded_reasons` gains `egress_proxy_unavailable`
+and `egress_proxy_degraded`, and `/metrics` gains an always-present `egress` section of
+totals. Each is additive in a shape the contract already allows: a new optional capability
+key is precedent (q)'s `mcp`, new reasons arriving in a closed vocabulary are precedent (b)'s
+shape, and a new always-present metrics section that is zeroed by default is (q)'s `mcp`
+section. With no proxy configured, the default serves nothing new but the zeroed section, so
+a consumer that ignores the key, the reasons and the section observes no change.
+
+- **The admin-socket document and the registration protocol are internal interfaces**, not
+  part of this contract, like the T4.1 session snapshot. They version themselves
+  (`schema_version`) and are not in `openapi.yaml`.
+- **An egress refusal token is not a contract change.** `/metrics.egress` carries totals only,
+  never per-token keys, so adding a refusal token to the proxy's vocabulary moves no
+  response shape.
+- **The proxy's own reasons are not copied into `/health`.** One API reason says "look at the
+  proxy"; the detail is in `python -m egress status`.
+
+**Window:** none: nothing is removed or tightened for an existing consumer, and the proxy is
+off unless configured.
+
+**Release-body announcement required:** `capabilities.egress_proxy` and the two egress
+reasons on `/health`; the `egress` section on `/metrics`; that all three are absent or zeroed
+while no proxy is configured.

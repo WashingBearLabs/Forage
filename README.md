@@ -6,9 +6,13 @@ It fetches, searches, extracts, and sanitizes web content, and it emits prompt-i
 
 > ### Honest posture — what Forage guarantees and what it doesn't
 >
-> - **Network controls are guarantees, and are never optional.** SSRF and DNS-rebinding defence and
->   per-request domain policy govern **where** traffic may go; they either hold or they are a bug.
->   HTTPS passes uninspected, so they do not see **what** is sent. The browser tier is a direction,
+> - **Network controls are guarantees: they hold as configured, or they are a bug.** On `/retrieve`,
+>   `/search` and `/extract`, SSRF and DNS-rebinding defence and private-address refusal are not
+>   configurable. On the egress proxy, address classes are operator policy. The egress proxy reaches
+>   private and LAN addresses by default; set `egress.allow_private: false` to refuse them. Loopback,
+>   link-local and metadata are refused by default, and unspecified, multicast and reserved addresses
+>   are always refused. These controls govern **where** traffic may go. HTTPS passes uninspected, so
+>   they do not see **what** is sent. The browser tier is a direction,
 >   not shipped: its design is a single egress route through Forage's proxy, and a known bypass of
 >   that route will block a release.
 > - **Outbound-action policy is enforced, but it is not a network guarantee.** The direction for the
@@ -45,7 +49,7 @@ It fetches, searches, extracts, and sanitizes web content, and it emits prompt-i
 > reach the port can make Forage fetch arbitrary URLs on your behalf.
 >
 > Forage is a good server-side-request-forgery target by nature: making outbound requests
-> is its job. It defends itself (RFC1918 rejection, DNS-rebinding checks, redirect
+> is its job. It defends its fetch routes (RFC1918 rejection, DNS-rebinding checks, redirect
 > auditing), but network placement is your first control, not its.
 >
 > **A configured paid key raises the stakes.** With `FORAGE_BRAVE_API_KEY` set and `brave`
@@ -95,9 +99,15 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 
 <!-- boundary-text:end -->
 
-The response contract is versioned (`contract_version`, currently **1.10.0** on `main`;
+The response contract is versioned (`contract_version`, currently **1.11.0** on `main`;
 the published v1.5.0 image serves 1.9.0). Consumers should refuse to activate on a
 mismatch rather than guess.
+
+### Egress proxy (optional)
+
+Forage can run its own forward proxy for tool traffic, off by default behind a compose profile. It is a network guarantee for **where** traffic goes: address classes, ports, hosts, sessions and DNS pinning.
+The egress proxy reaches private and LAN addresses by default; set `egress.allow_private: false` to refuse them.
+Setup, policy and refusal tokens are in [`docs/egress.md`](docs/egress.md). Content controls are detection, unchanged.
 
 ## Quickstart
 
@@ -323,7 +333,7 @@ replayed onto the other — with the Poppy source commit recorded in the pin rec
 **CI and published images are live.** Every push and PR runs lint, strict types, the full
 suite, an image build, a baked-secret scan and a contract smoke against the built
 container; a `v*` tag or a push to `main` publishes a multi-arch image to
-`ghcr.io/washingbearlabs/forage` behind all six gates. The tag scheme, the pre-release
+`ghcr.io/washingbearlabs/forage` behind every required gate (`docs/CI_CD.md` lists them). The tag scheme, the pre-release
 policy and what a green publish does and does not prove are in
 [`docs/releases.md`](docs/releases.md).
 
@@ -346,7 +356,7 @@ no client-header trust) — behind its own hermetic cross-container smoke.
 went public at the 2026-09-10 US-008 flip**; anonymous pulls verified at the gate.
 
 The optional in-memory cache shipped with contract `1.1.0` (the current contract is
-`1.10.0`), and the **frozen OpenAPI
+`1.11.0`), and the **frozen OpenAPI
 contract** is in the tree: [`contract/openapi.yaml`](contract/openapi.yaml), generated and
 checked against a committed `openapi.yaml.sha256` anchor, with the versioning rules — what
 counts as MAJOR, MINOR, PATCH or no bump, and how to vendor a verified copy — in

@@ -177,6 +177,123 @@ components:
       - detail
       title: DetailResponse
       type: object
+    EgressActiveMetricsResponse:
+      additionalProperties: false
+      description: Connections the egress proxy holds right now.
+      properties:
+        open:
+          description: Connections open.
+          title: Open
+          type: integer
+        pending:
+          description: Connections accepted, not yet decided.
+          title: Pending
+          type: integer
+      required:
+      - open
+      - pending
+      title: EgressActiveMetricsResponse
+      type: object
+    EgressBytesMetricsResponse:
+      additionalProperties: false
+      description: Bytes the egress proxy has relayed, by direction.
+      properties:
+        downstream:
+          description: Bytes relayed back to the client.
+          title: Downstream
+          type: integer
+        upstream:
+          description: Bytes relayed toward the target.
+          title: Upstream
+          type: integer
+      required:
+      - upstream
+      - downstream
+      title: EgressBytesMetricsResponse
+      type: object
+    EgressMetricsResponse:
+      additionalProperties: false
+      description: 'The ``egress`` section: the proxy''s totals and the API''s poll counters.
+
+
+        Every key is fixed; none is derived from a token, a host or a session.
+
+        Added in contract 1.11.0.'
+      properties:
+        configured:
+          description: Whether an egress proxy status socket is configured.
+          title: Configured
+          type: boolean
+        polls:
+          $ref: '#/components/schemas/EgressPollsMetricsResponse'
+          description: This API's own poll counts; staleness never resets them.
+        proxy:
+          $ref: '#/components/schemas/EgressProxyMetricsResponse'
+          description: The proxy's totals while its status is fresh, else zeroed.
+      required:
+      - configured
+      - polls
+      - proxy
+      title: EgressMetricsResponse
+      type: object
+    EgressPollsMetricsResponse:
+      additionalProperties: false
+      description: The API's own count of status polls of the egress proxy.
+      properties:
+        failed:
+          description: Polls that failed, whatever the cause.
+          title: Failed
+          type: integer
+        ok:
+          description: Polls that returned a valid status document.
+          title: Ok
+          type: integer
+      required:
+      - ok
+      - failed
+      title: EgressPollsMetricsResponse
+      type: object
+    EgressProxyMetricsResponse:
+      additionalProperties: false
+      description: The proxy's own totals, from its last status while that is fresh.
+      properties:
+        active:
+          $ref: '#/components/schemas/EgressActiveMetricsResponse'
+          description: Connections open and pending right now.
+        bytes:
+          $ref: '#/components/schemas/EgressBytesMetricsResponse'
+          description: Bytes relayed, by direction.
+        connections_total:
+          description: All connections, every kind.
+          title: Connections Total
+          type: integer
+        refusals_total:
+          description: All refusals, every token.
+          title: Refusals Total
+          type: integer
+        sessions_live:
+          description: Sessions registered and unexpired.
+          title: Sessions Live
+          type: integer
+        status:
+          description: The proxy's reported status; `unknown` when no egress proxy is configured,
+            none has answered, or its last answer is stale. While `unknown` every number in
+            this object is 0.
+          enum:
+          - healthy
+          - degraded
+          - unknown
+          title: Status
+          type: string
+      required:
+      - status
+      - connections_total
+      - refusals_total
+      - bytes
+      - sessions_live
+      - active
+      title: EgressProxyMetricsResponse
+      type: object
     Extract422ErrorResponse:
       additionalProperties: false
       description: '``POST /extract`` document failure — the 422 ``PipelineError`` shape.
@@ -501,7 +618,7 @@ components:
             type: integer
           description: 'Capabilities this deployment advertises, as a presence map: a key
             is present with the value 1 when the capability is available and absent otherwise.
-            Five keys are defined as of contract 1.10.0. ''search_sanitization'' (contract
+            Six keys are defined as of contract 1.11.0. ''search_sanitization'' (contract
             1.1.0) is a runtime claim, present when PromptGuard is loaded — or when the break-glass
             override is armed; see docs/configuration.md, which only ever forces this key.
             ''brave_api_key'' (contract 1.2.0) is an environment fact, present when this start
@@ -516,8 +633,11 @@ components:
             override. ''mcp'' (contract 1.10.0) is present when this start resolved the MCP
             surface''s release gate open — FORAGE_MCP_ENABLED, else config.yaml''s mcp.enabled
             — and absent when ''/mcp'' is not served; untouched by the break-glass override.
-            Deliberately a dict rather than an enum: a consumer reads the keys it knows and
-            ignores the rest, so a future capability is an additive-safe MINOR change.'
+            ''egress_proxy'' (contract 1.11.0) is present when a configured egress proxy answered
+            its last status poll within the freshness window, and absent when no proxy is
+            configured or its status is stale. Deliberately a dict rather than an enum: a
+            consumer reads the keys it knows and ignores the rest, so a future capability
+            is an additive-safe MINOR change.'
           title: Capabilities
           type: object
         contract_version:
@@ -529,7 +649,10 @@ components:
             exactly when status is 'healthy'. The members are derived from contract.DegradedReason,
             which is also what this field is validated against on the way out — so a reason
             added to the handler without being added to the alias fails response validation
-            loudly instead of reaching a consumer unannounced.
+            loudly instead of reaching a consumer unannounced. 'egress_proxy_unavailable'
+            (contract 1.11.0) means a configured egress proxy has no fresh status, including
+            before its first poll completes; 'egress_proxy_degraded' means its fresh status
+            says degraded (see the proxy's status command for why).
           items:
             enum:
             - promptguard_unavailable
@@ -537,6 +660,8 @@ components:
             - cache_unauthenticated
             - promptguard_device_failover
             - promptguard_device_oom
+            - egress_proxy_unavailable
+            - egress_proxy_degraded
             type: string
           title: Degraded Reasons
           type: array
@@ -834,6 +959,8 @@ components:
             and the OpenAPI document's info.version carry.
           title: Contract Version
           type: string
+        egress:
+          $ref: '#/components/schemas/EgressMetricsResponse'
         extraction:
           $ref: '#/components/schemas/ExtractionMetricsResponse'
         mcp:
@@ -855,6 +982,7 @@ components:
       - model
       - policy
       - mcp
+      - egress
       title: MetricsResponse
       type: object
     ModelMetricsResponse:
@@ -2162,7 +2290,7 @@ info:
     it is known to miss, and a `healthy` Forage is not a promise that the content it returned
     is safe. See `docs/configuration.md`, "Deployment posture".'
   title: Forage
-  version: 1.10.0
+  version: 1.11.0
 openapi: 3.1.0
 paths:
   /extract:

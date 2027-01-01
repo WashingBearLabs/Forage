@@ -20,10 +20,11 @@ Three ties are worth knowing about before reading the rest:
   run is compared against ``scripts.export_contract.REGEN_COMMAND`` rather than
   spelled out twice. A renamed module breaks the docs' instruction, and this is
   what notices;
-* the PR template's "six required checks" line is compared against the jobs
-  ``publish`` actually hangs off in ``.github/workflows/ci.yml``. A seventh gate
-  that never reaches the template would leave the document telling contributors a
-  shorter truth than the workflow enforces.
+* the PR template's required-checks line is compared against the jobs
+  ``publish`` actually hangs off in ``.github/workflows/ci.yml``, and must name
+  them without stating a count. A new gate that never reaches the template
+  would leave the document telling contributors a shorter truth than the
+  workflow enforces.
 
 What these tests deliberately do **not** do is assert that the documents *say*
 particular sentences about judgement calls. A worked example's classification is
@@ -95,7 +96,7 @@ _SIX_EXAMPLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("An urgent security tightening", ("MINOR",)),
 )
 
-# The eighteen rulings the contract and hardening epics recorded, by heading.
+# The nineteen rulings the contract and hardening epics recorded, by heading.
 # (a2) is US-001's verification finding and is listed separately from
 # (a) precisely because it is a different ruling about a different thing.
 _RULING_MARKERS = (
@@ -117,6 +118,7 @@ _RULING_MARKERS = (
     "### (o) ",
     "### (p) ",
     "### (q) ",
+    "### (r) ",
 )
 
 # Counts these documents state in words. Both are read back out of the code —
@@ -445,7 +447,7 @@ class TestTheSixWorkedExamples:
 
 
 class TestTheRecordedRulings:
-    """The eighteen rulings, each with a source a reader can go and check."""
+    """The nineteen rulings, each with a source a reader can go and check."""
 
     def test_ruling_count_matches_the_governance_and_invariant_text(
         self, governance: str
@@ -791,10 +793,14 @@ class TestPullRequestTemplate:
     def test_it_lists_exactly_the_checks_the_workflow_requires(
         self, pr_template: str
     ) -> None:
-        # The six contexts registered as required on `main` are exactly the
-        # jobs `publish` hangs off, and the template tells contributors so. A
-        # seventh gate that never reaches this document leaves it telling a
-        # shorter truth than the workflow enforces.
+        # The contexts registered as required on `main` are exactly the jobs
+        # `publish` hangs off, and the template tells contributors so. A new
+        # gate that never reaches this document leaves it telling a shorter
+        # truth than the workflow enforces.
+        #
+        # The sentence names the checks and deliberately states no count
+        # (`forage-egress-proxy` US-007): a number word is one more thing to
+        # go stale each time a gate is added, and the list already says it.
         #
         # Read out of *that sentence*, not out of the whole file: the mutation
         # run caught the looser version passing while the sentence was a check
@@ -805,9 +811,11 @@ class TestPullRequestTemplate:
         needs: Any = workflow["jobs"]["publish"].get("needs", [])
         gates = [needs] if isinstance(needs, str) else [str(name) for name in needs]
         flowed = " ".join(pr_template.split())
-        sentence = re.search(r"The (\w+) checks required on `main` are (.+?) —", flowed)
+        sentence = re.search(
+            r"The (\w+ )?checks required on `main` are (.+?) —", flowed
+        )
         assert sentence is not None, (
-            "The PR template must carry a sentence of the form 'The <n> checks "
+            "The PR template must carry a sentence of the form 'The checks "
             "required on `main` are `a`, `b`, ... — ...'. It is the only place "
             "a contributor learns what has to be green."
         )
@@ -818,8 +826,10 @@ class TestPullRequestTemplate:
             "contexts required on `main`, so a contributor reading a shorter "
             "list plans a shorter round trip."
         )
-        assert sentence.group(1) == _NUMBER_WORDS[len(gates)], (
-            f"The sentence says {sentence.group(1)!r} checks and lists {len(gates)}."
+        assert sentence.group(1) is None, (
+            f"The sentence states a count ({sentence.group(1).strip()!r}); it "
+            "should name the checks only, so adding a gate cannot leave a "
+            "stale number behind."
         )
 
 
