@@ -488,22 +488,22 @@ criteria; delivers a closed 1.11.0.
   nineteen.
 
 **Acceptance Criteria:**
-- [ ] The 1.11.0 entry ends "This entry is closed." after a "Final continuation (`egress-docs-posture`)"
+- [x] The 1.11.0 entry ends "This entry is closed." after a "Final continuation (`egress-docs-posture`)"
       paragraph
-- [ ] `docs/bootstrap-notes.md` and the GOTCHAS table record this rotation with before/after/cuda
+- [x] `docs/bootstrap-notes.md` and the GOTCHAS table record this rotation with before/after/cuda
       values, the reversal and all-reverted control, "no sanitization behaviour change" and "not
       replayed to Poppy"; CLAUDE.md, bootstrap-notes and GOTCHAS agree on the live value and rotation
       count
-- [ ] `git grep -n -i -w -e "eighteen rulings" -e "eighteen recorded rulings" -- ':!docs/bootstrap-notes.md'
+- [x] `git grep -n -i -w -e "eighteen rulings" -e "eighteen recorded rulings" -- ':!docs/bootstrap-notes.md'
       ':!kit_tools/SESSION_LOG.md' ':!kit_tools/specs/'` returns nothing (on 2026-12-28 it returned
       CLAUDE.md:89, GOVERNANCE.md:212, AGENT_README.md:53, SYNOPSIS.md:113 and
       tests/test_governance_docs.py:98, :448; `-w` keeps out "the eighteenth" in historical rotation
       rows), and GOVERNANCE, CLAUDE.md, SYNOPSIS and AGENT_README say nineteen
-- [ ] `uv run python -m scripts.export_contract --check` passes
-- [ ] Tests written/updated: n/a beyond the re-verification (docstring and docs edits only)
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] `uv run python -m scripts.export_contract --check` passes
+- [x] Tests written/updated: n/a beyond the re-verification (docstring and docs edits only)
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
