@@ -196,6 +196,60 @@ async def test_registry_is_an_add_listener_socket_unlinked_at_shutdown(
     assert not path.exists()
 
 
+async def test_shutdown_with_open_tunnel_and_idle_registry_connection(
+    short_socket_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """What SIGTERM runs, with a live tunnel and an idle registry client.
+
+    ``run_until_signal``'s handler only sets an event and then awaits
+    ``shutdown()``; the subprocess test below proves the signal is delivered
+    and the process exits 0. This one holds a real established tunnel and an
+    idle registry connection open across that same ``shutdown()`` and checks
+    what the subprocess cannot see: the reaper is cancelled, both connection
+    tasks end, the tunnel's client sees EOF, and nothing is logged as an
+    internal error.
+    """
+    cfg = make_cfg(short_socket_dir)
+    server, wiring = build(cfg)
+    await server.start()
+    try:
+        reply = await call(cfg, register_line())
+        sid, secret = reply["id"], reply["secret"]
+        reader, writer = await open_client(server)
+        writer.write(with_auth(basic(sid, secret)))
+        assert (await established(reader)).startswith(b"HTTP/1.1 200")
+        await until(lambda: wiring.authenticator.connections.count(sid) == 1)
+        _, idle = await asyncio.open_unix_connection(cfg.sessions.registry_socket_path)
+        await until(lambda: len(server.tracked_handles()) == 2)
+        handles = server.tracked_handles()
+        tasks = [h.task for h in handles]
+        assert all(t is not None and not t.done() for t in tasks)
+        reapers = list(server._background_tasks)
+        assert reapers and not any(t.done() for t in reapers)
+    except BaseException:
+        await server.shutdown()
+        raise
+
+    started = time.monotonic()
+    await server.shutdown()
+    assert time.monotonic() - started < 5
+
+    assert all(t.cancelled() for t in reapers)
+    assert all(t is not None and t.done() for t in tasks)
+    (tunnel,) = [h for h in handles if h.kind == "connect"]
+    (registry_handler,) = [h for h in handles if h.kind is None]
+    assert tunnel.aborted
+    assert registry_handler.task is not None and registry_handler.task.cancelled()
+    assert await asyncio.wait_for(reader.read(), 5) == b""
+    assert wiring.authenticator.connections.count(sid) == 0
+    logged = messages(caplog)
+    assert not any("internal_error" in m for m in logged)
+    assert "egress_stopped" in logged
+    assert not os.path.exists(cfg.sessions.registry_socket_path)
+    writer.close()
+    idle.close()
+
+
 def _wait_readable(stream: Any, timeout: float) -> str:
     ready, _, _ = select.select([stream], [], [], timeout)
     assert ready, "no output in time"

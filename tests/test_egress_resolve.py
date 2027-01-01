@@ -145,6 +145,61 @@ async def test_queue_wait_counts(resolver: Make) -> None:
     assert seen == ["a.test"]
 
 
+async def test_admission_is_bounded_while_workers_are_wedged(resolver: Make) -> None:
+    """A stalled DNS server cannot grow the queue without limit."""
+    release = threading.Event()
+    calls: list[str] = []
+
+    def lookup(h: str, _p: int) -> Answers:
+        calls.append(h)
+        release.wait(5)
+        return [("8.8.8.8", 0)]
+
+    r = resolver(lookup, max_concurrency=1, max_pending=3)
+    held = [
+        asyncio.create_task(
+            r.resolve_and_pin(name(f"h{i}.test"), 443, SHIPPED, timeout=5)
+        )
+        for i in range(3)
+    ]
+    await asyncio.sleep(0.1)
+    assert r.pending == 3
+    start = time.monotonic()
+    over = await r.resolve_and_pin(name("over.test"), 443, SHIPPED, timeout=5)
+    assert over == Refused("dns_timeout")
+    assert time.monotonic() - start < 0.2  # refused at once, not after a wait
+    assert r.pending == 3
+    release.set()
+    outs = await asyncio.gather(*held)
+    assert not any(isinstance(o, Refused) for o in outs)
+    assert "over.test" not in calls
+    await asyncio.sleep(0.05)
+    assert r.pending == 0
+    assert not isinstance(await pin(r), Refused)
+
+
+async def test_timed_out_jobs_release_their_slot(resolver: Make) -> None:
+    release = threading.Event()
+
+    def lookup(_h: str, _p: int) -> Answers:
+        release.wait(5)
+        return [("8.8.8.8", 0)]
+
+    r = resolver(lookup, max_concurrency=1, max_pending=2)
+    outs = await asyncio.gather(*(pin(r, timeout=0.1) for _ in range(2)))
+    assert all(o == Refused("dns_timeout") for o in outs)
+    release.set()
+    deadline = time.monotonic() + 2
+    while r.pending and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+    assert r.pending == 0
+
+
+def test_max_pending_below_concurrency_is_rejected() -> None:
+    with pytest.raises(ValueError, match="max_pending"):
+        Resolver(fixed("8.8.8.8"), max_concurrency=2, max_pending=1)
+
+
 def _two_loops_case(resolver: Make) -> None:
     async def run() -> None:
         r = resolver(fixed("8.8.8.8"))

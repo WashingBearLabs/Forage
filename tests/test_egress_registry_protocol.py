@@ -255,14 +255,27 @@ def _write(path: Path, mode: int, data: bytes = b"s" * 40 + b"\n") -> Path:
     return path
 
 
-@pytest.mark.parametrize("mode", [0o440, 0o400, 0o600])
+@pytest.mark.parametrize("mode", [0o440, 0o400, 0o600, 0o640])
 def test_key_from_file_loads(tmp_path: Path, mode: int) -> None:
     path = _write(tmp_path / "key", mode)
     assert rp.key_from_file(str(path)) == b"s" * 40
     assert rp.key_from_file(path) == b"s" * 40
 
 
-@pytest.mark.parametrize("mode", [0o460, 0o442, 0o666])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        0o460,  # group write
+        0o442,  # other write
+        0o666,
+        # Readable by every account on the host: anyone could forge a
+        # registration with it.
+        0o644,
+        0o444,
+        0o404,
+        0o401,  # any bit for others, even execute
+    ],
+)
 def test_key_from_file_refuses_writable(tmp_path: Path, mode: int) -> None:
     path = _write(tmp_path / "key", mode, b"SECRETCONTENT" * 4)
     with pytest.raises(rp.ProtocolError) as info:

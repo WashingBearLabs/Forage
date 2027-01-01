@@ -5,8 +5,12 @@ properties are never consulted, because they disagree with these classes
 (``::1`` counts as reserved there, ``fec0::/10`` as global). Every range is
 listed here so that a reviewer can see it.
 
-Known limit: under the NAT64 prefixes only the RFC 6052 ``/96`` layout (the
-IPv4 address in the low 32 bits) is read. The other prefix lengths are not.
+NAT64: only the well-known ``64:ff9b::/96`` prefix is read for an embedded
+IPv4 address (RFC 6052's ``/96`` layout, the low 32 bits). The local-use
+``64:ff9b:1::/48`` (RFC 8215) may use any RFC 6052 layout, so which bits hold
+the IPv4 address cannot be known from the address alone; it is classed as
+reserved and never connected to, rather than read by a guessed layout. A
+network-specific NAT64 prefix cannot be recognised at all and stays a residual.
 """
 
 from __future__ import annotations
@@ -64,6 +68,9 @@ _TABLES: Final[
             ip_network("2001:2::/48"),
             ip_network("2001:10::/28"),
             ip_network("2001:20::/28"),
+            # Local-use NAT64 (RFC 8215): the embedded IPv4 address's position
+            # depends on the translator's layout, so fail closed.
+            ip_network("64:ff9b:1::/48"),
         ),
     ),
     ("loopback", (ip_network("127.0.0.0/8"),)),
@@ -86,14 +93,12 @@ _TABLES: Final[
 _MAPPED: Final = IPv6Network("::ffff:0:0/96")
 _TRANSLATED: Final = IPv6Network("::ffff:0:0:0/96")
 _NAT64: Final = IPv6Network("64:ff9b::/96")
-_NAT64_LOCAL: Final = IPv6Network("64:ff9b:1::/48")
 _SIX_TO_FOUR: Final = IPv6Network("2002::/16")
 _TEREDO: Final = IPv6Network("2001::/32")
 _EMBEDDED_ONLY: Final = (
     _MAPPED,
     _TRANSLATED,
     _NAT64,
-    _NAT64_LOCAL,
     _SIX_TO_FOUR,
     _TEREDO,
 )
@@ -108,9 +113,7 @@ def embedded_ipv4(ip: IPv4Address | IPv6Address) -> tuple[IPv4Address, ...]:
     if isinstance(ip, IPv4Address) or int(ip) <= 1:
         return ()
     low_bits = IPv4Address(int(ip) & 0xFFFFFFFF)
-    if any(
-        ip in net for net in (_MAPPED, _TRANSLATED, _NAT64, _NAT64_LOCAL, _COMPATIBLE)
-    ):
+    if any(ip in net for net in (_MAPPED, _TRANSLATED, _NAT64, _COMPATIBLE)):
         return (low_bits,)
     if ip.sixtofour is not None:
         return (ip.sixtofour,)

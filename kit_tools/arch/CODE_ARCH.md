@@ -110,15 +110,15 @@ Design principles:
 | `egress/config.py` | 491 | `egress_settings_from_config` and `load_proxy_config`: the operator's `egress:` block. A broken `allowed_hosts` / `allowed_ports` is soft-closed (`Invalid`, reported, nothing allowed); any other malformed value raises an `EgressConfigError` subclass whose `str()` is a closed token. Logs nothing. |
 | `egress/types.py` | 149 | Every shared egress type, so the modules that use them never import each other. |
 | `egress/hostnames.py` | 38 | `canonical_host`: `url_validator.canonicalize_host` plus ASCII names with `_` (compose service names); refuses `%` and brackets. No `egress/` file is a `_REVISION_SOURCES` member. |
-| `egress/addresses.py` | 166 | Address classes from explicit network tables (never the `ipaddress` properties); pure, no DNS. |
+| `egress/addresses.py` | 169 | Address classes from explicit network tables (never the `ipaddress` properties); pure, no DNS. Local-use NAT64 (`64:ff9b:1::/48`) is reserved, never read. |
 | `egress/decide.py` | 118 | `decide`: the ten-step policy for every destination, returning the first refusal token. Logs nothing. |
-| `egress/resolve.py` | 189 | Bounded DNS resolution on daemon threads and address pinning; the connection goes to the one pinned address. |
+| `egress/resolve.py` | 223 | Bounded DNS resolution on daemon threads (admission capped at four queued-or-running lookups per worker) and address pinning; the connection goes to the one pinned address. |
 | `egress/server.py` | 714 | The server shell: listeners, catch-all, extension points, shutdown; an unexpected exception becomes `internal_error` by type name only. |
 | `egress/request.py`, `egress/responses.py` | 301, 40 | The request-head parser (bounded, never raises on peer input) and the one refusal-response builder. |
-| `egress/plain.py`, `egress/tunnel.py`, `egress/body.py`, `egress/pump.py` | 197, 168, 149, 333 | Plain-HTTP forwarding, `CONNECT` tunnels, framed request-body forwarders and the bounded byte pump (idle, byte-cap, lifetime and slow-reader limits) they share. |
+| `egress/plain.py`, `egress/tunnel.py`, `egress/forward.py`, `egress/body.py`, `egress/pump.py` | 163, 131, 102, 149, 333 | Plain-HTTP forwarding, `CONNECT` tunnels, the dial / `allow` line / close helpers both share (`forward.py`), framed request-body forwarders and the bounded byte pump (idle, byte-cap, lifetime and slow-reader limits) they share. |
 | `egress/sockets.py` | 91 | Hardened binding of the unix sockets: fits `sun_path`, never steals a live socket, never wider than the intended mode. |
 | `egress/sessions.py` | 243 | The session table: injected clocks, leases, per-session origin sets. Pure. |
-| `egress/registry_protocol.py` | 256 | The registry wire format shared by both sides: canonical form, MAC, strict decode, closed token tuples, key-file format. Standard library only. |
+| `egress/registry_protocol.py` | 265 | The registry wire format shared by both sides: canonical form, MAC, strict decode, closed token tuples, key-file format. Standard library only. |
 | `egress/registry.py`, `egress/registry_client.py` | 379, 198 | The authenticated registration socket (one signed JSON line per connection) and its typed client. |
 | `egress/auth.py`, `egress/session_auth.py`, `egress/wiring.py` | 125, 279, 92 | The listener's session seam, `Proxy-Authorization` authentication and per-connection admission, and the assembly of the session machinery onto the listener. |
 | `egress/keygen.py` | 148 | `python -m egress keygen`: create or rotate the registry key file; closed output. |

@@ -204,6 +204,10 @@ def validate_fields(message: Mapping[str, object]) -> dict[str, object]:
     return dict(message)
 
 
+# Group write plus every bit for other users.
+_KEY_EXPOSED_BITS: Final = stat.S_IWGRP | stat.S_IRWXO
+
+
 def parse_key(data: bytes) -> bytes:
     """The HMAC key in *data*: minus one trailing newline, at least 32 bytes."""
     key = data[:-1] if data.endswith(b"\n") else data
@@ -218,7 +222,12 @@ def generate_key() -> bytes:
 
 
 def key_from_file(path: str | os.PathLike[str]) -> bytes:
-    """Load the key at *path*, refusing a link, a non-file or a writable file."""
+    """Load the key at *path*, refusing a link, a non-file or an exposed file.
+
+    Exposed means any permission bit for other users, or group write. The key
+    is shared by group (the shipped mode is 0440), so group read is allowed;
+    0644 or 0444 would let every account on the host forge registrations.
+    """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as error:
@@ -230,7 +239,7 @@ def key_from_file(path: str | os.PathLike[str]) -> bytes:
     unsafe_file = False
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & _KEY_EXPOSED_BITS:
             unsafe_file = True
         else:
             data = _read_all(fd)

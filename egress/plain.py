@@ -14,20 +14,25 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Final
 
 from egress.auth import ConnectionHandle, SessionContext
 from egress.body import BadFraming, body_forwarder, read_chunk_size
 from egress.bounds import Bounds
+from egress.forward import (
+    OpenUpstream,
+    Refuse,
+    Upstream,
+    dial,
+    end,
+    finish,
+    outcome_close,
+)
 from egress.metrics import EgressMetrics
-from egress.pump import Direction, PumpReason, pump
+from egress.pump import Direction, pump
 from egress.request import Chunked, Length, ProxyRequest
-from egress.tokens import RefusalToken
-from egress.types import Allowed, Pinned
-
-_log = logging.getLogger("egress")
+from egress.types import Allowed
 
 DEFAULT_PORT: Final = 80
 DROPPED_FORWARD_HEADERS: Final = frozenset(
@@ -44,11 +49,6 @@ DROPPED_FORWARD_HEADERS: Final = frozenset(
         "transfer-encoding",
     }
 )
-
-OpenUpstream = Callable[
-    ..., Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]
-]
-Refuse = Callable[[str, int, bool], Awaitable[None]]
 
 
 def host_authority(host: str, port: int) -> str:
@@ -85,17 +85,6 @@ def _expects_continue(request: ProxyRequest) -> bool:
     return any(name.lower() == "expect" for name, _ in request.headers)
 
 
-async def _end(handle: ConnectionHandle, reason: RefusalToken) -> None:
-    """Abort with ``reason``; the server logs and counts it."""
-    handle.abort(reason)
-    await asyncio.sleep(0)
-
-
-def _outcome_close(handle: ConnectionHandle, metrics: EgressMetrics, key: str) -> None:
-    metrics.record_outcome(key)
-    _log.info("close reason=%s session=%s kind=plain", key, handle.session_id or "-")
-
-
 async def serve_plain(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -111,31 +100,20 @@ async def serve_plain(
     on_response_sent: Callable[[], None],
 ) -> None:
     """Run one allowed plain request to the end. ``ctx.release`` always runs."""
-    upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+    upstream: Upstream | None = None
     pumped = False
     try:
-        refusal = ctx.admit(handle)
-        if refusal is not None:
-            await refuse(refusal.token, refusal.status, refusal.challenge)
-            return
-        pin: Pinned = allowed.pin
-        try:
-            upstream = await open_upstream(pin, timeout=bounds.connect_timeout)
-        except TimeoutError:
-            await refuse("connect_timeout", 504, False)
-            return
-        except OSError:
-            await refuse("connect_failed", 502, False)
+        upstream = await dial(
+            handle,
+            ctx,
+            allowed,
+            bounds=bounds,
+            open_upstream=open_upstream,
+            refuse=refuse,
+        )
+        if upstream is None:
             return
         upstream_reader, upstream_writer = upstream
-        handle.attach_upstream(upstream_writer.transport)
-        _log.info(
-            "allow session=%s host=%s ip=%s port=%d kind=plain",
-            handle.session_id or "-",
-            allowed.host,
-            pin.ip,
-            pin.port,
-        )
         first_size: int | None = None
         framing = request.framing
         if isinstance(framing, Chunked) and not _expects_continue(request):
@@ -149,10 +127,10 @@ async def serve_plain(
                 await refuse("bad_request", 400, False)
                 return
             except TimeoutError:
-                await _end(handle, "idle_timeout")
+                await end(handle, "idle_timeout")
                 return
             except (OSError, asyncio.IncompleteReadError):
-                _outcome_close(handle, metrics, "client_gone")
+                outcome_close(handle, metrics, "client_gone")
                 return
         head = rewrite_head(request, allowed)
         try:
@@ -178,20 +156,9 @@ async def serve_plain(
             request_body=body_forwarder(framing, bounds, first_size),
             upstream_sent=len(head),
         )
-        await _finish(handle, metrics, outcome.reason)
+        await finish(handle, metrics, outcome.reason)
     finally:
         if upstream is not None and not pumped:
             with contextlib.suppress(Exception):
                 upstream[1].transport.abort()
         ctx.release(handle)
-
-
-async def _finish(
-    handle: ConnectionHandle, metrics: EgressMetrics, reason: PumpReason | None
-) -> None:
-    if reason is None:
-        return
-    if reason in ("client_gone", "upstream_gone"):
-        _outcome_close(handle, metrics, reason)
-        return
-    await _end(handle, reason)

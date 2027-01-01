@@ -59,7 +59,6 @@ _EXPECTED: dict[AddressClass, tuple[str, ...]] = {
         "::ffff:169.254.169.254",
         "2002:a9fe:a9fe::1",
         "64:ff9b::a9fe:a9fe",
-        "64:ff9b:1::a9fe:a9fe",
         # Carried metadata outranks the outer reserved class.
         "::169.254.169.254",
         # A zone id does not hide an exact address.
@@ -85,6 +84,11 @@ _EXPECTED: dict[AddressClass, tuple[str, ...]] = {
         "::8.8.8.8",
         # In ::/8 but under none of the embedded-only prefixes.
         "64:ff9b:2::1",
+        # Local-use NAT64 fails closed whatever the low bits say: its layout
+        # is the translator's choice, so the low 32 bits prove nothing.
+        "64:ff9b:1::a9fe:a9fe",
+        "64:ff9b:1::8.8.8.8",
+        "64:ff9b:1:a9fe:a9:fe00::",
     ),
 }
 
@@ -124,7 +128,6 @@ def test_the_ipaddress_properties_are_never_used(name: str) -> None:
         "::ffff:192.168.1.1",
         "::ffff:0:c0a8:101",
         "64:ff9b::c0a8:101",
-        "64:ff9b:1::c0a8:101",
         "2002:c0a8:0101::1",
         "::192.168.1.1",
     ],
@@ -133,7 +136,10 @@ def test_embedded_ipv4(address: str) -> None:
     assert embedded_ipv4(ip_address(address)) == (IPv4Address("192.168.1.1"),)
 
 
-@pytest.mark.parametrize("address", ["192.168.1.1", "2606:4700::1111", "::", "::1"])
+@pytest.mark.parametrize(
+    "address",
+    ["192.168.1.1", "2606:4700::1111", "::", "::1", "64:ff9b:1::c0a8:101"],
+)
 def test_nothing_embedded(address: str) -> None:
     assert embedded_ipv4(ip_address(address)) == ()
 

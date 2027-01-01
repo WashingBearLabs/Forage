@@ -3,6 +3,12 @@
 Neither ``Resolver`` nor ``resolve_and_pin`` logs anything: no host, no
 address and no exception text. The caller logs the returned token.
 
+Admission is bounded too: at most ``max_pending`` lookups may be queued or
+running at once. A stalled upstream DNS server can wedge every worker inside
+``getaddrinfo``; without the bound each new request would add one more queued
+job for as long as the stall lasts. A request over the bound is refused at once
+as ``dns_timeout`` (the lookup could not finish in time) rather than queued.
+
 Known limit: the connection goes to one pinned address. There is no fallback
 to the next answer.
 """
@@ -61,6 +67,10 @@ def default_lookup(host: str, port: int) -> Sequence[tuple[str, int]]:
     return answers
 
 
+class ResolverBusyError(Exception):
+    """Every admission slot is taken; the lookup was not queued."""
+
+
 class _Job:
     __slots__ = ("args", "fn", "future")
 
@@ -78,14 +88,25 @@ class _Job:
 class Resolver:
     """A pool of ``max_concurrency`` daemon threads running blocking lookups.
 
-    Create one per process and ``close()`` it on shutdown.
+    At most ``max_pending`` lookups (default four per worker) are admitted at
+    once, counting both queued and running ones. Create one per process and
+    ``close()`` it on shutdown.
     """
 
     def __init__(
-        self, lookup: LookupFn = default_lookup, *, max_concurrency: int = 16
+        self,
+        lookup: LookupFn = default_lookup,
+        *,
+        max_concurrency: int = 16,
+        max_pending: int | None = None,
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least 1")
+        pending = 4 * max_concurrency if max_pending is None else max_pending
+        if pending < max_concurrency:
+            raise ValueError("max_pending must be at least max_concurrency")
+        self._max_pending = pending
+        self._pending = 0
         self._lookup = lookup
         self._queue: queue.SimpleQueue[_Job | object] = queue.SimpleQueue()
         self._lock = threading.Lock()
@@ -104,14 +125,24 @@ class Resolver:
                 return
             if not isinstance(job, _Job):
                 continue
-            if not job.future.set_running_or_notify_cancel():
-                continue
             try:
-                result = job.fn(*job.args)
-            except BaseException as exc:
-                job.future.set_exception(exc)
-            else:
-                job.future.set_result(result)
+                if not job.future.set_running_or_notify_cancel():
+                    continue
+                try:
+                    result = job.fn(*job.args)
+                except BaseException as exc:
+                    job.future.set_exception(exc)
+                else:
+                    job.future.set_result(result)
+            finally:
+                with self._lock:
+                    self._pending -= 1
+
+    @property
+    def pending(self) -> int:
+        """Lookups admitted and not yet finished (queued plus running)."""
+        with self._lock:
+            return self._pending
 
     def close(self) -> None:
         """Stop accepting work and release every idle worker. Idempotent."""
@@ -129,6 +160,9 @@ class Resolver:
         with self._lock:
             if self._closed:
                 raise RuntimeError("resolver is closed")
+            if self._pending >= self._max_pending:
+                raise ResolverBusyError
+            self._pending += 1
             self._queue.put(_Job(self._lookup, (host, port), future))
         try:
             answers = await asyncio.wait_for(
@@ -158,7 +192,7 @@ class Resolver:
         else:
             try:
                 answers = await self._run(host.host, port, deadline - time.monotonic())
-            except TimeoutError:
+            except (TimeoutError, ResolverBusyError):
                 return Refused("dns_timeout")
             except (OSError, UnicodeError):
                 return Refused("dns_failure")
