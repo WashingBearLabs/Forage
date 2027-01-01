@@ -5,7 +5,9 @@ runner runs it with ``python3 -E -s -m scripts.egress_conformance.check_tokens
 <file>...`` and no ``uv sync``.
 
 Each file is one source's token lines. The source is the file's name without its
-extension (``standin.txt`` is ``standin``), and must be one of ``registry.SOURCES``.
+extension and without an optional ``tokens-`` prefix (``tokens-standin.txt`` and
+``standin.txt`` are both ``standin``), and must be one of ``registry.SOURCES``. The
+CI job writes the prefixed form so one ``tokens-*.txt`` glob uploads all three.
 Lines that are not ``ok:`` or ``fail:`` tokens are ignored. Exit 0 only when no
 problem was found; every problem prints one ``fail:`` line. It fails closed on an
 empty file list, an unreadable file and an unknown source.
@@ -25,10 +27,17 @@ from scripts.egress_conformance import registry
 
 _SAFE = re.compile(r"[^A-Za-z0-9_:.\-]")
 _MAX_ECHO = 64
+_PREFIX = "tokens-"
 
 
 def _safe(text: str) -> str:
     return _SAFE.sub("?", text)[:_MAX_ECHO]
+
+
+def source_of(path: str) -> str:
+    """The source a token file speaks for, from its name alone."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.removeprefix(_PREFIX)
 
 
 def check(files: Sequence[str]) -> list[str]:
@@ -38,7 +47,7 @@ def check(files: Sequence[str]) -> list[str]:
     problems: list[str] = []
     seen: dict[str, int] = {}
     for path in files:
-        source = os.path.splitext(os.path.basename(path))[0]
+        source = source_of(path)
         if source not in registry.SOURCES:
             problems.append(f"fail:registry:unknown_source:{_safe(source)}")
             continue

@@ -438,8 +438,14 @@ def test_parse_head_keeps_only_closed_tokens() -> None:
 # -- the completeness checker ----------------------------------------------
 
 
-def _write_set(root: Path, **overrides: str | None) -> list[str]:
-    """The three source files, complete, with per-source text overrides."""
+def _write_set(
+    root: Path, *, prefix: str = "tokens-", **overrides: str | None
+) -> list[str]:
+    """The three source files, complete, with per-source text overrides.
+
+    Named as the CI job names them (``tokens-<source>.txt``) unless *prefix*
+    says otherwise.
+    """
     texts: dict[str, str | None] = {
         source: "".join(f"ok:{name}\n" for name in registry.owned_by(source))
         for source in registry.SOURCES
@@ -449,10 +455,29 @@ def _write_set(root: Path, **overrides: str | None) -> list[str]:
     for source, text in texts.items():
         if text is None:
             continue
-        path = root / f"{source}.txt"
+        path = root / f"{prefix}{source}.txt"
         path.write_text(text)
         paths.append(str(path))
     return paths
+
+
+def test_bare_source_names_are_accepted_too(tmp_path: Path) -> None:
+    assert check_tokens.check(_write_set(tmp_path, prefix="")) == []
+
+
+def test_the_workflow_file_names_resolve_to_every_source() -> None:
+    """The names ci.yml passes to check_tokens are the names it accepts.
+
+    The first CI run of this job passed all 24 cases and still failed, because
+    the checker read ``tokens-standin`` as the source name. This pins the
+    workflow's own argument list to the checker's source rule.
+    """
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    (line,) = [
+        ln for ln in workflow.splitlines() if "egress_conformance.check_tokens " in ln
+    ]
+    args = line.split("egress_conformance.check_tokens ", 1)[1].split()
+    assert sorted(check_tokens.source_of(a) for a in args) == sorted(registry.SOURCES)
 
 
 def test_a_complete_set_merged_from_three_files_passes(tmp_path: Path) -> None:
@@ -499,7 +524,7 @@ def test_a_case_from_the_wrong_source_is_reported(tmp_path: Path) -> None:
 
 def test_no_files_and_an_unreadable_file_fail_closed(tmp_path: Path) -> None:
     assert check_tokens.main([]) == 1
-    missing = str(tmp_path / "api.txt")
+    missing = str(tmp_path / "tokens-api.txt")
     assert "fail:registry:unreadable:api" in check_tokens.check([missing])
     assert check_tokens.main([missing]) == 1
 
@@ -714,7 +739,7 @@ def test_api_health_line_is_accepted_by_the_completeness_check(
     tmp_path: Path,
 ) -> None:
     for text, ok in ((_health(), True), ("", False)):
-        path = tmp_path / "api.txt"
+        path = tmp_path / "tokens-api.txt"
         path.write_text(check_api_health.token_line(text) + "\n")
         problems = check_tokens.check([str(path)])
         assert ("fail:api-health:empty" in problems) is (not ok)
