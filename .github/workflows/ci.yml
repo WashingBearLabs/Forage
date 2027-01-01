@@ -248,11 +248,12 @@ jobs:
         # `compose/egress.yml` is an overlay: its services sit under the `egress`
         # profile, and without `--profile egress` `config` renders them as
         # absent and passes on nothing. Every overlay service takes its image
-        # from the required FORAGE_EGRESS_IMAGE, so a placeholder is supplied.
-        # Kept in `lint` for the same required-context reason as the step above.
+        # from FORAGE_EGRESS_IMAGE, which defaults to the release pin; it is
+        # deliberately not supplied here, so the step validates the default
+        # the overlay ships. Kept in `lint` for the same required-context
+        # reason as the step above.
         env:
           SEARXNG_SECRET: compose-config-validation-placeholder
-          FORAGE_EGRESS_IMAGE: forage:lint-placeholder
         run: |
           set -euo pipefail
           docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress config -q

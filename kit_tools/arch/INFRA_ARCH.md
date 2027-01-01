@@ -143,7 +143,7 @@ docker compose -f minimal.yml up -d && curl -s localhost:8020/health | jq
 
 | Service | In | Image (as pinned today) | Ports | Volumes | Limits / env |
 |---------|----|-------------------------|-------|---------|--------------|
-| `forage` | both | `ghcr.io/washingbearlabs/forage:1.5.0` | `127.0.0.1:8020:8020` | `forage-model-cache:/app/model-cache` | `mem_limit: ${FORAGE_MEM_LIMIT:-1536m}` (default `1536m`), `cpus: ${FORAGE_CPUS:-0}`, `restart: unless-stopped`; bare `HF_TOKEN`, `FORAGE_MODEL_ID`, `FORAGE_MODEL_REVISION`, `FORAGE_SEARCH_PROVIDERS` and `FORAGE_BRAVE_API_KEY` pass-through (each stays unset if unset; credentials belong in `compose/.env`, never inline); `SEARXNG_URL` not set (default `http://searxng:8080`) |
+| `forage` | both | `ghcr.io/washingbearlabs/forage:1.6.0` | `127.0.0.1:8020:8020` | `forage-model-cache:/app/model-cache` | `mem_limit: ${FORAGE_MEM_LIMIT:-1536m}` (default `1536m`), `cpus: ${FORAGE_CPUS:-0}`, `restart: unless-stopped`; bare `HF_TOKEN`, `FORAGE_MODEL_ID`, `FORAGE_MODEL_REVISION`, `FORAGE_SEARCH_PROVIDERS` and `FORAGE_BRAVE_API_KEY` pass-through (each stays unset if unset; credentials belong in `compose/.env`, never inline); `SEARXNG_URL` not set (default `http://searxng:8080`) |
 | `forage` extras | full only | same | same | same | literal `VALKEY_URL=redis://valkey:6379/4` (DB 4 matches `ContentCache`'s default), bare `FORAGE_CACHE_HMAC_KEY` for signing; unset means unsigned cached content and `cache_unauthenticated`. Minimal omits `VALKEY_URL` entirely so the cache runs in memory mode |
 | `searxng` | both | `ghcr.io/washingbearlabs/forage-searxng:0.1.1-rc` | **none published** | none | `SEARXNG_SECRET: ${SEARXNG_SECRET:?...}` — unset is a hard start failure; service name `searxng` is load-bearing for Forage's default URL |
 | `valkey` | full only | `valkey/valkey:8@sha256:3fbd2e3e4b6e85e046c1e7c215e8f79087bc0357789184305806664e320996f3` (8.1.10) | none | `forage-valkey-data:/data` (project-scoped) | `valkey-server --save 60 1 --appendonly no`; no password |
@@ -162,8 +162,9 @@ Controls and deliberate omissions in both fragments:
 An **overlay**, not a standalone fragment: merge it onto `minimal.yml` (or `full.yml`) with both
 `-f` files named and `--profile egress`, from the repository root. It is the switch: without the
 profile no proxy starts, and `forage` reports `egress_proxy_unavailable` in `/health`, loud on purpose.
-Every service takes its image from `FORAGE_EGRESS_IMAGE`, **required** until the release cut pins a
-default (`docs/releases.md`): the `1.5.0` pin has no `egress/` package.
+Every service takes its image from `FORAGE_EGRESS_IMAGE`, which defaults to the fragments' own pin,
+`ghcr.io/washingbearlabs/forage:1.6.0` (set at the v1.6.0 release prep, `docs/releases.md`; not yet
+published). Images before `1.6.0` have no `egress/` package.
 
 | Service | Role | Network and limits | Volumes |
 |---|---|---|---|
@@ -176,8 +177,11 @@ The gids 3001 (`/run/forage/egress`), 3002 (`egress-registry`, and the key direc
 read-only mount. `scripts/egress_conformance/compose.yml` is the CI topology for the same proxy
 with a `network_mode: none` client (`egress-conformance`). Reference: `docs/egress.md`.
 
-**Pins:** both fragments pin `forage:1.5.0` and `forage-searxng:0.1.1-rc`.
-The current release is **v1.5.0 / contract 1.9.0** (a MINOR), published 2026-12-27 and
+**Pins:** both fragments pin `forage:1.6.0` and `forage-searxng:0.1.1-rc`, and the egress
+overlay's `FORAGE_EGRESS_IMAGE` defaults to the same `forage:1.6.0`.
+`v1.6.0` / contract 1.11.0 is prepared and **not yet published**: the forage pull fails with
+`manifest unknown` until the tag publishes. The current published release is
+**v1.5.0 / contract 1.9.0** (a MINOR), published 2026-12-27 and
 verified (index `sha256:9ad02622e4deed388c8b34a0da09d2ef85f174beeddcbae032edaa14374946ee`).
 Before it, **v1.4.0 / contract 1.5.0** (index `sha256:d305bbbe223e13479f8a119540714d2277fe3e13c38dcf426729cd8c10019036`); before that, `v1.2.2` / contract 1.3.0
 (index `sha256:5cb60943b99da45829613cde1f8286bdb4b72866210aa2146ca0cc5233569365`).
@@ -218,8 +222,8 @@ the post-push layer-parity gate; deletion of its GHCR package version is recorde
 "Released versions" has the digests.
 
 The git tag **is** the version. `pyproject.toml`'s `version = "0.1.0"` is inert packaging
-metadata, and the image tag (`v1.5.0`, the latest published) and `contract_version` (`1.9.0`)
-are independent semvers. **arm64 is built under QEMU but never executed in CI** — run `contract_smoke.py`
+metadata, and the image tag (`v1.5.0`, the latest published; `v1.6.0` prepared) and `contract_version` (`1.9.0`;
+`1.11.0` on `main`) are independent semvers. **arm64 is built under QEMU but never executed in CI** — run `contract_smoke.py`
 against your own arm64 container before trusting it.
 
 ### Registry access

@@ -84,7 +84,7 @@ The overlay is the way; the image bakes `config.yaml`. Use a nested `egress:` bl
 4. Apply it with the canonical `up -d` command plus the third file:
 
    ```bash
-   FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml -f compose/egress-local.yml --profile egress up -d
+   docker compose -f compose/minimal.yml -f compose/egress.yml -f compose/egress-local.yml --profile egress up -d
    ```
 
    This **recreates** `egress-proxy`, because its definition changed. Do not use `docker compose restart` for this step: a restart reuses the old container, so a new mount or environment variable is never seen.
@@ -102,11 +102,11 @@ Topology: keep the proxy alone on the `egress-out` network, as `compose/egress.y
 
 ## Running it
 
-Run every command from the repository root. `FORAGE_EGRESS_IMAGE` is **required**: every overlay service takes its image from `${FORAGE_EGRESS_IMAGE:?…}`, so `up` fails with that message until it is set to an image at or after the first release that includes the egress proxy.
+Run every command from the repository root. Every overlay service takes its image from `${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}`: by default the same release the compose fragments pin, the first that includes the egress proxy (contract 1.11.0; `1.6.0` is NOT YET PUBLISHED, and until the v1.6.0 tag publishes the pull fails with `manifest unknown`). Set `FORAGE_EGRESS_IMAGE` only to run another image, at or after that release, and then set it on every command, because Compose interpolates every service before it applies profiles.
 
 <!-- egress-compose -->
 ```bash
-FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
+docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress up -d
 ```
 
 - **Both `-f` files are named on purpose.** `minimal.yml` sets the project name `forage-minimal`; a command naming only `egress.yml` lands in another project with empty volumes. `full.yml` users substitute it for the first file.
@@ -251,7 +251,7 @@ A reason in both vocabularies (for example `registry_unavailable`, also a regist
 
 <!-- egress-rotate -->
 ```bash
-FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress run --rm egress-keygen --rotate
+docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress run --rm egress-keygen --rotate
 ```
 
 `egress-keygen`'s entrypoint carries `keygen --out <key path>`, so the trailing `--rotate` replaces the default `--if-missing`. The key is replaced atomically at mode 0440. With no key present it refuses with `egress_key_absent`, which usually means the wrong `-f` files and so the wrong project.
@@ -259,7 +259,7 @@ FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egr
 Then restart `egress-proxy`. Here a restart is right, because only the key file changed:
 
 ```bash
-FORAGE_EGRESS_IMAGE=<image> docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress restart egress-proxy
+docker compose -f compose/minimal.yml -f compose/egress.yml --profile egress restart egress-proxy
 ```
 
 (Name `-f compose/egress-local.yml` as well if you narrowed it.) Sessions are dropped on the proxy restart and clients re-register. The API never holds the key, so it is not restarted. Once the browser tier's controller ships, it reads the key too and must also be restarted.

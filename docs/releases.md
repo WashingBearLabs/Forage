@@ -12,53 +12,7 @@ lane and is documented separately in `docs/searxng.md` (US-004).
 
 ## Unreleased
 
-**Contract 1.11.0 (MINOR), the T4.3 egress proxy** (`epic-forage-egress-proxy`). Not yet tagged; the
-next tag carries it, together with the 1.10.0 entry below. A consumer on `v1.5.0` (contract 1.9.0)
-takes both the 1.10.0 and the 1.11.0 entries in `pipeline/contract.py`.
-
-- **The proxy.** `python -m egress serve` is a forward proxy that runs as its own process from the
-  existing image, in its own container, behind the `egress` compose profile
-  (`compose/egress.yml`, an overlay on `minimal.yml` or `full.yml`). It listens on unix sockets only
-  and carries traffic only for sessions registered over an authenticated registration socket.
-  HTTPS passes through uninspected (`CONNECT`), a named residual. With the profile off, nothing
-  starts and the only wire change is the additive fields below.
-- **Additive wire fields.** `/health` `capabilities.egress_proxy` (present while a configured proxy
-  answered its last status poll within the freshness window), the `degraded_reasons` tokens
-  `egress_proxy_unavailable` and `egress_proxy_degraded`, and a `/metrics` `egress` section of
-  closed-key totals (always present, zeroed with no proxy). GOVERNANCE ruling (r).
-- **No default image.** `compose/egress.yml` requires `FORAGE_EGRESS_IMAGE`: the `1.5.0` pin in
-  `minimal.yml` has no `egress/` package. The conformance job, `egress-conformance`, is a `publish`
-  gate; making it a required status check on `main` is a pending owner action
-  (`docs/CI_CD.md`).
-- Operator docs: [`docs/egress.md`](egress.md). Sanitizer revision at close: `6450ac56…` (default
-  model).
-
-**Contract 1.10.0 (MINOR), the T4.2 MCP surface** (`epic-forage-mcp-surface`). Not yet tagged; the
-next tag carries it. A consumer on `v1.5.0` (contract 1.9.0) takes the 1.10.0 entry in
-`pipeline/contract.py`; the 1.11.0 entry above is unreleased too, so the next tag carries both.
-
-- **The MCP surface.** `search` and `retrieve` are served as MCP tools over stateless Streamable HTTP
-  at `/mcp`, inside the main process, behind `FORAGE_MCP_ENABLED=1` (off by default; with it unset
-  `/mcp` answers 404 and the only wire change is the additive fields below). Host and Origin
-  validation is always on (`mcp.allowed_hosts` and `mcp.allowed_origins`, loopback by default) and the
-  existing bearer token guards `/mcp`. Both tools call the same `perform_search` / `perform_retrieve`
-  functions as the HTTP routes, so operator policy, sanitization, admission and metrics are unchanged.
-  The `mcp` SDK is an optional extra, shipped in the image and never in the core dependencies.
-- **Additive wire fields.** `/health` `capabilities.mcp` (present only when the gate is open) and a
-  `/metrics` `mcp` section of closed-key counters (always present, zeroed while closed). GOVERNANCE
-  ruling (q).
-- **The artifact.** `contract/mcp-tools.json` (the full `tools/list` tool objects, generated from the
-  tools actually served) with its `mcp-tools.json.sha256` anchor, governed by the same version. It
-  ships in the git tag, the image (`/app/contract/`) and the `v*` Release assets; CI's `smoke` job
-  checks the image copy and the `publish` job checks the Release copy against the committed anchor.
-  The smoke also proves the default container keeps `/mcp` closed and an MCP-on container with a token
-  serves exactly the anchored tools and refuses a bad Host and a missing token.
-- **The relay.** `python -m mcp_relay --url http://127.0.0.1:8020/mcp` speaks stdio to a client and
-  Streamable HTTP to a running Forage; it loads no model and holds no policy. Run it with
-  `docker exec -i <container> …` so the token stays in the container environment, never on a command
-  line. stdout carries protocol messages only.
-- Operator docs: [`docs/mcp.md`](mcp.md). Sanitizer revision at close: `35fcaf83…` (default model).
-
+Nothing yet: everything merged so far is in the v1.6.0 entry below.
 
 ## Released versions
 
@@ -66,6 +20,81 @@ Every non-pre-release tag, newest first. The `contract:`, `anchor:`, `index dige
 `tagged commit:` lines are the same fields `search-release` US-003's handoff record carries
 into `kit_tools/specs/feature-search-release.md`'s Implementation Notes — that table is what
 the Poppy `epic-search-policy` session reads to pin a digest; nothing here pushes to Poppy.
+
+### v1.6.0 — `<publication date>` (NOT YET PUBLISHED)
+
+NOT YET PUBLISHED. Prepared on `release/v1.6.0-prep`; the owner cut fills in the placeholders
+below. Contract 1.10.0 was never published separately, so a consumer on `v1.5.0` (contract 1.9.0)
+moves straight to 1.11.0 and takes the 1.10.0 and 1.11.0 entries in `pipeline/contract.py` at once
+(the Release body carries the 1.11.0 entry, which says so).
+
+- contract: 1.11.0
+- anchor: `492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`
+- mcp-tools anchor: `b12fadef3c1993ef2802dbda6e8791069f65ab668e8d323800bfd759e33aa9a5`
+- index digest: `<index digest>`
+- tagged commit: `<tagged commit>`
+- sanitizer_revision: `d2ebc60665f0a6b5c3b3cca2a4e794603c58e8643faa2e8ccccad98d8e2d670d`
+  (default model, `FORAGE_DEVICE` unset or `cpu`; `024eeed135450c598b004019c0e934179f67eeb320e2c627d55de9e388537896`
+  with `FORAGE_DEVICE=cuda`)
+
+Compose is pinned ahead of the cut; the tag lands with `v1.6.0`. Both fragments pin `1.6.0`, and
+`compose/egress.yml`'s `FORAGE_EGRESS_IMAGE` now defaults to the same image (it was required, with
+no default, while no published image carried the proxy). Until the tag publishes, a compose pull of
+`1.6.0` fails with `manifest unknown`. If the cut stalls, `git revert <v1.6.0 pin commit>` before
+leaving that window open.
+
+**Real-weights candidate smoke** on the exact commit to be tagged, on the lab host (86M at
+`1536m` on CPU, and on a GPU via `compose/gpu.yml`), plus the egress overlay brought up from the
+candidate with `--profile egress`: `<candidate smoke record>`.
+
+**Upgrade notes — read before moving from v1.5.0:**
+
+- **Nothing new is on by default.** The MCP surface is closed unless `FORAGE_MCP_ENABLED=1`
+  (`/mcp` answers 404), and the egress proxy starts only with the `compose/egress.yml` overlay and
+  `--profile egress`. With both off, the only wire change is additive: `/metrics` gains zeroed
+  `mcp` and `egress` sections.
+- **Two new `degraded_reasons` tokens**, `egress_proxy_unavailable` and `egress_proxy_degraded`,
+  appear only when an egress proxy is configured (`FORAGE_EGRESS_STATUS_SOCKET`, which the overlay
+  sets). A consumer that keys on the reasons list should learn them before turning the overlay on.
+- **The egress proxy reaches private and LAN addresses by default.** It refuses loopback,
+  link-local and cloud metadata; narrow `egress.allowed_hosts` or set `egress.allow_private: false`
+  ([`docs/egress.md`](egress.md)). HTTPS passes through uninspected (`CONNECT`), a named residual.
+- **The `/mcp` token.** With `FORAGE_MCP_ENABLED=1`, the existing `FORAGE_API_TOKEN` guards `/mcp`
+  too, and Host and Origin validation is always on (loopback by default;
+  [`docs/mcp.md`](mcp.md)).
+- **The content cache re-keys** once (six `sanitizer_revision` rotations, the eighty-fifth to the
+  ninetieth in [`docs/bootstrap-notes.md`](bootstrap-notes.md), from `d7509b4e…`).
+
+What ships (draft, pending the owner cut):
+
+**The T4.3 egress proxy** (`epic-forage-egress-proxy`, contract 1.11.0):
+
+1. **The proxy.** `python -m egress serve` is a forward proxy that runs as its own process from
+   the same image, in its own container, behind the `egress` compose profile (`compose/egress.yml`,
+   an overlay on `minimal.yml` or `full.yml`). It listens on unix sockets only and carries traffic
+   only for sessions registered over an authenticated registration socket.
+2. **Additive wire fields.** `/health` `capabilities.egress_proxy` (present while a configured
+   proxy answered its last status poll within the freshness window), the two `degraded_reasons`
+   tokens above, and a `/metrics` `egress` section of closed-key totals (always present, zeroed
+   with no proxy). GOVERNANCE ruling (r).
+3. **A conformance gate.** `egress-conformance` boots the conformance topology from the candidate
+   image and runs every refusal case; it is in `publish`'s `needs:`. Making it a required status
+   check on `main` is a pending owner action (`kit_tools/docs/CI_CD.md`).
+
+**The T4.2 MCP surface** (`epic-forage-mcp-surface`, contract 1.10.0):
+
+4. **MCP tools over Streamable HTTP.** `search` and `retrieve` at `/mcp`, inside the main process,
+   behind `FORAGE_MCP_ENABLED=1`; both call the same `perform_search` / `perform_retrieve` as the
+   HTTP routes, so operator policy, sanitization, admission and metrics are unchanged. `/health`
+   gains `capabilities.mcp` (only while the gate is open) and `/metrics` an `mcp` section.
+   GOVERNANCE ruling (q). The `mcp` SDK is an optional extra, shipped in the image.
+5. **A second governed artifact.** `contract/mcp-tools.json` and its `mcp-tools.json.sha256`
+   anchor ship in the git tag, the image (`/app/contract/`) and the `v*` Release assets, checked by
+   the `smoke` and `publish` jobs against the committed anchor.
+6. **The stdio relay.** `python -m mcp_relay --url http://127.0.0.1:8020/mcp` bridges a stdio MCP
+   client to a running Forage; it loads no model and holds no policy.
+
+Operator docs: [`docs/egress.md`](egress.md) and [`docs/mcp.md`](mcp.md).
 
 ### v1.5.0 — 2026-12-27
 
@@ -716,7 +745,7 @@ versions" above for what each tag serves.
 ## What has to be green first
 
 `publish` declares `needs: [lint, typecheck, test, build-amd64, secret-grep,
-smoke, smoke-arm64]` — every other job in the workflow. This is the reason all of them live
+smoke, smoke-arm64, egress-conformance]` — every other job in the workflow. This is the reason all of them live
 in one file: `needs:` cannot span workflow files, so a split would turn the
 release gates into wishful thinking.
 
@@ -727,6 +756,7 @@ never starts.
 **v1.2.2 (PATCH, contract 1.3.0 unchanged) is published (2026-10-04) and verified;**
 **v1.3.0 was never published (folded into v1.4.0); v1.4.0 (MINOR, contract 1.5.0) is published (2026-10-11) and verified.**
 **v1.5.0 (MINOR, contract 1.9.0) is published (2026-12-27) and verified.**
+**v1.6.0 (MINOR, contract 1.11.0) is prepared and NOT YET PUBLISHED.**
 `hardening-release` US-002 froze the six-model
 `tests/golden/contract_1_3_0.json` and `_EXPECTED_ONE_THREE_ZERO_DIFF`.
 The exact-additions sweep and the release-entry completeness/tense guards run
@@ -1053,10 +1083,12 @@ git push origin v0.9.1-rc
 Then watch the run. The tag push triggers the full workflow; `publish` is the
 last job.
 
-**At the release cut, pin the egress overlay's image.** `compose/egress.yml` takes its image from
-`FORAGE_EGRESS_IMAGE` and leaves it *required* (no default), because no published image carries
-the proxy yet. In the commit that cuts the first release with contract 1.11.0, set the `FORAGE_EGRESS_IMAGE` default in
-`compose/egress.yml` to the release being cut, and on every later release move it to that release.
+**At the release cut, move the egress overlay's image with the fragments.** `compose/egress.yml`
+takes its image from `FORAGE_EGRESS_IMAGE`, which defaults to the forage release the fragments pin.
+It was *required* (no default) until the v1.6.0 release prep, the first release with contract
+1.11.0, set the default to `ghcr.io/washingbearlabs/forage:1.6.0`. On every later release move it
+in the same commit as the two fragment pins: `tests/test_compose_fragments.py` fails while the
+default and the pins disagree.
 
 ## When something goes wrong
 

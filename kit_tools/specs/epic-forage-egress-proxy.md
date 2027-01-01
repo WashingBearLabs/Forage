@@ -1,9 +1,9 @@
 ---
 epic: forage-egress-proxy
-status: active
+status: completed
 vision_ref: "T4.3 — Egress proxy (PRODUCT_VISION.md, Tier 4, Phase 8)"
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2027-01-01
 ---
 
 # Epic: Egress Proxy (T4.3)
@@ -30,12 +30,12 @@ namespace before the browser (T4.4) exists.
 
 | Seq | Feature Spec | Status | Dependencies |
 |-----|-------------|--------|--------------|
-| 1 | [feature-egress-policy.md](feature-egress-policy.md) | Planned | None |
-| 2 | [feature-egress-listener.md](feature-egress-listener.md) | Planned | feature-egress-policy.md |
-| 3 | [feature-egress-sessions.md](feature-egress-sessions.md) | Planned | feature-egress-listener.md |
-| 4 | [feature-egress-health.md](feature-egress-health.md) | Planned | feature-egress-listener.md, feature-egress-sessions.md |
-| 5 | [feature-egress-packaging.md](feature-egress-packaging.md) | Planned | feature-egress-listener.md, feature-egress-sessions.md, feature-egress-health.md |
-| 6 | [feature-egress-docs-posture.md](feature-egress-docs-posture.md) (final) | Planned | all of the above |
+| 1 | [feature-egress-policy.md](archive/feature-egress-policy.md) | Completed | None |
+| 2 | [feature-egress-listener.md](archive/feature-egress-listener.md) | Completed | feature-egress-policy.md |
+| 3 | [feature-egress-sessions.md](archive/feature-egress-sessions.md) | Completed | feature-egress-listener.md |
+| 4 | [feature-egress-health.md](archive/feature-egress-health.md) | Completed | feature-egress-listener.md, feature-egress-sessions.md |
+| 5 | [feature-egress-packaging.md](archive/feature-egress-packaging.md) | Completed | feature-egress-listener.md, feature-egress-sessions.md, feature-egress-health.md |
+| 6 | [feature-egress-docs-posture.md](archive/feature-egress-docs-posture.md) (final) | Completed | all of the above |
 
 ## Completion Criteria
 

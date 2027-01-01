@@ -100,7 +100,7 @@ The stage 2 and stage 3 defences are measured, not asserted: a corpus of indirec
 <!-- boundary-text:end -->
 
 The response contract is versioned (`contract_version`, currently **1.11.0** on `main`;
-the published v1.5.0 image serves 1.9.0). Consumers should refuse to activate on a
+v1.6.0, prepared and not yet published, serves 1.11.0; the published v1.5.0 serves 1.9.0). Consumers should refuse to activate on a
 mismatch rather than guess.
 
 ### Egress proxy (optional)
@@ -114,9 +114,11 @@ Setup, policy and refusal tokens are in [`docs/egress.md`](docs/egress.md). Cont
 Two containers, one token. [`compose/minimal.yml`](compose/minimal.yml) is the whole
 deployment:
 
-The Forage pin is **v1.5.0 / contract 1.9.0**, published 2026-12-27 and verified
-(see [`docs/releases.md`](docs/releases.md) for the index digest and the upgrade notes;
-v1.5.0 enforces by default, so read them before moving from v1.4.0). v1.2.0 was
+The Forage pin is **v1.6.0 / contract 1.11.0**, prepared and **not yet published**: until the
+v1.6.0 tag publishes, the pull fails with `manifest unknown`; pin `1.5.0` (contract 1.9.0,
+published 2026-12-27 and verified) meanwhile. [`docs/releases.md`](docs/releases.md) has the
+release record, index digests and upgrade notes (v1.5.0 enforces by default, so read them before
+moving from v1.4.0). v1.2.0 was
 withdrawn because its classifier rejected the verified default model.
 
 ```bash
@@ -311,10 +313,13 @@ weights, the Llama terms come with it.
 
 ## Status
 
-Forage is **post-1.0**, with **v1.5.0 / contract 1.9.0 published (2026-12-27) and verified** (a MINOR:
+Forage is **post-1.0**. **v1.6.0 / contract 1.11.0** is prepared and not yet published (a MINOR:
+the optional egress proxy behind a compose profile and the optional MCP surface at `/mcp`, both
+off by default; it carries contract 1.10.0). The current published release is
+**v1.5.0 / contract 1.9.0 (2026-12-27, verified)** (a MINOR:
 operator-owned enforcing policy with narrow-only caller overrides, per-route signals-only, the
 optional bearer token, browser-grade TLS fingerprinting by default, and fetch-outcome fields; it
-carries contracts 1.6.0 to 1.9.0). It succeeds
+carries contracts 1.6.0 to 1.9.0). v1.5.0 succeeds
 **v1.4.0 / contract 1.5.0 (2026-10-11, verified)** (a MINOR making the 86M the default
 classifier, bounding worker resources, and serving CPU and GPU hosts from one image; it folds
 in the never-published v1.3.0).
