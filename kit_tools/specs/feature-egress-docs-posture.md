@@ -206,26 +206,26 @@ blocks in `docs/egress.md` and compares them with the code's closed sets, `confi
   - a negative test: monkeypatch one extra token into the code-side set, and the token check fails.
 
 **Acceptance Criteria:**
-- [ ] `docs/egress.md` exists with exactly the H2 headings listed, and every hint bullet above is
+- [x] `docs/egress.md` exists with exactly the H2 headings listed, and every hint bullet above is
       covered under its heading
-- [ ] `Running it` names `FORAGE_EGRESS_IMAGE` as required, both `-f` files and `--profile egress`,
+- [x] `Running it` names `FORAGE_EGRESS_IMAGE` as required, both `-f` files and `--profile egress`,
       `keygen --if-missing` behaviour on later starts, and the `docker volume rm` fix naming the four
       `forage-minimal_`-prefixed volumes
-- [ ] `Narrowing` gives the `FORAGE_CONFIG_OVERLAY` recipe — the overlay file, its readability by
+- [x] `Narrowing` gives the `FORAGE_CONFIG_OVERLAY` recipe — the overlay file, its readability by
       `poppy`, the compose snippet verbatim and the `up -d` (recreate, not restart) step — and states
       that a leading-dot entry matches the apex and its subdomains; `Fail-closed behaviour` states the proxy's boot refusal on a bad
       `seed_blocklist` entry versus the API's warning
-- [ ] `Key rotation` is spec 5's canonical rotate command (both `-f` files) in the `egress-rotate`
+- [x] `Key rotation` is spec 5's canonical rotate command (both `-f` files) in the `egress-rotate`
       block plus the `egress-proxy` restart, names `egress_key_absent`, and says the API is not
       restarted
-- [ ] `tests/test_egress_docs.py` holds every assertion listed above and passes
-- [ ] The monkeypatched-token test shows the token check failing on a token with no docs row
-- [ ] The residuals section names the bridge-gateway and published-port reach, the confused-deputy
+- [x] `tests/test_egress_docs.py` holds every assertion listed above and passes
+- [x] The monkeypatched-token test shows the token check failing on a token with no docs row
+- [x] The residuals section names the bridge-gateway and published-port reach, the confused-deputy
       risk with the `FORAGE_API_TOKEN` advice, rebinding, no fallback, IPv6 and arm64
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
