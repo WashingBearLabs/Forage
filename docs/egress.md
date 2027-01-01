@@ -48,7 +48,7 @@ In words:
 - **Link-local is refused** (`169.254.0.0/16`, `fe80::/10`) unless the operator sets `egress.allow_link_local` to `true`.
 - **Cloud metadata is refused** unless the operator sets `egress.allow_metadata` to `true`. "Metadata" means the fixed addresses `169.254.169.254`, `169.254.170.2`, `169.254.170.23`, `fd00:ec2::254`, `fd20:ce::254`, `100.100.100.200`, `192.0.0.192` and `168.63.129.16`, and the fixed provider names.
 - **Unspecified, multicast and reserved addresses are always refused**; no switch opens them.
-- An IPv6 address that embeds an IPv4 address (NAT64) is classified by the **embedded IPv4** address, so `64:ff9b::a9fe:a9fe` is metadata, not public.
+- An IPv6 address under the NAT64 prefixes `64:ff9b::/96` and `64:ff9b:1::/48` is classified by the **embedded IPv4** address, read in the RFC 6052 `/96` layout (the low 32 bits), so `64:ff9b::a9fe:a9fe` is metadata, not public. Other layouts are a residual (see [Residuals](#residuals)).
 
 ## Narrowing
 
@@ -274,3 +274,4 @@ These are known and accepted. Read them before you expose anything through the p
 - **No address fallback:** if the pinned address fails, the connection fails (`connect_failed`); the proxy does not try another.
 - **IPv6 is unproven in conformance.**
 - **arm64 conformance is not run.**
+- **Only the RFC 6052 `/96` NAT64 layout is read.** The `/32` to `/64` layouts (which `64:ff9b:1::/48` and network-specific prefixes may use) are not, so on a network whose NAT64 translator uses one of them the embedded IPv4 address is not classified. Narrow with named hosts, or do not attach the proxy to a network with such a translator.
