@@ -284,17 +284,17 @@ metric and log line documented in the reference pages I already use.
     `Allowed range` and `Purpose` cells.
 
 **Acceptance Criteria:**
-- [ ] Every row of the `egress:` table in `docs/configuration.md` has non-empty `Default`, `Allowed range`
+- [x] Every row of the `egress:` table in `docs/configuration.md` has non-empty `Default`, `Allowed range`
       and `Purpose` cells (asserted), and `test_config_registry_equals_documented_keys` passes
-- [ ] Every `FORAGE_EGRESS_*` name read by Python has a row in `docs/configuration.md`'s env table and in
+- [x] Every `FORAGE_EGRESS_*` name read by Python has a row in `docs/configuration.md`'s env table and in
       `ENV_REFERENCE.md`; every compose-only name (`FORAGE_EGRESS_IMAGE`) has a row in `ENV_REFERENCE.md`
       and is named in `docs/egress.md`; both asserted by `tests/test_egress_docs.py`
-- [ ] MONITORING.md carries the capability, both reasons, the `egress` metrics subsection with every
+- [x] MONITORING.md carries the capability, both reasons, the `egress` metrics subsection with every
       `OUTCOME_KEYS` key, and every `LOG_FORMATS` prefix, asserted by `tests/test_egress_docs.py`
-- [ ] Tests written/updated for new functionality
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated for new functionality
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ---
 
