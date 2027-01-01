@@ -8,9 +8,8 @@
 #
 # NEEDS an image at or after the first release carrying contract 1.11.0
 # (image 1.6.0). Every service here takes its image from FORAGE_EGRESS_IMAGE,
-# which defaults to the forage release minimal.yml pins (1.6.0, NOT YET
-# PUBLISHED: the pull fails with `manifest unknown` until the v1.6.0 tag
-# publishes). Set it only to run another image; an image older than 1.6.0 has
+# which defaults to the forage release minimal.yml pins (1.6.0, published
+# 2027-01-01). Set it only to run another image; an image older than 1.6.0 has
 # no `egress/` package and no status reader.
 #
 # POSTURE: private addresses are reachable by default. The proxy refuses

@@ -52,9 +52,7 @@
 # a good SSRF target by nature because making outbound requests is its job.
 #
 # IMAGE PINS. The searxng tag (0.1.1-rc) is published; the forage tag 1.6.0
-# carries contract 1.11.0 and is NOT YET PUBLISHED: this pull fails with
-# `manifest unknown` until the v1.6.0 tag publishes (docs/releases.md).
-# Pin 1.5.0 (contract 1.9.0, published 2026-12-27 and verified) meanwhile.
+# carries contract 1.11.0, published 2027-01-01 and verified (docs/releases.md).
 # The defective 1.2.0 was withdrawn; do not roll back to it.
 # Pin an explicit version rather than the moving `latest` pointer.
 # docs/releases.md has the tag scheme and release record;

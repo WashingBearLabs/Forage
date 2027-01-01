@@ -988,11 +988,10 @@ an older image than expected.
 
 **Cause:** `compose/minimal.yml` and `compose/full.yml` pin
 `ghcr.io/washingbearlabs/forage:1.6.0` and `forage-searxng:0.1.1-rc` (and `compose/egress.yml`'s
-`FORAGE_EGRESS_IMAGE` defaults to the same `forage:1.6.0`). Until the `v1.6.0` tag publishes,
-`1.6.0` does not exist yet and a `manifest unknown` on the forage pin **is** the release gap: pin
-`1.5.0` meanwhile. Once it is published, the error means a registry reachability or image-name
-problem. The v1.5.0, v1.4.0 and v1.2.2 merge-to-publication windows are closed (v1.5.0 pin commit
-`9145f01`). A future pin that lands ahead of its
+`FORAGE_EGRESS_IMAGE` defaults to the same `forage:1.6.0`); both are published (`1.6.0` on
+2027-01-01), so a `manifest unknown` on the forage pin means a registry reachability or image-name
+problem, not a release gap. The v1.6.0, v1.5.0, v1.4.0 and v1.2.2 merge-to-publication windows are
+closed (v1.6.0's pin landed in PR #73, merged as `9f90784` and tagged there). A future pin that lands ahead of its
 tag reopens such a window until the cut or a revert of its pin commit. A
 withdrawn or never-published tag also pulls nothing: v1.2.0 was withdrawn
 after its real-model failure.

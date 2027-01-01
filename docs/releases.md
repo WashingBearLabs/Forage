@@ -21,31 +21,60 @@ Every non-pre-release tag, newest first. The `contract:`, `anchor:`, `index dige
 into `kit_tools/specs/feature-search-release.md`'s Implementation Notes — that table is what
 the Poppy `epic-search-policy` session reads to pin a digest; nothing here pushes to Poppy.
 
-### v1.6.0 — `<publication date>` (NOT YET PUBLISHED)
+### v1.6.0 — 2027-01-01
 
-NOT YET PUBLISHED. Prepared on `release/v1.6.0-prep`; the owner cut fills in the placeholders
-below. Contract 1.10.0 was never published separately, so a consumer on `v1.5.0` (contract 1.9.0)
+Contract 1.10.0 was never published separately, so a consumer on `v1.5.0` (contract 1.9.0)
 moves straight to 1.11.0 and takes the 1.10.0 and 1.11.0 entries in `pipeline/contract.py` at once
 (the Release body carries the 1.11.0 entry, which says so).
 
 - contract: 1.11.0
 - anchor: `492fcb51f589847aa86d256801b76e059e761408d19fa6ee0ad2336842e3331c`
 - mcp-tools anchor: `b12fadef3c1993ef2802dbda6e8791069f65ab668e8d323800bfd759e33aa9a5`
-- index digest: `<index digest>`
-- tagged commit: `<tagged commit>`
+- index digest: `sha256:1f118949d2e6f64de37e2db97f090c888ed1620ecb434f08c63173311c519182`
+  (`linux/amd64`, `linux/arm64`)
+- tagged commit: `9f907843dfc99b720499c139db1600e62794e6f5` (merge of PR #73)
 - sanitizer_revision: `d2ebc60665f0a6b5c3b3cca2a4e794603c58e8643faa2e8ccccad98d8e2d670d`
   (default model, `FORAGE_DEVICE` unset or `cpu`; `024eeed135450c598b004019c0e934179f67eeb320e2c627d55de9e388537896`
   with `FORAGE_DEVICE=cuda`)
 
-Compose is pinned ahead of the cut; the tag lands with `v1.6.0`. Both fragments pin `1.6.0`, and
-`compose/egress.yml`'s `FORAGE_EGRESS_IMAGE` now defaults to the same image (it was required, with
-no default, while no published image carried the proxy). Until the tag publishes, a compose pull of
-`1.6.0` fails with `manifest unknown`. If the cut stalls, `git revert <v1.6.0 pin commit>` before
-leaving that window open.
+Both compose fragments pin the verified `1.6.0`, and `compose/egress.yml`'s `FORAGE_EGRESS_IMAGE`
+defaults to the same image (it was required, with no default, while no published image carried the
+proxy). The pin landed in PR #73; the tag went on `9f90784`, that PR's merge commit, in the same
+sitting. The recorded index digest is the **pinnable form** (`ghcr.io/washingbearlabs/forage@sha256:…`)
+for deployments that need immutability. The full-semver tag pin remains the quickstart default. The
+merge-to-publication window is closed.
 
-**Real-weights candidate smoke** on the exact commit to be tagged, on the lab host (86M at
-`1536m` on CPU, and on a GPU via `compose/gpu.yml`), plus the egress overlay brought up from the
-candidate with `--profile egress`: `<candidate smoke record>`.
+Published 2027-01-01 through [run 53188465307](https://github.com/WashingBearLabs/Forage/actions/runs/53188465307)
+(lint, typecheck, test, build-amd64, secret-grep, smoke, smoke-arm64, egress-conformance and publish
+green; the `searxng-*` jobs skipped on a service tag). Checked anonymously, with an anonymous registry
+token and no credentials:
+- `latest`, `1.6` and `1.6.0` resolve to the recorded index;
+- the index carries `linux/amd64` (`sha256:b8997dfcf64f…`) and `linux/arm64`
+  (`sha256:fff32100292a…`), both pulled anonymously (no registry login).
+
+The GitHub Release is a full release (not a pre-release) carrying `openapi.yaml`,
+`openapi.yaml.sha256`, `mcp-tools.json` and `mcp-tools.json.sha256`. The `openapi.yaml` and
+`mcp-tools.json` assets hash to the anchors committed at the `v1.6.0` tag.
+
+**Real-weights candidate smoke** on the lab host, built from `230c978` (the PR #73 head; its tree
+`6043cb4e…` is identical to the tagged merge commit's), each on a fresh volume with a cold download
+(the token piped from the operator's secret store into the container environment, never written to
+disk):
+- **CPU:** the default 86M at `1536m` (`--cpus 4`) passed `contract_smoke.py --expect-status healthy
+  --expect-device cpu --expect-requested-device cpu`: healthy, contract 1.11.0, `sanitizer_revision`
+  `d2ebc606…`, in-image `openapi.yaml` and `mcp-tools.json` equal to their anchors. Right after the
+  download the cgroup read 1.61 GB of 1.5 GiB (reclaimable page cache, as in v1.5.0); it settled at
+  791 MiB.
+- **GPU** (RTX 4070 Ti, `docker run --gpus device=0`, `FORAGE_DEVICE=cuda`,
+  `FORAGE_DEVICE_FALLBACK=refuse`, `1536m`): passed `--expect-device cuda --expect-requested-device
+  cuda`, healthy, `sanitizer_revision` `024eeed1…` (the cuda value).
+- **Not run on the lab host:** the egress overlay (`--profile egress`) and `compose/gpu.yml`. The
+  proxy was proven by CI's `egress-conformance` job against the candidate image on the tagged
+  commit (24 cases, key readable with the group and unreadable without it).
+
+**Published image:** no published-image smoke was run on the lab host this time. v1.6.0's
+verification is the candidate smokes above, the anonymous pull and alias check, and the Release
+asset check.
 
 **Upgrade notes — read before moving from v1.5.0:**
 
@@ -756,7 +785,7 @@ never starts.
 **v1.2.2 (PATCH, contract 1.3.0 unchanged) is published (2026-10-04) and verified;**
 **v1.3.0 was never published (folded into v1.4.0); v1.4.0 (MINOR, contract 1.5.0) is published (2026-10-11) and verified.**
 **v1.5.0 (MINOR, contract 1.9.0) is published (2026-12-27) and verified.**
-**v1.6.0 (MINOR, contract 1.11.0) is prepared and NOT YET PUBLISHED.**
+**v1.6.0 (MINOR, contract 1.11.0) is published (2027-01-01) and verified.**
 `hardening-release` US-002 froze the six-model
 `tests/golden/contract_1_3_0.json` and `_EXPECTED_ONE_THREE_ZERO_DIFF`.
 The exact-additions sweep and the release-entry completeness/tense guards run
