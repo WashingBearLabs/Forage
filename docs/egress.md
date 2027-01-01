@@ -102,7 +102,7 @@ Topology: keep the proxy alone on the `egress-out` network, as `compose/egress.y
 
 ## Running it
 
-Run every command from the repository root. Every overlay service takes its image from `${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}`: by default the same release the compose fragments pin, the first that includes the egress proxy (contract 1.11.0; `1.6.0` is NOT YET PUBLISHED, and until the v1.6.0 tag publishes the pull fails with `manifest unknown`). Set `FORAGE_EGRESS_IMAGE` only to run another image, at or after that release, and then set it on every command, because Compose interpolates every service before it applies profiles.
+Run every command from the repository root. Every overlay service takes its image from `${FORAGE_EGRESS_IMAGE:-ghcr.io/washingbearlabs/forage:1.6.0}`: by default the same release the compose fragments pin, the first that includes the egress proxy (contract 1.11.0; `1.6.0`, published 2027-01-01). Set `FORAGE_EGRESS_IMAGE` only to run another image, at or after that release, and then set it on every command, because Compose interpolates every service before it applies profiles.
 
 <!-- egress-compose -->
 ```bash

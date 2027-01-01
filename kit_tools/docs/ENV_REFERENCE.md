@@ -69,7 +69,7 @@ Naming rule (`CLAUDE.md` invariant 1): the primary name of every Forage-specific
 |---|---|---|---|---|
 | `FORAGE_CPUS` | `0` | no | no | Both fragments substitute service-level `cpus`; unset or `0` makes Compose omit the cap, exposing every host core. Non-zero quotas require explicit thread sizing in `config.yaml`. Below 1 vCPU is unsupported. |
 | `FORAGE_MEM_LIMIT` | `1536m` | no | no | Both fragments substitute `mem_limit` using Docker byte-unit syntax. Sized for the default 86M; `1024m` still fits the 22M opt-out. Invalid syntax fails before startup; verify the applied ceiling with `/metrics` `extraction.cgroup_memory_max_bytes`. |
-| `FORAGE_EGRESS_IMAGE` | `ghcr.io/washingbearlabs/forage:1.6.0` | no | no | Compose interpolation, not read by the app. Image for every egress overlay service; the default is the release the fragments pin (v1.6.0, the first with contract 1.11.0; not yet published). Override it only with an image at or after that release, on every command. Named in `docs/egress.md` (Running it). |
+| `FORAGE_EGRESS_IMAGE` | `ghcr.io/washingbearlabs/forage:1.6.0` | no | no | Compose interpolation, not read by the app. Image for every egress overlay service; the default is the release the fragments pin (v1.6.0, the first with contract 1.11.0; published 2027-01-01). Override it only with an image at or after that release, on every command. Named in `docs/egress.md` (Running it). |
 
 Use Docker Compose v2 (Compose Spec; verified v2.40.3). Set these in `compose/.env`
 or the Compose process's environment, not the service's runtime environment;
