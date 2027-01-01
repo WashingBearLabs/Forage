@@ -619,26 +619,26 @@ edit.
     estimate the figure.
 
 **Acceptance Criteria:**
-- [ ] The version sweep's grep shows no current-state `1.10.0` claim left. Every kept hit is listed in
+- [x] The version sweep's grep shows no current-state `1.10.0` claim left. Every kept hit is listed in
       Implementation Notes with the reason it stays
-- [ ] The gate-count sweep command returns only the kept lines listed above (each recorded in
+- [x] The gate-count sweep command returns only the kept lines listed above (each recorded in
       Implementation Notes with its reason); every "must change" line is count-free; every list that
       describes what `publish` waits on equals `publish`'s `needs:`, and every branch-protection line
       keeps the six-check list and says it is the branch-protection setting; TESTING_GUIDE.md:175
       reads nineteen rulings
-- [ ] CI_CD.md records the pending owner action for `egress-conformance`; `docs/releases.md` has the
+- [x] CI_CD.md records the pending owner action for `egress-conformance`; `docs/releases.md` has the
       `FORAGE_EGRESS_IMAGE` pin step in its release procedure
-- [ ] CODE_ARCH has the `egress/` map and the `egress_watch.py` row; SYNOPSIS reads contract 1.11.0;
+- [x] CODE_ARCH has the `egress/` map and the `egress_watch.py` row; SYNOPSIS reads contract 1.11.0;
       DEPLOYMENT has an egress section; GOTCHAS has the five entries above; `docs/releases.md` has
       the unreleased 1.11.0 section; MILESTONES ticks T4.3
-- [ ] The TESTING_GUIDE headline, every new test-file row and CLAUDE.md's collected count match
+- [x] The TESTING_GUIDE headline, every new test-file row and CLAUDE.md's collected count match
       `uv run pytest --collect-only -q`
-- [ ] `docs/configuration.md` has `### The egress proxy` sizing with a measured RSS (command, date, host,
+- [x] `docs/configuration.md` has `### The egress proxy` sizing with a measured RSS (command, date, host,
       the host-RSS caveat, headroom against 256m), or "unmeasured" with the reason
-- [ ] Tests written/updated: n/a (docs-only story); existing doc tests stay green
-- [ ] Full test suite passes (`uv run pytest`)
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` reports 0 errors
+- [x] Tests written/updated: n/a (docs-only story); existing doc tests stay green
+- [x] Full test suite passes (`uv run pytest`)
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass
+- [x] `uv run pyright` reports 0 errors
 
 ## Edge Cases
 
