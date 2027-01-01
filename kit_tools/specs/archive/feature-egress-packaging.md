@@ -876,11 +876,20 @@ delivers the release gate.
 - Job `egress-conformance` added to `ci.yml` beside `smoke-arm64`; `filter_logs.py` and
   `check_api_health.py` added under `scripts/egress_conformance/` (stdlib-only; `check_api_health`
   also has a `--probe` form used by the 60 s wait loop).
-- First green run on the epic's PR: **not yet recorded**. The PR does not exist while the story
-  runs and the job was not booted locally (it needs the 3 GB candidate image). Record at epic
-  validation: case count (expected 24 `ok:` lines across the three token files), job time, and the
-  key-readability evidence (steps 5, 6 and 10: proxies healthy, registration cases `ok`,
-  `group-isolation` `ok`).
+- First run on PR #72 (run 53066686838, 2027-01-01): all 24 cases reported `ok` and the job still
+  failed. The workflow writes `tokens-<source>.txt`, but `check_tokens` took the whole stem as
+  the source and refused all three files as `unknown_source`. Fixed in `cc88c27` (the checker
+  strips an optional `tokens-` prefix; a test now pins `ci.yml`'s own argument list to the
+  checker's source rule).
+- **First green run** on PR #72: run 53115806258, job `egress-conformance`, 2027-01-01
+  09:03:19Z to 09:07:29Z, **4m10s** against the 45-minute timeout. Case count: **24 `ok:` lines,
+  0 `fail:`** across the three token files (22 `standin`, 1 `nogroup`, 1 `api`);
+  `check_tokens` printed `ok:registry:24`. Key-readability evidence: the image-directory step
+  matched the baked gid table (`egress-key` at `poppy 3002 2750`); both proxies reported
+  `Healthy` on both `up --wait` passes, so each read the key; the registration cases
+  (`bad-credential`, `revoked`, `replay` and the rest) were `ok` through gid 3002; and
+  `group-isolation` was `ok`, so the stand-in without the group could not read it. The timeout
+  is not re-pinned yet: one run is not enough to measure `docker load` variance.
 
 ## Refinement Notes
 

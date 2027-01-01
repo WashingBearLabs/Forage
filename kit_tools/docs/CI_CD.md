@@ -385,6 +385,10 @@ python3 -E -s -m scripts.egress_conformance.check_tokens tokens-standin.txt toke
 docker compose down -v
 ```
 
+**First green run** (PR #72, run 53115806258, 2027-01-01): 4m10s wall time, 24 `ok:` lines and
+no `fail:` across the three token files, `ok:registry:24`. The run before it passed every case
+but failed `check_tokens` on the `tokens-` file-name prefix (fixed in `cc88c27`).
+
 **Timeout and re-pin.** 45 min is the smoke precedent (`docker load` of the ~3 GB image plus
 the API's cold start; its healthcheck `start_period` is 120 s). It is an initial value:
 after the first measured runs re-pin to `ceil(1.5 x measured)` here and in
