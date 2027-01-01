@@ -2,7 +2,7 @@
 # SESSION_LOG.md
 
 > Running history of development sessions. Enables continuity across sessions.
-> Last updated: 2026-12-27
+> Last updated: 2027-01-01
 
 ---
 
@@ -987,3 +987,58 @@ the implementing agent's own calls to the owner. Corrected in this PR:
   the cassettes to clear `cassette_versions_differ`.
 - Plan the next Tier 4 area: T4.2 (MCP surface) or T4.3 (egress proxy and registration channel).
 - `tests/test_inline_scan_form.py` wall-clock assert (CI flake); optional pip-audit in CI (AUDIT 2026-12-25-051).
+
+## 2026-12-27 → 2027-01-01 — v1.5.0 published; MCP surface (T4.2) and egress proxy (T4.3) executed and merged (contract 1.11.0)
+
+**Focus:** the v1.5.0 release; `epic-forage-mcp-surface` (5 specs / 20 stories, all archived);
+`epic-forage-egress-proxy` (6 specs / 40 stories, all archived).
+
+### Accomplished
+
+- **v1.5.0 published** (contract 1.9.0, run 52166245085). PRs #66–#70. The thelab gate caught a
+  huggingface-hub v2 shared-blob `symlink_escape` CI could not see. Fixed in #69 by disabling the
+  shared store before `snapshot_download`; the cassettes were re-recorded after that.
+- **T4.2 MCP surface:** planned, validated over 3 rounds, run guarded (20/20 stories, 59 sessions).
+  Merged as PR #71 (`e6c00b7`, contract 1.10.0). Epic validation found one critical: the relay's
+  log filter missed the SDK's literal `client` logger. It was changed to an allowlist.
+- **T4.3 egress proxy:** planned (owner: `*` hosts, ports 80/443, private reachable by default),
+  validated over 4 rounds (criticals 20 → 0), run guarded (40/40 stories, 44 attempts,
+  94 sessions). Merged as PR #72 (`12e0d6a`, contract 1.11.0, unreleased).
+- **Pre-merge fixes on PR #72:**
+  - `cc88c27`: `check_tokens` now accepts the workflow's `tokens-<source>.txt` names. The first
+    `egress-conformance` run passed 24/24 cases and still failed on the file names.
+  - `602d779`:
+    - `64:ff9b:1::/48` is reserved and always refused.
+    - Resolver admission is bounded; over the limit it refuses as `dns_timeout`.
+    - The registry key refuses other-user bits.
+    - New in-process shutdown test with a live tunnel.
+    - `egress/forward.py` removes the duplication between `tunnel.py` and `plain.py`.
+  - `582d005`: records the first green conformance run (4m10s, 24 ok / 0 fail).
+- CI is green on main at `12e0d6a`. Suite: 9514 collected.
+
+### Documentation Updated
+
+- [x] `epic-forage-egress-proxy.md`: completed, links point at the archived specs
+- [x] `MILESTONES.md`, `BACKLOG.md`: T4.3 merged as PR #72
+- [x] `DECISIONS.md`: the 2026-12-28 private-by-default ruling was reaffirmed 2027-01-01
+- [x] Local `AUDIT_FINDINGS.md`: the egress run's six findings reports were merged and renumbered
+      2026-12-31-001…074. Eight were resolved by the pre-merge fixes; 068 (`allow_private` default)
+      stays dismissed, reaffirmed. Backup in the session scratchpad.
+- [x] Worktree torn down; local and remote `epic/forage-egress-proxy` deleted; registry deregistered
+
+### Decisions
+
+- **Key mode:** the check refuses "no other-user bits" rather than requiring 0600/0400, because the
+  shipped key is 0440, group-shared by design (gid 3002).
+- **`allow_private`:** the owner kept it `true` by default, with `false` as the off switch.
+- **Conformance timeout:** not re-pinned from one sample.
+
+### Open / Next
+
+- Owner: release cut (contracts 1.10.0 and 1.11.0 unreleased) and the Poppy handoff, both deferred.
+- Owner: make `egress-conformance` a required status check on GitHub.
+- Re-pin the `egress-conformance` timeout after a few more runs.
+- Open egress quality warnings: AUDIT 2026-12-31-027 and -028 (registry `_process` tidy-ups).
+- Next epic: T4.4 (render-and-read browser, Phase 9) together with the rest of T4.6. The proxy-level
+  half of the canary shipped as `egress-conformance`; the browser bypass cases (WebRTC, QUIC, mDNS,
+  DoH, CDP) need the browser, and the canary gates T4.4's release.

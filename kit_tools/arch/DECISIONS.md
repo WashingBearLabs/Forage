@@ -1621,6 +1621,9 @@ a release-blocking bypass.
 
 **Source:** owner ruling, 2026-12-28; `kit_tools/specs/feature-egress-docs-posture.md` US-003.
 
+**Reaffirmed 2027-01-01** after the epic merged (PR #72): the owner kept private addresses reachable
+by default, with `egress.allow_private: false` as the off switch. No change to code or docs.
+
 ### 2026-12-28: Egress socket groups and baked directories
 
 **Context:** The proxy has three unix sockets with different audiences, shared between containers
