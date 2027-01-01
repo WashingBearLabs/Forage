@@ -133,7 +133,7 @@ listed below exists, and nothing is listed that doesn't.
 - **Never log a credential-bearing value.** `VALKEY_URL` may carry a password; `cache.py`
   and `model_fetcher.py` keep closed log vocabularies and tests assert them.
   `arch/patterns/LOGGING.md` has the exact strings.
-- **SSRF is the standing threat.** Making outbound requests is Forage's job. Changes to
+- **SSRF is the standing threat on the fetch routes.** Making outbound requests is Forage's job. Changes to
   `url_validator.py` or `pipeline/stage5_url_audit.py` (RFC1918 rejection, DNS-rebinding
   checks, manual redirect following with per-hop revalidation and IP pinning) are security
   changes — treat them as such. `arch/SECURITY.md` maps each control to its tests.

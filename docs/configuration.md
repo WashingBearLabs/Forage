@@ -74,11 +74,16 @@ Consequences you must design around:
   consumer, a loopback-bound host port (`-p 127.0.0.1:8020:8020`), or a VPN segment.
   **Never publish port 8020 to the internet or to any untrusted network segment.**
 - **Network placement is the access control.** Forage is a natural server-side-request-
-  forgery target — making outbound requests *is its job*. It defends itself (RFC1918
+  forgery target — making outbound requests *is its job*. On the fetch routes it defends itself (RFC1918
   rejection, DNS-rebinding checks via manual redirect following, domain blocklists), but
   those are defence in depth behind your network boundary, not a substitute for it.
-- **Network controls are guarantees; content controls are detection.** SSRF, DNS-rebinding and
-  domain policy govern *where* traffic may go and are never optional. Injection screening
+- **Network controls are guarantees; content controls are detection.** Network controls hold as
+  configured, or they are a bug. On `/retrieve`, `/search` and `/extract`, SSRF and DNS-rebinding
+  defence and private-address refusal are not configurable. On the egress proxy, address classes
+  are operator policy. The egress proxy reaches private and LAN addresses by default; set
+  `egress.allow_private: false` to refuse them. Loopback, link-local and metadata are refused by
+  default, and unspecified, multicast and reserved addresses are always refused. They govern
+  *where* traffic may go. Injection screening
   quarantines or omits what it flags **by default** (`enforce`), and an operator may drop a route
   to [`signals_only`](#signals-only-mode); it is known to miss, and
   [`docs/corpus.md`](corpus.md) is where what gets through is published. A `healthy` Forage is

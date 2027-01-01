@@ -824,4 +824,12 @@ edit.
 - **Recipes:** narrowing shows the compose snippet, readability by `poppy`, and `up -d` (recreate);
   the sizing run uses four socket/key subdirectories.
 
+
+### US-003 notes
+
+- **Rewritten:** README honest-posture bullet and `It defends its fetch routes`; `SECURITY.md` guarantee paragraph, new `## Egress proxy`, restated first "In scope" bullet; `docs/configuration.md` placement bullet (scoped to fetch routes) and guarantee bullet; `kit_tools/arch/SECURITY.md` point 1 and new `## Egress Proxy`; `PRODUCT_VISION.md` posture box, T4.1, T4.3 (status, description), T4.5, dependency row, Tier 4 slice.
+- **Checked and kept:** `docs/configuration.md` signals-only "Unaffected" (already names the fetch routes, true as written); `AGENT_README.md` "SSRF is the standing threat" (about `url_validator.py` and `stage5`; now says "on the fetch routes"); `DECISIONS.md` 2026-12-23 entry (historical; gets only the pointer); `PRODUCT_VISION.md` "every request crosses Forage's network controls" (true for the proxy, which applies address-class policy); `retrieval_app.py` served API description (true as rewritten; editing it would move `contract/openapi.yaml` and its anchor for no gain, so the contract is not regenerated).
+- **Guard:** `STALE_SENTENCES` needle A and needle B added; `REQUIRED_SENTENCES` (six paths) with a presence test and two failing-case tests. `PRODUCT_VISION.md` stays allowlisted, so the required-sentence entry is what covers its new posture.
+- **DECISIONS:** two 2026-12-28 entries appended, header bumped, pointer added to the 2026-12-23 status.
+
 ## Open Questions

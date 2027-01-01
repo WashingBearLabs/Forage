@@ -86,7 +86,25 @@ STALE_SENTENCES: tuple[str, ...] = (
     "(no authentication, by design)",
     "Forage ships no authentication by design",
     "Forage reports evidence; the consumer owns every trust decision.",
+    # egress-docs-posture US-003: the unqualified network guarantee. Private-address
+    # refusal is fixed on the fetch routes only; on the egress proxy it is policy.
+    "Network controls are guarantees, and are never optional.",
+    "domain policy govern where traffic may go and are never optional",
 )
+
+# Sentences a live posture document must carry. Compared after ``normalise()``.
+_EGRESS_DEFAULT_SENTENCE = (
+    "The egress proxy reaches private and LAN addresses by default; "
+    "set `egress.allow_private: false` to refuse them."
+)
+REQUIRED_SENTENCES: dict[str, str] = {
+    "docs/egress.md": _EGRESS_DEFAULT_SENTENCE,
+    "README.md": _EGRESS_DEFAULT_SENTENCE,
+    "SECURITY.md": _EGRESS_DEFAULT_SENTENCE,
+    "kit_tools/PRODUCT_VISION.md": _EGRESS_DEFAULT_SENTENCE,
+    "kit_tools/arch/SECURITY.md": _EGRESS_DEFAULT_SENTENCE,
+    "docs/configuration.md": _EGRESS_DEFAULT_SENTENCE,
+}
 
 # Historical records keep their wording. Directory entries end in "/".
 ALLOWLIST: tuple[str, ...] = (
@@ -287,3 +305,44 @@ def test_untracked_files_are_never_scanned(tmp_path: Path) -> None:
     contents = read_tracked(tmp_path)
     assert set(contents) == {"kept.md"}
     assert stale_hits(contents) == []
+
+
+def missing_required(contents: Mapping[str, str]) -> list[str]:
+    """Paths whose text lacks their required sentence (or that are absent)."""
+    return [
+        path
+        for path, sentence in REQUIRED_SENTENCES.items()
+        if path not in contents or normalise(sentence) not in normalise(contents[path])
+    ]
+
+
+def test_every_required_sentence_is_present() -> None:
+    assert len(REQUIRED_SENTENCES) == 6
+    assert missing_required(read_tracked()) == []
+
+
+def test_the_old_never_optional_sentence_inserted_into_a_tracked_file_fails(
+    tmp_path: Path,
+) -> None:
+    first = "# Network controls are guarantees, and are"
+    second = "# never optional."
+    _git_repo(
+        tmp_path,
+        {"notes.md": f"fine\n{first}\n{second}\n"},
+        track=["notes.md"],
+    )
+    hits = stale_hits(read_tracked(tmp_path))
+    assert [path for path, _ in hits] == ["notes.md"]
+
+
+def test_a_required_sentence_removed_from_a_copy_fails_the_guard() -> None:
+    contents = {
+        path: text
+        for path, text in read_tracked().items()
+        if path in REQUIRED_SENTENCES
+    }
+    assert missing_required(contents) == []
+    contents["README.md"] = normalise(contents["README.md"]).replace(
+        normalise(_EGRESS_DEFAULT_SENTENCE), ""
+    )
+    assert missing_required(contents) == ["README.md"]

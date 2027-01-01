@@ -20,7 +20,7 @@ Forage is an extraction and telemetry service that fetches, parses, and scans we
 
 **The posture, in five points** (the authority is the README's "Honest posture" box; this restates it for maintainers):
 
-1. **Network controls are guarantees, and are never optional.** SSRF and DNS-rebinding defence and per-request domain policy govern *where* traffic may go; they hold or they are a bug. HTTPS passes uninspected, so they do not see *what* is sent.
+1. **Network controls are guarantees: they hold as configured, or they are a bug.** On `/retrieve`, `/search` and `/extract`, SSRF and DNS-rebinding defence and private-address refusal are not configurable. On the egress proxy, address classes are operator policy. The egress proxy reaches private and LAN addresses by default; set `egress.allow_private: false` to refuse them. Loopback, link-local and metadata are refused by default, and unspecified, multicast and reserved addresses are always refused. These controls govern *where* traffic may go. HTTPS passes uninspected, so they do not see *what* is sent.
 2. **Outbound-action policy is enforced, but it is not a network guarantee.** The browser direction is a per-session act set enforced in Forage's browser-control layer for the actions the model takes through Forage's tools. A page's own scripts could still send data to any origin the network policy allows: a named residual the proxy cannot close.
 3. **Content controls are detection, enforced by default.** Flagged content is quarantined or omitted unless the operator drops a route to *signals-only* (operator-only, per route); they block what they detect and are known to miss (`docs/corpus.md` publishes what gets through). With no model, `/health` is `degraded` and an enforcing route fails closed.
 4. **Screenshots are not sanitized.** The text pipeline cannot read pixels; any future screenshot output will be opt-in and labelled unsanitized.
@@ -165,6 +165,28 @@ A `/retrieve` refusal `reason` echoes `URL '<url>' resolves to private IP <ip>` 
 | Transport pinning, `primary_ip` check, hop abort | `tests/test_fetch_transport.py`; in-image, `transport_smoke.py` in the CI `smoke` and `smoke-arm64` jobs |
 | Byte cap, unbuffered redirect bodies | `TestStreamingByteCap::test_content_length_fast_reject`, `::test_redirect_hop_large_body_not_buffered` |
 | End-to-end refusal through the orchestrator | `tests/test_orchestrator.py::test_retrieve_private_ip_raises_pipeline_error`, `::test_retrieve_blocked_domain_raises_pipeline_error` |
+
+---
+
+## Egress Proxy
+
+The egress proxy (`python -m egress serve`, `egress/`; operator reference `docs/egress.md`) is its own process in its own container. Its posture is point 1 above: a guarantee that policy holds *as configured*. The egress proxy reaches private and LAN addresses by default; set `egress.allow_private: false` to refuse them (decision: `DECISIONS.md` 2026-12-28). Loopback, link-local and metadata are refused by default; unspecified, multicast and reserved addresses are always refused. HTTPS passes through uninspected (`CONNECT`), a named residual.
+
+**Three socket directories, three groups.** The client directory holds the proxy sockets (`proxy.sock` and `background.sock`); the registry and admin directories hold `registry.sock` and `admin.sock`. Each directory is owned by its own group at mode 2770 (setgid), and each socket is mode 0660:
+
+| Socket | Directory | Group (gid) | Containers that join the group |
+|---|---|---|---|
+| Proxy (clients): `proxy.sock`, `background.sock` | `/run/forage/egress` | 3001 | the proxy, and the client that uses the proxy |
+| Registry: `registry.sock` | `/run/forage/egress-registry` | 3002 | the proxy, and the client that registers sessions |
+| Admin: `admin.sock` | `/run/forage/egress-admin` | 3003 | the proxy, and the Forage API (`group_add: ["3003"]`) |
+
+**The access control is the directory's group and mode 2770, with socket mode 0660.** A read-only mount is not a control: it does not stop `connect()` to a unix socket, so this document does not rely on one. The image pre-creates the directories because Docker copies owner and mode into a named volume only when it is empty (`DECISIONS.md` 2026-12-28).
+
+**Key volume.** The registry's HMAC key lives at `/run/forage/egress-key` (gid 3002, mode 2750), written once by the `egress-keygen` one-shot service. The Forage API mounts only the admin volume and never holds the key.
+
+**Session registry.** Registration is authenticated by an HMAC over the shared key file. Each request carries a nonce and a timestamp; a stale message (outside a 30-second window) or a reused nonce is refused, and the wall-clock check keeps a high-water mark so a backward clock step cannot make a captured message fresh. A session is a lease (30 s minimum, `egress.max_lease_seconds` maximum, default 900 s) that must be renewed, and a request without a live session is refused `no_session`. Refusals use closed tokens, never free text or a credential.
+
+**Admin socket.** It serves the status document that `python -m egress status`, the compose healthcheck and the API's `/health` and `/metrics` read. It accepts no traffic to forward and sits in a directory the proxy's clients cannot reach.
 
 ---
 
